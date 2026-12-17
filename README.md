@@ -132,7 +132,7 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,441,247 B** → MD5 `6f12a43fe67c7138ca201e71f43abd6b`，SHA256 `27ea962d900e0d831ccbc97d4c03a35ca498b9e0292727eb6d55be1abe532726`
 - 随包资源复核：JRE 316 文件/125.9MB、`shims` 10 / `native` 18 / `d2j` 23 / `maven` 9 jar、`mpv.exe` 123,703,808 B，与 v2.1 一致。
 - 校验：`tsc --noEmit` 退出 0；rustfmt 解析 models.rs/三个 spider 文件 0 错。
-- 仍待补（第二批，需后端新依赖）：全局快捷键「老板键」（需 `tauri-plugin-global-shortcut`）、设置页源审计导出（需后端健康检查 command）。
+- 第二批功能（老板键、源审计导出）已在 v2.4 补齐，见下节。
 
 ## 交付校验（v2.3 分类/选集根因修复，2026-12-18）
 
@@ -153,6 +153,28 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,445,343 B** → SHA256 `7bdfa235d9d6e9e748a86c91288573e4650fea1bc0a567f36c11d5018fe55f6b`
 - 校验：`tsc --noEmit` 退出 0；rustfmt 解析 4 个 Rust 文件 0 错；Actions Windows/MSVC 完整编译通过。
 - 日志中的 `chmod` 找不到、封面代理偶发抓取失败、端口 9978 占用均不影响本次两项主问题，继续保留为次要告警。
+
+## 交付校验（v2.4 老板键 / 源审计，2026-12-18）
+
+按上游 `boss_key_service.dart`、`source_health.dart` 补齐第二批功能（commit `cf3fd7c468`，run `50179990418` **success**）：
+
+- 老板键：功能页可选择 7 种组合，默认「未设置」不注册任何全局热键；按下后暂停视频、窗口收进托盘，再按一次或点托盘图标恢复原播放状态。沉浸观影模式下不生效；注册失败会提示组合被占用，设置只在注册成功后持久化。
+- 站点体检 / 源审计：站点选择器新增「站点体检 / 导出报告」，逐站探测首页并按上游口径给出 `有内容 / 有分类 / 需补 ext / 不可用`，记录耗时；错误消息中的 URL 凭据与 token/key 一律脱敏。
+- 设置模型新增持久字段 `bossKey`，默认空串，兼容旧版 state.json。
+- 依赖：`tauri-plugin-global-shortcut` 2.4.1 + Tauri `tray-icon` feature；Actions Windows/MSVC 完整编译通过。
+- 产物（artifact `17173169976` / `17174674339`）：
+  - NSIS `MisaTV-Rust_0.1.0_x64-setup.exe` **148,434,995 B** → SHA256 `49c1534f8a00eb2241db0d0708d9f95e456f2bd18f9da24b59ebbe940b168d02`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,584,607 B** → SHA256 `95391a9fa9a2b0327146eabaf90368a05777311cb9f38d68d5cb024d66ebc447`
+- 校验：`tsc --noEmit` 退出 0；rustfmt 解析 6 个 Rust 文件 0 错；本地 `cargo check` 因缺少 `dlltool.exe` 无法完成链接，真实编译以 Actions 为准。
+
+### 另一台电脑如何更新
+
+本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
+
+1. 打开 GitHub Releases 页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases`，下载 `MisaTV-Tauri-Desktop-v2.4-setup.exe`（推荐）或 `.msi`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
+3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
+4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
 
 ## 免责声明
 
