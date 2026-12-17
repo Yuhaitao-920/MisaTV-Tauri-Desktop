@@ -91,24 +91,45 @@ foreach ($rel in $unidbg) {
 }
 
 # ── 4) dex2jar 2.4（pxb1988 release zip，含 23 个 jar）────────
+# 用 GitHub API asset 下载（api.github.com 在 Actions runner 上必然可达，
+# 避免 ghfast.top DNS 失败 / gh-proxy 返回错误页）。asset id 128841692 = dex-tools-v2.4.zip。
 $d2jZip = 'dex-tools-v2.4.zip'
-$d2jUrls = @(
-  'https://ghfast.top/https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip',
-  'https://gh-proxy.com/https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip',
-  'https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip'
-)
+$assetApi = 'https://api.github.com/repos/pxb1988/dex2jar/releases/assets/128841692'
 $zipOk = $false
-foreach ($u in $d2jUrls) {
-  try {
-    Invoke-WebRequest -Uri $u -OutFile $d2jZip -TimeoutSec 300 -ErrorAction Stop
-    if ((Get-Item $d2jZip).Length -gt 1MB) { $zipOk = $true; break }
-  } catch { Write-Host "d2j fail $u -> $($_.Exception.Message)" }
+try {
+  Invoke-WebRequest -Uri $assetApi -OutFile $d2jZip -TimeoutSec 300 -Headers @{
+    'Authorization' = "token $env:GITHUB_TOKEN"
+    'Accept' = 'application/octet-stream'
+    'User-Agent' = 'wb'
+  } -ErrorAction Stop
+  if ((Get-Item $d2jZip).Length -gt 1MB) { $zipOk = $true; Write-Host "d2j zip via API: $((Get-Item $d2jZip).Length) B" }
+} catch { Write-Host "d2j API fail -> $($_.Exception.Message)" }
+if (-not $zipOk) {
+  # API 失败再退回 release 直连
+  foreach ($u in @(
+    'https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip',
+    'https://gh-proxy.com/https://github.com/pxb1988/dex2jar/releases/download/v2.4/dex-tools-v2.4.zip'
+  )) {
+    try {
+      Invoke-WebRequest -Uri $u -OutFile $d2jZip -TimeoutSec 300 -ErrorAction Stop
+      if ((Get-Item $d2jZip).Length -gt 1MB) { $zipOk = $true; break }
+    } catch { Write-Host "d2j fail $u -> $($_.Exception.Message)" }
+  }
 }
 if (-not $zipOk) { throw 'dex2jar zip download failed' }
 $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
 if (-not (Test-Path $sevenZip)) { $sevenZip = '7z' }
-& $sevenZip e -y -o"$d2j" $d2jZip '*.jar' | Out-Null
-if (-not (Test-Path "$d2j/dex-tools-v2.4.jar")) { throw 'dex-tools jar not extracted' }
+# 解压全部到临时目录，再递归把所有 jar 汇到 d2j 根（zip 内可能有 lib/ 子目录）。
+$d2jStage = 'd2j_extract'
+New-Item -ItemType Directory -Force -Path $d2jStage | Out-Null
+& $sevenZip x -y -o"$d2jStage" $d2jZip | Out-Null
+Get-ChildItem -Path $d2jStage -Recurse -Filter *.jar | ForEach-Object {
+  Copy-Item -Path $_.FullName -Destination "$d2j/$($_.Name)" -Force
+}
+if (-not (Test-Path "$d2j/dex-tools-v2.4.jar")) {
+  Write-Host "d2j listing: $((Get-ChildItem $d2jStage -Recurse -File | Select-Object -First 20 -ExpandProperty Name) -join ', ')"
+  throw 'dex-tools jar not extracted'
+}
 Write-Host "d2j jars: $((Get-ChildItem $d2j -Filter *.jar).Count)"
 
 # ── 5) Temurin JRE 17（含 java.exe）────────────────────────────

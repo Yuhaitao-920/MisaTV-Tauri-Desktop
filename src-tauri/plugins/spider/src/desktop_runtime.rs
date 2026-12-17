@@ -138,6 +138,17 @@ pub fn prepare_resources<R: Runtime>(
     release_jars(&base.join("jvm/d2j"), &paths.d2j, D2J_JARS)?;
     // maven 库可选：缺失不致命（部分环境用系统已装的同名库兜底）。
     let _ = release_jars(&base.join("jvm/maven"), &paths.maven, MAVEN_JARS);
+    // 随包 JRE 17 释放到 data/jre（首次约 80MB，按 java.exe 存在性跳过）。
+    // find_java_plain 只查 data/jre，因此必须先在这里落地。
+    let bundled_jre = base.join("jvm").join("jre");
+    let data_jre = paths.root.join("jre");
+    if !data_jre.join("bin/java.exe").exists() && bundled_jre.join("bin/java.exe").exists() {
+        if let Err(e) = copy_dir_recursive(&bundled_jre, &data_jre) {
+            log::warn!("[JvmRuntime] JRE 释放失败: {e}（将尝试 JAVA_HOME/PATH）");
+        } else {
+            log::info!("[JvmRuntime] JRE 已释放到 {}", data_jre.display());
+        }
+    }
     log::info!("[JvmRuntime] 运行时资源就绪 shims={} native={} d2j={}",
         SHIM_JARS.len(), NATIVE_JARS.len(), D2J_JARS.len());
     Ok(())
