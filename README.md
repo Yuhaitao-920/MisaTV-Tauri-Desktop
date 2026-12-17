@@ -115,6 +115,25 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 次要告警（不影响取数）：Windows 无 `chmod` 命令的 stderr 噪声、`GoProxyManager` 资源大小不匹配、`os error 10048` 端口占用；如真机持续异常再单独处理。
 
 
+## 交付校验（v2.2 隐藏 JVM 黑框 + 页面功能补齐第一批，2026-12-17）
+
+真机反馈常驻 `java.exe` 弹出黑色控制台窗口；同时按「把所有页面功能补齐」对照上游 Flutter 逐页差集，补齐第一批 6 项。
+
+- 隐藏黑框（commit `b4da1bcd4c46`，run `50082794365` success）：`desktop_runtime.rs` 新增 `no_window(cmd)` helper（Windows `CommandExt::creation_flags(0x08000000)`），应用到常驻 SpiderHost、dex2jar、DexJarRepair、两处 `-version` 探测；stdin/stdout/stderr 管道不受影响，日志照常记录。
+- 页面功能补齐（commit `fa6648aba00c`，run `50085578367` success）：
+  - 修复设置持久化 bug：Rust `AppSettings` 原缺 `flowReceiveEnabled`/`contentFilterEnabled`/`incognito` 字段，前端开关写了但被后端丢弃；补齐字段+默认值。
+  - 详情页「定位当前集」（对齐上游 `locateCurrent`）。
+  - 播放器睡眠定时：关闭/15/30/45/60/90 分钟，到点 `mpv.pause()`（对齐上游 `SleepTimer`）。
+  - 搜索页本地联想（观看历史/收藏即时建议）+ 同名多源「变体」弹层（对齐上游 `_localSuggestions`/`_showVariants`）。
+  - 功能页「观影隐私」无痕模式：开启后不写观看历史与断点（对齐上游 `incognito`）。
+- Android 构建修复（commit `6e41e86b27ef`，run `50088019626` success）：tauri.conf.json 的 `bundle.resources`（mpv.exe/jvm/）是 Windows 桌面专属，Android job 无这些文件导致 `resource path doesn't exist`；android.yml 在构建前剥离该段。
+- 产物（artifact `17131601541` 327,818,211 B）：
+  - NSIS `MisaTV-Rust_0.1.0_x64-setup.exe` **148,305,367 B** → MD5 `f15736bbb35a65f9dd881f28b0c0eafd`，SHA256 `6d6ce011dacde2d51336ba3934abbc804ebb2f6b1d8af38d12cc33744c0fc1e2`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,441,247 B** → MD5 `6f12a43fe67c7138ca201e71f43abd6b`，SHA256 `27ea962d900e0d831ccbc97d4c03a35ca498b9e0292727eb6d55be1abe532726`
+- 随包资源复核：JRE 316 文件/125.9MB、`shims` 10 / `native` 18 / `d2j` 23 / `maven` 9 jar、`mpv.exe` 123,703,808 B，与 v2.1 一致。
+- 校验：`tsc --noEmit` 退出 0；rustfmt 解析 models.rs/三个 spider 文件 0 错。
+- 仍待补（第二批，需后端新依赖）：全局快捷键「老板键」（需 `tauri-plugin-global-shortcut`）、设置页源审计导出（需后端健康检查 command）。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
