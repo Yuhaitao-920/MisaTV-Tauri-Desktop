@@ -5,9 +5,22 @@
 //! assets/jvm/src/SpiderHost.java 与 lib/services/jar_spider/*。
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 #[cfg(desktop)]
 use tauri::{Manager, Runtime};
+
+/// Windows 下隐藏后台子进程（java.exe）的控制台窗口。
+/// 只影响窗口显示，不影响 stdin/stdout/stderr 管道通信。非 Windows 为空操作。
+pub(crate) fn no_window(cmd: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
 
 /// 10 个 shim jar（上游 assets/jvm/*.jar，随包 resources/jvm/shims/）。
 pub const SHIM_JARS: &[&str] = &[
@@ -180,7 +193,9 @@ pub fn find_java<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, String> {
 
     let mut last = String::new();
     for exe in candidates {
-        match std::process::Command::new(&exe).arg("-version").output() {
+        let mut cmd = Command::new(&exe);
+        no_window(&mut cmd);
+        match cmd.arg("-version").output() {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout).to_string()
                     + &String::from_utf8_lossy(&out.stderr);
@@ -209,7 +224,9 @@ pub fn find_java_plain(paths: &Paths) -> Result<PathBuf, String> {
     candidates.push(PathBuf::from("java"));
     let mut last = String::new();
     for exe in candidates {
-        match std::process::Command::new(&exe).arg("-version").output() {
+        let mut cmd = Command::new(&exe);
+        no_window(&mut cmd);
+        match cmd.arg("-version").output() {
             Ok(out) => {
                 let text = String::from_utf8_lossy(&out.stdout).to_string()
                     + &String::from_utf8_lossy(&out.stderr);

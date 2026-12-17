@@ -88,7 +88,9 @@ fn download(url: &str, target: &Path) -> Result<(), String> {
 
 /// 外部 dex2jar 转换：java -cp <d2j> Dex2jarCmd raw -o part --force
 fn dex2jar(java: &Path, d2j_cp: &str, raw: &Path, part: &Path) -> Result<(), String> {
-    let out = Command::new(java)
+    let mut cmd = Command::new(java);
+    crate::desktop_runtime::no_window(&mut cmd);
+    let out = cmd
         .args(["-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8",
                "-cp", d2j_cp, "com.googlecode.dex2jar.tools.Dex2jarCmd"])
         .arg(raw).arg("-o").arg(part).arg("--force")
@@ -106,7 +108,9 @@ fn dex2jar(java: &Path, d2j_cp: &str, raw: &Path, part: &Path) -> Result<(), Str
 fn repair(java: &Path, d2j_cp: &str, bridge: &Path, raw: &Path, part: &Path) -> Option<PathBuf> {
     let work = PathBuf::from(format!("{}.fixed.jar", part.display()));
     let cp = format!("{};{}", bridge.display(), d2j_cp);
-    let ok = Command::new(java)
+    let mut cmd = Command::new(java);
+    crate::desktop_runtime::no_window(&mut cmd);
+    let ok = cmd
         .args(["-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8",
                "-cp", &cp, "com.winbox.nativebridge.DexJarRepair"])
         .arg(raw).arg(&work).arg(java).arg(d2j_cp)

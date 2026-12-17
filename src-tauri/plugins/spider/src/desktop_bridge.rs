@@ -106,6 +106,8 @@ impl Bridge {
             }
             Self::stop_inner(&mut g, &self.alive);
             let mut cmd = Command::new(&self.java);
+            // 后台 JVM 不弹出黑色控制台窗口；stdin/stdout/stderr 仍走管道，诊断照常记录。
+            crate::desktop_runtime::no_window(&mut cmd);
             cmd.args(&self.jvm_args)
                 .arg("-cp").arg(&self.classpath)
                 .arg("SpiderHost")
