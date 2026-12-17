@@ -70,6 +70,20 @@ npx tauri dev      # 桌面调试
 
 上游应用图标不适用 GPL，本项目不复制该图标。第三方组件许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
+## 交付校验（v1，2026-12-17）
+
+- 代码：首发 `d7cf0b2`，桌面编译修复 `67b7118`；桌面构建 run `50050649091` **success**（windows-2022，Rust stable-msvc 真实编译通过）。
+- 产物（Artifacts）：
+  - `misatv-tauri-desktop-portable`（内层 ZIP 94,822,437 B）→ MD5 `857ee631bdfdfe8682f19ee44442638f`，SHA256 `25a2ac1e0a30e177223b0fc6ece818a2e6ec676796a364f553b30fbf9adc2473`
+  - NSIS 安装包 `MisaTV-Rust_0.1.0_x64-setup.exe` 40,333,917 B → MD5 `209296c921e39dc66cb77f312e8a8706`，SHA256 `4b9bbc685ede605e623fdfbce987ecd6e1fa2cc0cc97384b2bdbe6f8cf2c6eca`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` 54,800,384 B → MD5 `339b95e8ef174cfad7f919286d51b391`，SHA256 `e42a1da623eedf6d86bf7c54a46b3bcb96661a54c5ef43c168db04489fcd81e0`
+- 内置播放器核验：NSIS 解压确认 `resources/mpv.exe` = **123,703,808 B**（内置 mpv v0.42.0，与主程序同包），主程序 `misatv-rust.exe` 16,829,952 B。桌面插件 `desktop.rs`/`ipc.rs` 命中 `interprocess`、`--input-ipc-server`、`loadfile`、`get_property` 等全部 IPC 标志。
+- 前端本地 `npm run build`（tsc + vite）通过，21 模块，0 错误。
+
+### 待真机验证
+
+安装完成后首次播放会释放内置 mpv（约 123MB）到用户数据目录，需确认：播放器命令（播放/暂停/±10s/倍速/音轨/字幕/弹幕/截图）全部生效；CMS 站点浏览与聚合搜索、详情选集、直播 EPG、网盘/WebDAV 取流；加固壳 JAR / 外部 JS 蜘蛛引擎需自备运行时。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
