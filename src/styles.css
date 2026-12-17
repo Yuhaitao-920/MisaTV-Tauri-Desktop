@@ -1113,3 +1113,14 @@ body:has(.player-page[data-ready="true"]) .page-host {
   .sub-grid { grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
   .sub-field label { min-width: 72px; }
 }
+
+/* 老板键选择弹窗（对齐上游 BossKeyDialog） */
+.boss-key-options { display: flex; flex-direction: column; gap: 2px; margin: 12px 0 4px; max-height: 46vh; overflow-y: auto; }
+.boss-key-option { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; cursor: pointer; font-size: 13px; color: var(--text); }
+.boss-key-option:hover { background: var(--accent-soft); }
+.boss-key-option input { accent-color: var(--accent); }
+.boss-key-error { margin-right: auto; max-width: 60%; }
+
+/* 站点体检状态标记 */
+.list-row__index.is-ok { color: #4caf50; font-size: 11px; min-width: 52px; }
+.list-row__index.is-bad { color: var(--danger); font-size: 11px; min-width: 52px; }

@@ -66,6 +66,8 @@ export interface AppSettings {
   contentFilterEnabled?: boolean;
   /** 无痕模式：播放不写观看历史/断点（对齐上游 playerSettings.incognito） */
   incognito?: boolean;
+  /** 老板键：空串表示未设置，不占用全局热键 */
+  bossKey?: string;
 }
 
 export interface AppState {
@@ -139,6 +141,7 @@ export const defaultSettings: AppSettings = {
   flowReceiveEnabled: false,
   contentFilterEnabled: true,
   incognito: false,
+  bossKey: '',
 };
 
 const fallback: AppState = {
@@ -167,6 +170,11 @@ export async function setState(patch: Partial<AppState>): Promise<void> {
   }
 }
 
+/** 设置老板键（全局快捷键）：未设置时传空串，后端不会占用任何组合键。 */
+export async function setBossKey(value: string): Promise<string> {
+  return invoke<string>('set_boss_key', { value });
+}
+
 export async function acceptEula(): Promise<void> {
   await setState({ eulaAccepted: true });
 }
@@ -181,6 +189,23 @@ export async function openExternal(url: string): Promise<void> {
 
 export async function importSubscription(text: string): Promise<number> {
   return invoke<number>('import_subscription', { text });
+}
+
+/** 站点体检结果，对齐上游 SourceHealth。message 已在后端脱敏。 */
+export interface SourceHealth {
+  key: string;
+  name: string;
+  /** ok-content | ok-classes | needs-ext | empty | error */
+  status: string;
+  message: string;
+  items: number;
+  classes: number;
+  elapsedMs: number;
+  ok: boolean;
+}
+
+export async function probeSites(): Promise<SourceHealth[]> {
+  return invoke<SourceHealth[]>('probe_sites');
 }
 
 export async function listSites(): Promise<SiteConfig[]> {

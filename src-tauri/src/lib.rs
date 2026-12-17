@@ -12,12 +12,36 @@ pub fn run() {
         .plugin(tauri_plugin_mpv::init())
         .plugin(tauri_plugin_spider::init())
         .plugin(tauri_plugin_sniff::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    services::boss_key::on_hotkey(app, event.state);
+                })
+                .build(),
+        )
         .setup(|app| {
             let dir = app.path().app_data_dir().expect("app data dir unavailable");
             services::app_log::init(&dir.join("logs"));
             log::info!("MisaTV-Rust 启动, 数据目录: {}", dir.display());
             app.manage(state::StateStore::load(dir.join("state.json")));
+            app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
+            // 老板键需要在窗口与消息循环就绪后初始化；失败只记日志，不影响启动。
+            let boss_key = app
+                .state::<state::StateStore>()
+                .snapshot()
+                .settings
+                .boss_key
+                .clone();
+            services::boss_key::init(&app.handle(), &boss_key);
+            let shutdown_handle = app.handle().clone();
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::Destroyed = event {
+                        services::boss_key::shutdown(&shutdown_handle);
+                    }
+                });
+            }
             services::relay::start();
             // 封面图床普遍校验 Referer/UA，WebView 直接 <img src> 全是破图；
             // 本机代理（与 /chunk 共用端口）带桌面 UA 抓图并落盘缓存（对齐上游 LocalRelay /img）。
@@ -30,10 +54,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::set_state,
+            commands::set_boss_key,
             commands::open_external,
             commands::import_subscription,
             commands::list_sites,
             commands::fetch_home,
+            commands::probe_sites,
             commands::fetch_home_cached,
             commands::home_cache_age,
             commands::fetch_detail,

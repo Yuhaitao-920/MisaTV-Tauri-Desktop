@@ -1,0 +1,260 @@
+//! 老板键：按上游 boss_key_service.dart 的行为实现。
+//!
+//! - 默认「未设置」不注册任何全局热键，不替用户占用组合键；
+//! - 按下后暂停正在播放的视频并把窗口收进托盘；
+//! - 再按一次、点托盘图标或点托盘菜单恢复窗口，并只在之前确实由老板键暂停时继续播放；
+//! - 沉浸观影模式下热键仍注册，但不执行动作（与上游一致）。
+//! - 退出前释放托盘与热键，避免 Windows 通知区留下幽灵图标。
+
+use std::{
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Manager, WebviewWindow,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_mpv::MpvExt;
+
+use crate::state::StateStore;
+
+const SHOW_ID: &str = "misatv-boss-show";
+const QUIT_ID: &str = "misatv-boss-quit";
+const DEBOUNCE_MS: u128 = 600;
+
+/// 老板键运行时状态。用原子量避免全局静默态的竞态。
+#[derive(Default)]
+pub struct BossKeyState {
+    hidden: AtomicBool,
+    busy: AtomicBool,
+    paused_by_boss: AtomicBool,
+    was_fullscreen: AtomicBool,
+    last_press_ms: AtomicU64,
+    current: Mutex<String>,
+}
+
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default()
+}
+
+/// 只接受上游提供的组合，未知值一律回落为「未设置」。
+pub fn normalize(raw: &str) -> String {
+    let value = raw.trim().to_lowercase().replace(' ', "");
+    if value.is_empty() || value == "off" || value == "未设置" {
+        return String::new();
+    }
+    let normalized = match value.as_str() {
+        "ctrl+shift+b" => "Ctrl+Shift+B",
+        "ctrl+alt+b" => "Ctrl+Alt+B",
+        "ctrl+shift+f" => "Ctrl+Shift+F",
+        "alt+q" => "Alt+Q",
+        "alt+x" => "Alt+X",
+        "alt+z" => "Alt+Z",
+        "f12" => "F12",
+        _ => return String::new(),
+    };
+    normalized.to_string()
+}
+
+pub fn label(raw: &str) -> String {
+    let value = normalize(raw);
+    if value.is_empty() {
+        "未设置".to_string()
+    } else {
+        value
+    }
+}
+
+/// 启动时创建托盘并按持久化设置注册热键。失败只写日志，不影响启动。
+pub fn init(app: &AppHandle, value: &str) {
+    if let Err(e) = init_tray(app) {
+        log::warn!("[boss] 托盘初始化失败（忽略）：{e}");
+    }
+    if let Err(e) = apply(app, value) {
+        log::warn!("[boss] 老板键注册失败（忽略）：{e}");
+    }
+}
+
+fn init_tray(app: &AppHandle) -> Result<(), String> {
+    let show = MenuItem::new(app, "显示 MisaTV", true, None::<&str>).map_err(|e| e.to_string())?;
+    let quit = MenuItem::new(app, "退出 MisaTV", true, None::<&str>).map_err(|e| e.to_string())?;
+    let menu = Menu::new(app).map_err(|e| e.to_string())?;
+    menu.append(&show).map_err(|e| e.to_string())?;
+    menu.append(&quit).map_err(|e| e.to_string())?;
+
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .ok_or_else(|| "默认窗口图标不可用".to_string())?;
+    let tray: TrayIcon<tauri::Wry> = TrayIconBuilder::new()
+        .icon(icon)
+        .tooltip("MisaTV")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            SHOW_ID => restore(app),
+            QUIT_ID => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                restore(tray.app_handle());
+            }
+        })
+        .build(app)
+        .map_err(|e| e.to_string())?;
+    // 必须保持持有，否则 Windows 上托盘图标会被立即销毁。
+    app.manage(tray);
+    Ok(())
+}
+
+/// 更换老板键：先释放旧键再注册新键；未设置时不占用任何全局组合。
+pub fn apply(app: &AppHandle, raw: &str) -> Result<String, String> {
+    let value = normalize(raw);
+    let state = app.state::<BossKeyState>();
+    let previous = {
+        let mut current = state.current.lock().map_err(|e| e.to_string())?;
+        std::mem::take(&mut *current)
+    };
+    if !previous.is_empty() {
+        let _ = app.global_shortcut().unregister(previous.as_str());
+    }
+    if value.is_empty() {
+        log::info!("[boss] 老板键未设置（不占用全局热键）");
+        return Ok(value);
+    }
+    app.global_shortcut()
+        .register(value.as_str())
+        .map_err(|e| format!("{} 注册失败（可能已被其它程序占用）：{}", label(&value), e))?;
+    if let Ok(mut current) = state.current.lock() {
+        *current = value.clone();
+    }
+    log::info!("[boss] 老板键已注册：{}", label(&value));
+    Ok(value)
+}
+
+/// 全局热键回调：去抖 + 沉浸模式不生效。
+pub fn on_hotkey(app: &AppHandle, event_state: ShortcutState) {
+    if event_state != ShortcutState::Pressed {
+        return;
+    }
+    let state = app.state::<BossKeyState>();
+    let now = now_ms();
+    let last = state.last_press_ms.load(Ordering::Relaxed) as u128;
+    if now.saturating_sub(last) < DEBOUNCE_MS {
+        return;
+    }
+    state.last_press_ms.store(now as u64, Ordering::Relaxed);
+
+    if app.state::<StateStore>().snapshot().settings.immersive_mode {
+        return;
+    }
+    toggle(app);
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+pub fn toggle(app: &AppHandle) {
+    let state = app.state::<BossKeyState>();
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let hidden = state.hidden.load(Ordering::SeqCst);
+    let result = if hidden {
+        restore_inner(app, &state)
+    } else {
+        hide_inner(app, &state)
+    };
+    if let Err(e) = result {
+        log::warn!("[boss] 切换窗口失败：{e}");
+    }
+    state.busy.store(false, Ordering::SeqCst);
+}
+
+pub fn restore(app: &AppHandle) {
+    let state = app.state::<BossKeyState>();
+    if !state.hidden.load(Ordering::SeqCst) {
+        return;
+    }
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Err(e) = restore_inner(app, &state) {
+        log::warn!("[boss] 恢复窗口失败：{e}");
+    }
+    state.busy.store(false, Ordering::SeqCst);
+}
+
+fn hide_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
+    // 只有「老板键按下前确实在播放」才记录，避免误恢复用户原本暂停的片子。
+    let mut pause_by_boss = false;
+    if let Ok(st) = app.mpv().get_state(Default::default()) {
+        if !st.paused && !st.path.is_empty() {
+            let _ = app.mpv().pause(Default::default());
+            pause_by_boss = true;
+        }
+    }
+    state.paused_by_boss.store(pause_by_boss, Ordering::SeqCst);
+
+    if let Some(window) = main_window(app) {
+        state
+            .was_fullscreen
+            .store(window.is_fullscreen().unwrap_or(false), Ordering::SeqCst);
+        let _ = window.set_fullscreen(false);
+        window.hide().map_err(|e| e.to_string())?;
+    }
+    state.hidden.store(true, Ordering::SeqCst);
+    log::info!(
+        "[boss] 老板键：已隐藏到托盘{}",
+        if pause_by_boss {
+            "，播放已暂停"
+        } else {
+            ""
+        }
+    );
+    Ok(())
+}
+
+fn restore_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
+    if let Some(window) = main_window(app) {
+        window.show().map_err(|e| e.to_string())?;
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        if state.was_fullscreen.swap(false, Ordering::SeqCst) {
+            let _ = window.set_fullscreen(true);
+        }
+    }
+    state.hidden.store(false, Ordering::SeqCst);
+    if state.paused_by_boss.swap(false, Ordering::SeqCst) {
+        let _ = app.mpv().play(Default::default());
+    }
+    log::info!("[boss] 老板键：已恢复窗口");
+    Ok(())
+}
+
+/// 退出时释放托盘与热键，避免通知区幽灵图标。
+pub fn shutdown(app: &AppHandle) {
+    let state = app.state::<BossKeyState>();
+    if let Ok(current) = state.current.lock() {
+        if !current.is_empty() {
+            let _ = app.global_shortcut().unregister(current.as_str());
+        }
+    }
+    if let Some(tray) = app.try_state::<TrayIcon<tauri::Wry>>() {
+        let _ = tray.set_visible(false);
+    }
+}

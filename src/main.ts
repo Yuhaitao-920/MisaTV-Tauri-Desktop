@@ -21,8 +21,10 @@ import {
   resolvePlay,
   driveHint,
   promptDriveLogin,
+  probeSites,
   toggleFavorite,
   type AppSettings,
+  type SourceHealth,
   type Vod,
   type VodCategory,
   type VodList,
@@ -232,6 +234,94 @@ function renderTextImportDialog(
   });
 }
 
+/** 最近一次源审计结果（仅本次会话，对齐上游 _health 只在当前会话有效）。 */
+let lastSourceHealth: SourceHealth[] = [];
+
+const healthLabel: Record<string, string> = {
+  'ok-content': '有内容',
+  'ok-classes': '有分类',
+  'needs-ext': '需补 ext',
+  empty: '不可用',
+  error: '不可用',
+};
+
+function healthRows(results: SourceHealth[]): string {
+  if (!results.length) return '<div class="empty">还没有体检结果，先点「开始体检」</div>';
+  return results.map((h) => `
+    <div class="list-row">
+      <span class="list-row__index ${h.ok ? 'is-ok' : 'is-bad'}">${healthLabel[h.status] ?? '不可用'}</span>
+      <span style="flex:1;min-width:0">
+        <span class="list-row__title">${escapeHtml(h.name)}</span>
+        <small class="list-row__sub">${escapeHtml(h.message)}${h.elapsedMs > 0 ? ` · ${h.elapsedMs}ms` : ''}</small>
+      </span>
+    </div>`).join('');
+}
+
+function openAuditDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog site-manager">
+      <h2>站点体检 · 源审计</h2>
+      <p>逐站探测首页，按上游口径标出有内容 / 有分类 / 需补 ext / 不可用。错误信息已脱敏。</p>
+      <div id="audit-summary" class="feat-note">共 ${lastSourceHealth.length} 个站点</div>
+      <div class="site-manager__list" id="audit-list">${healthRows(lastSourceHealth)}</div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>关闭</button>
+        <button class="btn-ghost" data-export>导出报告</button>
+        <button class="btn-primary" data-run>开始体检</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-export]')?.addEventListener('click', () => exportAuditReport());
+  el.querySelector('[data-run]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = '体检中…';
+    const list = el.querySelector<HTMLElement>('#audit-list')!;
+    list.innerHTML = '<div class="empty">正在逐站探测，可能需要十几秒…</div>';
+    try {
+      lastSourceHealth = await probeSites();
+      const ok = lastSourceHealth.filter((h) => h.ok).length;
+      const summary = el.querySelector<HTMLElement>('#audit-summary')!;
+      summary.textContent = `${lastSourceHealth.length} 个站点 · ${ok} 个可用 · ${lastSourceHealth.length - ok} 个异常`;
+      list.innerHTML = healthRows(lastSourceHealth);
+      showToast(`体检完成：${ok}/${lastSourceHealth.length} 个站点可用`);
+    } catch (err) {
+      list.innerHTML = `<div class="empty">体检失败：${escapeHtml(String(err))}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '重新体检';
+    }
+  });
+}
+
+function exportAuditReport() {
+  const report = {
+    app: 'MisaTV Tauri Desktop',
+    generatedAt: new Date().toISOString(),
+    total: lastSourceHealth.length,
+    ok: lastSourceHealth.filter((h) => h.ok).length,
+    results: lastSourceHealth,
+  };
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>审计报告导出</h2>
+      <p>包含站点状态、条目/分类数量、耗时与脱敏后的错误说明，可复制粘贴给开发者定位问题。</p>
+      <textarea readonly style="width:100%;height:260px;background:var(--card-2);color:var(--text);border:1px solid var(--divider);border-radius:14px;padding:12px;font-size:11px;font-family:monospace">${escapeHtml(JSON.stringify(report, null, 2))}</textarea>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-copy>复制</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-copy]')?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(JSON.stringify(report, null, 2)); showToast('审计报告已复制'); }
+    catch { showToast('复制失败，请手动选择文本'); }
+  });
+}
+
 /**
  * 站点选择器：点击首页顶部站点名/站点数时打开。
  * 对齐上游 source_picker：带搜索、显示可用数量、当前站点高亮。
@@ -275,6 +365,8 @@ function renderSiteManager(
       <div class="site-manager__list" id="site-list">${allRow}${rowHtml(sites, 0) || ''}</div>
       <div class="dialog__actions">
         <button class="btn-ghost" data-close>关闭</button>
+        <button class="btn-ghost" data-audit>站点体检</button>
+        <button class="btn-ghost" data-audit-export>导出报告</button>
         <button class="btn-primary" data-import-sub>导入订阅</button>
       </div>
     </div>`;
@@ -284,6 +376,14 @@ function renderSiteManager(
   el.querySelector('[data-import-sub]')?.addEventListener('click', () => {
     close();
     onImport();
+  });
+  el.querySelector('[data-audit]')?.addEventListener('click', () => {
+    close();
+    openAuditDialog();
+  });
+  el.querySelector('[data-audit-export]')?.addEventListener('click', () => {
+    close();
+    exportAuditReport();
   });
   const listEl = el.querySelector<HTMLElement>('#site-list')!;
   const bindRows = () => {
@@ -874,6 +974,10 @@ async function renderTab() {
         onSetting: async (key, value) => {
           const s = store.state?.settings ?? ({} as AppSettings);
           await store.patch({ settings: { ...s, [key]: value } });
+        },
+        onBossKey: async (value) => {
+          const s = store.state?.settings ?? ({} as AppSettings);
+          await store.patch({ settings: { ...s, bossKey: value } });
         },
       });
       break;

@@ -1,7 +1,7 @@
 import {
   netdiskQr, netdiskPoll, netdiskProviders, netdiskResolve, saveNetdisk,
   openExternal, getState, webdavList, parseMagnet, probeRange,
-  spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList,
+  spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList, setBossKey,
   type QrSession, type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type WebDavEntry, defaultSettings, type AppSettings,
 } from '../api';
@@ -12,6 +12,25 @@ export interface FeatureHandlers {
   onSetting?: (key: keyof AppSettings, value: boolean | string | number) => void;
   settings?: AppSettings;
   onOpenUrl?: (url: string, title: string) => void;
+  /** 老板键注册成功后回传归一化值，由调用方同步进持久化设置。 */
+  onBossKey?: (value: string) => void;
+}
+
+/** 对齐上游 kBossKeyShortcuts：默认未设置，不替用户占用任何全局组合键。 */
+const BOSS_KEY_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: '', label: '未设置（不占用全局热键）' },
+  { value: 'ctrl+shift+b', label: 'Ctrl + Shift + B' },
+  { value: 'ctrl+alt+b', label: 'Ctrl + Alt + B' },
+  { value: 'ctrl+shift+f', label: 'Ctrl + Shift + F' },
+  { value: 'alt+q', label: 'Alt + Q' },
+  { value: 'alt+x', label: 'Alt + X' },
+  { value: 'alt+z', label: 'Alt + Z' },
+  { value: 'f12', label: 'F12' },
+];
+
+function bossKeyLabel(raw: string | undefined): string {
+  const value = (raw ?? '').trim().toLowerCase().replace(/\s+/g, '');
+  return BOSS_KEY_OPTIONS.find((o) => o.value === value)?.label ?? '未设置';
 }
 
 function esc(s: string) {
@@ -102,6 +121,22 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
             <span class="setting-item__label">无痕模式<small>开启后所有播放都不写入观看历史与断点进度；播放器内仍可对单次播放临时关闭</small></span>
             <span class="switch ${incognitoOn ? 'is-on' : ''}"><span class="switch__knob"></span></span>
           </div>
+        </div>
+      </section>
+
+      <section class="feat-card">
+        <div class="feat-card__head">
+          <span class="feat-card__icon">${icons.power}</span>
+          <span class="feat-card__title">老板键</span>
+          <span class="feat-card__trail ${s.bossKey ? 'is-on' : ''}" id="feat-boss-state">${esc(bossKeyLabel(s.bossKey))}</span>
+        </div>
+        <div class="feat-card__divider"></div>
+        <div class="feat-card__body">
+          <div class="feat-row">
+            <span class="setting-item__label">快捷键<small>按下后暂停视频并把窗口收进托盘；再按一次或点托盘图标恢复。沉浸观影模式下不生效。</small></span>
+            <button class="btn-ghost feat-row__action" data-feature="boss-key">设置 ›</button>
+          </div>
+          <div class="feat-note">默认不注册任何全局热键。若所选组合被其它软件占用，会提示换一个。</div>
         </div>
       </section>
 
@@ -481,6 +516,49 @@ async function syncplayDialog() {
   try { await render(); } catch (e) { result.textContent = `失败：${String(e)}`; }
 }
 
+async function bossKeyDialog(handlers: FeatureHandlers) {
+  const initial = (handlers.settings?.bossKey ?? '').trim().toLowerCase();
+  const el = dialog('老板键', `
+    <p>按下后自动暂停视频并把软件收进系统托盘；再按一次老板键或点托盘图标，回到之前的播放状态与窗口形态。</p>
+    <p class="feat-note">默认不占用任何全局热键；只有选择一个组合后才会生效。沉浸观影模式下不生效。</p>
+    <div class="boss-key-options">
+      ${BOSS_KEY_OPTIONS.map((o) => `
+        <label class="boss-key-option">
+          <input type="radio" name="boss-key" value="${esc(o.value)}" ${o.value === initial ? 'checked' : ''} />
+          <span>${esc(o.label)}</span>
+        </label>`).join('')}
+    </div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-save>保存</button></div>
+  `);
+  el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
+  el.querySelector('[data-save]')?.addEventListener('click', async () => {
+    const picked = el.querySelector<HTMLInputElement>('input[name="boss-key"]:checked')?.value ?? '';
+    const btn = el.querySelector<HTMLButtonElement>('[data-save]');
+    if (btn) { btn.disabled = true; btn.textContent = '正在注册…'; }
+    try {
+      const applied = await setBossKey(picked);
+      handlers.onBossKey?.(applied);
+      const state = document.querySelector<HTMLElement>('#feat-boss-state');
+      if (state) {
+        state.textContent = bossKeyLabel(applied);
+        state.classList.toggle('is-on', !!applied);
+      }
+      el.remove();
+    } catch (e) {
+      if (btn) { btn.disabled = false; btn.textContent = '保存'; }
+      const tip = el.querySelector<HTMLElement>('.dialog__actions');
+      if (tip && !tip.querySelector('.boss-key-error')) {
+        const span = document.createElement('span');
+        span.className = 'boss-key-error';
+        span.style.color = 'var(--danger)';
+        span.style.fontSize = '12px';
+        span.textContent = String(e);
+        tip.prepend(span);
+      }
+    }
+  });
+}
+
 export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) {
   root.querySelectorAll<HTMLElement>('[data-feature]').forEach((el) => {
     el.addEventListener('click', (e) => {
@@ -497,6 +575,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'syncplay-join': void syncplayDialog(); break;
         case 'device-name': void deviceNameDialog(); break;
         case 'filter-words': void filterWordsDialog(); break;
+        case 'boss-key': void bossKeyDialog(handlers); break;
       }
     });
   });
@@ -531,6 +610,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     case 'syncplay-join': void syncplayDialog(); break;
     case 'device-name': deviceNameDialog(); break;
     case 'filter-words': filterWordsDialog(); break;
+    case 'boss-key': void bossKeyDialog(handlers); break;
     default: break;
   }
 }

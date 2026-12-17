@@ -176,13 +176,26 @@ pub struct AppSettings {
     /// 无痕模式：播放不写入观看历史/断点（对齐上游 playerSettings.incognito）
     #[serde(default)]
     pub incognito: bool,
+    /// 老板键：暂停视频并隐藏到托盘 / 恢复；空串表示未设置，不占用全局热键。
+    #[serde(default)]
+    pub boss_key: String,
 }
 
-fn default_true() -> bool { true }
-fn default_one() -> f64 { 1.0 }
-fn default_player() -> String { "libmpv".into() }
-fn default_aspect() -> String { "默认".into() }
-fn default_columns() -> i32 { 3 }
+fn default_true() -> bool {
+    true
+}
+fn default_one() -> f64 {
+    1.0
+}
+fn default_player() -> String {
+    "libmpv".into()
+}
+fn default_aspect() -> String {
+    "默认".into()
+}
+fn default_columns() -> i32 {
+    3
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -200,6 +213,7 @@ impl Default for AppSettings {
             flow_receive_enabled: false,
             content_filter_enabled: true,
             incognito: false,
+            boss_key: String::new(),
         }
     }
 }

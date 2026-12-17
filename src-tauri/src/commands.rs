@@ -31,8 +31,23 @@ pub fn get_state(store: State<'_, StateStore>) -> AppState {
 }
 
 #[tauri::command]
-pub fn set_state(store: State<'_, StateStore>, patch: serde_json::Value) -> Result<AppState, String> {
+pub fn set_state(
+    store: State<'_, StateStore>,
+    patch: serde_json::Value,
+) -> Result<AppState, String> {
     store.patch(patch)
+}
+
+/// 设置老板键：先注册/释放全局热键，成功后才持久化，避免设置显示成功但按了没反应。
+#[tauri::command]
+pub fn set_boss_key(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    value: String,
+) -> Result<String, String> {
+    let normalized = services::boss_key::apply(&app, &value)?;
+    store.patch(serde_json::json!({ "settings": { "bossKey": normalized } }))?;
+    Ok(normalized)
 }
 
 #[tauri::command]
@@ -169,7 +184,8 @@ async fn download_subscription(url: &str) -> Result<String, String> {
 
     if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() {
         for ip in resolve_via_doh(&host).await {
-            match build_subscription_client(Some((host.clone(), SocketAddr::new(ip, port))), false) {
+            match build_subscription_client(Some((host.clone(), SocketAddr::new(ip, port))), false)
+            {
                 Ok(client) => attempts.push((format!("DoH {ip}"), client)),
                 Err(e) => log::warn!("DoH 客户端构建失败 {ip}: {e}"),
             }
@@ -177,7 +193,10 @@ async fn download_subscription(url: &str) -> Result<String, String> {
     }
 
     let lower = last_error.to_lowercase();
-    if ["certificate", "tls", "ssl", "peer"].iter().any(|k| lower.contains(k)) {
+    if ["certificate", "tls", "ssl", "peer"]
+        .iter()
+        .any(|k| lower.contains(k))
+    {
         match build_subscription_client(None, true) {
             Ok(client) => attempts.push(("宽松证书直连".to_string(), client)),
             Err(e) => log::warn!("宽松证书客户端构建失败: {e}"),
@@ -204,16 +223,22 @@ async fn download_subscription(url: &str) -> Result<String, String> {
         }
     }
 
-    Err(format!("下载订阅失败: {last_error}（已尝试直连、DoH IP 回退与证书回退）"))
+    Err(format!(
+        "下载订阅失败: {last_error}（已尝试直连、DoH IP 回退与证书回退）"
+    ))
 }
 
 #[tauri::command]
-pub async fn import_subscription(store: State<'_, StateStore>, text: String) -> Result<usize, String> {
-    let body = if text.trim_start().starts_with("http://") || text.trim_start().starts_with("https://") {
-        download_subscription(text.trim()).await?
-    } else {
-        text
-    };
+pub async fn import_subscription(
+    store: State<'_, StateStore>,
+    text: String,
+) -> Result<usize, String> {
+    let body =
+        if text.trim_start().starts_with("http://") || text.trim_start().starts_with("https://") {
+            download_subscription(text.trim()).await?
+        } else {
+            text
+        };
 
     let sites = cms::parse_subscription(&body)?;
     let mut next = store.snapshot();
@@ -258,7 +283,11 @@ pub async fn import_subscription(store: State<'_, StateStore>, text: String) -> 
         parses_count,
         flags_count,
         lives_len_for_log,
-        if spider_url_for_log.is_empty() { "无" } else { "有" }
+        if spider_url_for_log.is_empty() {
+            "无"
+        } else {
+            "有"
+        }
     );
     Ok(count)
 }
@@ -349,8 +378,8 @@ pub fn export_backup(store: State<'_, StateStore>) -> Result<String, String> {
 pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize, String> {
     let value: serde_json::Value =
         serde_json::from_str(&json).map_err(|e| format!("备份 JSON 解析失败: {e}"))?;
-    let _: AppState = serde_json::from_value(value.clone())
-        .map_err(|e| format!("备份结构不兼容: {e}"))?;
+    let _: AppState =
+        serde_json::from_value(value.clone()).map_err(|e| format!("备份结构不兼容: {e}"))?;
     store.patch(value)?;
     Ok(1)
 }
@@ -363,6 +392,30 @@ pub fn list_sites(store: State<'_, StateStore>) -> Vec<SiteConfig> {
         .into_iter()
         .filter(|s| s.enabled)
         .collect()
+}
+
+/// 逐站体检（源审计）：按上游 SourceHealth 口径返回每个站点的状态与脱敏说明。
+#[tauri::command]
+pub async fn probe_sites<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+) -> Result<Vec<services::site_health::SourceHealth>, String> {
+    let state = store.snapshot();
+    let sites: Vec<SiteConfig> = state
+        .site_configs
+        .into_iter()
+        .filter(|s| s.enabled)
+        .collect();
+    let spider_url = state.spider_url.clone();
+    let results = stream::iter(sites.into_iter().map(|site| {
+        let app = app.clone();
+        let spider = spider_url.clone();
+        async move { services::site_health::probe(&app, &site, &spider).await }
+    }))
+    .buffer_unordered(8)
+    .collect::<Vec<_>>()
+    .await;
+    Ok(results)
 }
 
 #[tauri::command]
@@ -414,8 +467,13 @@ pub async fn fetch_home<R: tauri::Runtime>(
                     return None;
                 }
                 with_timeout(services::spider_runtime::fetch_home(
-                    &app, &site, &spider, type_id.as_deref(), page_num,
-                )).await
+                    &app,
+                    &site,
+                    &spider,
+                    type_id.as_deref(),
+                    page_num,
+                ))
+                .await
             } else {
                 with_timeout(cms::fetch_home(&site, type_id.as_deref(), page_num)).await
             };
@@ -444,14 +502,25 @@ pub async fn fetch_home<R: tauri::Runtime>(
                     }
                 }
             }
-            Ok(None) => break,          // 所有站点都完成
-            Err(_) => {                  // 预算到点，停止等待剩余站点
-                log::info!("首页抓取到达 {}s 预算，已完成 {}/{} 个站点", budget.as_secs(), done, site_count);
+            Ok(None) => break, // 所有站点都完成
+            Err(_) => {
+                // 预算到点，停止等待剩余站点
+                log::info!(
+                    "首页抓取到达 {}s 预算，已完成 {}/{} 个站点",
+                    budget.as_secs(),
+                    done,
+                    site_count
+                );
                 break;
             }
         }
     }
-    log::info!("首页加载完成: {} 个站点({} 已响应), {} 条数据", site_count, done, result.list.len());
+    log::info!(
+        "首页加载完成: {} 个站点({} 已响应), {} 条数据",
+        site_count,
+        done,
+        result.list.len()
+    );
 
     // 仅默认首页（全站点、第一页、无分类）写缓存，供下次冷启动秒开。
     if site_key.is_none() && type_id.is_none() && page.unwrap_or(1) <= 1 {
@@ -501,7 +570,11 @@ pub async fn fetch_detail<R: tauri::Runtime>(
         return Ok(fallback);
     }
     match services::spider_runtime::detail(&app, &site, &spider_url, &id).await {
-        Ok(list) => list.list.into_iter().next().ok_or_else(|| "蜘蛛未返回详情数据".to_string()),
+        Ok(list) => list
+            .list
+            .into_iter()
+            .next()
+            .ok_or_else(|| "蜘蛛未返回详情数据".to_string()),
         Err(e) => {
             log::warn!("蜘蛛详情失败，回退首页数据: {e}");
             Ok(fallback)
@@ -607,37 +680,45 @@ pub async fn resolve_parse<R: tauri::Runtime>(
     let state = store.snapshot();
     let parses = state.parses.clone();
     let app_for_sniff = app.clone();
-    let resolved = services::parse_service::resolve(&parses, &target, &headers, &click, move |url, h, c| {
-        let app = app_for_sniff.clone();
-        async move {
-            let args = tauri_plugin_sniff::SniffArgs {
-                url: url.clone(),
-                headers: h.clone(),
-                click: c,
-                timeout_ms: 20_000,
-            };
-            let mobile = tokio::task::spawn_blocking(move || app.sniff().sniff(args))
-                .await
-                .ok()
-                .and_then(|result| result.ok());
-            match mobile {
-                Some(hit) if hit.ok && !hit.url.is_empty() => {
-                    Some(services::parse_service::ParseResolution {
-                        url: hit.url,
-                        headers: hit.headers,
-                        via: if hit.via.is_empty() { "sniff".into() } else { hit.via },
-                    })
+    let resolved =
+        services::parse_service::resolve(&parses, &target, &headers, &click, move |url, h, c| {
+            let app = app_for_sniff.clone();
+            async move {
+                let args = tauri_plugin_sniff::SniffArgs {
+                    url: url.clone(),
+                    headers: h.clone(),
+                    click: c,
+                    timeout_ms: 20_000,
+                };
+                let mobile = tokio::task::spawn_blocking(move || app.sniff().sniff(args))
+                    .await
+                    .ok()
+                    .and_then(|result| result.ok());
+                match mobile {
+                    Some(hit) if hit.ok && !hit.url.is_empty() => {
+                        Some(services::parse_service::ParseResolution {
+                            url: hit.url,
+                            headers: hit.headers,
+                            via: if hit.via.is_empty() {
+                                "sniff".into()
+                            } else {
+                                hit.via
+                            },
+                        })
+                    }
+                    _ => services::parse_service::http_sniff(&url, &h).await,
                 }
-                _ => services::parse_service::http_sniff(&url, &h).await,
             }
-        }
-    })
-    .await;
+        })
+        .await;
     let target_preview: String = target.chars().take(200).collect();
     match &resolved {
         Some(hit) => {
             let url_preview: String = hit.url.chars().take(200).collect();
-            log::info!("resolve_parse: target={target_preview} -> {url_preview} ({})", hit.via);
+            log::info!(
+                "resolve_parse: target={target_preview} -> {url_preview} ({})",
+                hit.via
+            );
         }
         None => log::warn!("resolve_parse: target={target_preview} -> 无结果"),
     }
@@ -739,7 +820,12 @@ pub async fn search_vods<R: tauri::Runtime>(
             Err(e) => log::warn!("搜索站点 {} 失败: {}", name, e),
         }
     }
-    log::info!("搜索 \"{}\" 完成: {} 个站点, {} 条结果", keyword, site_count, all.len());
+    log::info!(
+        "搜索 \"{}\" 完成: {} 个站点, {} 条结果",
+        keyword,
+        site_count,
+        all.len()
+    );
 
     let mut seen = std::collections::HashSet::new();
     all.retain(|vod| {
@@ -752,12 +838,17 @@ pub async fn search_vods<R: tauri::Runtime>(
 // ---------- 阶段5：网盘 / WebDAV / BT ----------
 
 #[tauri::command]
-pub async fn netdisk_qr(config: services::netdisk::NetdiskConfig) -> Result<services::netdisk::QrSession, String> {
+pub async fn netdisk_qr(
+    config: services::netdisk::NetdiskConfig,
+) -> Result<services::netdisk::QrSession, String> {
     services::netdisk::create_session(&config).await
 }
 
 #[tauri::command]
-pub async fn netdisk_poll(config: services::netdisk::NetdiskConfig, state: String) -> Result<serde_json::Value, String> {
+pub async fn netdisk_poll(
+    config: services::netdisk::NetdiskConfig,
+    state: String,
+) -> Result<serde_json::Value, String> {
     services::netdisk::poll(&config, &state).await
 }
 
@@ -769,12 +860,19 @@ pub fn netdisk_providers() -> Vec<services::netdisk::ProviderInfo> {
 
 /// 网盘分享免转存取链（夸克/UC），只返回直链，不转存到用户网盘。
 #[tauri::command]
-pub async fn netdisk_resolve(provider: String, share_url: String, cookie: String) -> Result<Vec<services::netdisk::ShareFile>, String> {
+pub async fn netdisk_resolve(
+    provider: String,
+    share_url: String,
+    cookie: String,
+) -> Result<Vec<services::netdisk::ShareFile>, String> {
     services::netdisk::resolve_share(&provider, &share_url, &cookie).await
 }
 
 #[tauri::command]
-pub fn save_netdisk(store: State<'_, StateStore>, account: crate::models::NetdiskAccount) -> Result<(), String> {
+pub fn save_netdisk(
+    store: State<'_, StateStore>,
+    account: crate::models::NetdiskAccount,
+) -> Result<(), String> {
     let mut next = store.snapshot();
     next.netdisks.retain(|a| a.provider != account.provider);
     next.netdisks.push(account);
@@ -783,12 +881,18 @@ pub fn save_netdisk(store: State<'_, StateStore>, account: crate::models::Netdis
 }
 
 #[tauri::command]
-pub async fn webdav_list(config: services::webdav::WebDavConfig, path: Option<String>) -> Result<Vec<services::webdav::WebDavEntry>, String> {
+pub async fn webdav_list(
+    config: services::webdav::WebDavConfig,
+    path: Option<String>,
+) -> Result<Vec<services::webdav::WebDavEntry>, String> {
     services::webdav::list(&config, path.as_deref()).await
 }
 
 #[tauri::command]
-pub fn save_webdav(store: State<'_, StateStore>, account: crate::models::WebDavAccount) -> Result<(), String> {
+pub fn save_webdav(
+    store: State<'_, StateStore>,
+    account: crate::models::WebDavAccount,
+) -> Result<(), String> {
     let mut next = store.snapshot();
     next.webdavs.retain(|a| a.name != account.name);
     next.webdavs.push(account);
@@ -828,18 +932,26 @@ pub fn spider_shell_info() -> services::spider::jar::ShellInfo {
 }
 
 #[tauri::command]
-pub async fn epg_fetch(url: String, channel: Option<String>) -> Result<Vec<services::epg::Programme>, String> {
+pub async fn epg_fetch(
+    url: String,
+    channel: Option<String>,
+) -> Result<Vec<services::epg::Programme>, String> {
     services::epg::fetch(&url, channel.as_deref()).await
 }
 
 #[tauri::command]
-pub fn epg_parse(xml: String, channel: Option<String>) -> Result<Vec<services::epg::Programme>, String> {
+pub fn epg_parse(
+    xml: String,
+    channel: Option<String>,
+) -> Result<Vec<services::epg::Programme>, String> {
     services::epg::parse_xmltv(&xml, channel.as_deref())
 }
 
 /// 抓取远程直播订阅并解析成频道列表（对齐上游 live_service.fetch）。
 #[tauri::command]
-pub async fn fetch_live_subscription(url: String) -> Result<Vec<crate::models::LiveChannel>, String> {
+pub async fn fetch_live_subscription(
+    url: String,
+) -> Result<Vec<crate::models::LiveChannel>, String> {
     services::live::fetch_subscription(&url).await
 }
 
@@ -924,12 +1036,16 @@ pub fn export_logs(app: tauri::AppHandle) -> Result<String, String> {
 // ---------- 媒体服务器（Emby / Jellyfin）----------
 
 #[tauri::command]
-pub async fn media_server_test(server: MediaServer) -> Result<services::media_server::ServerInfo, String> {
+pub async fn media_server_test(
+    server: MediaServer,
+) -> Result<services::media_server::ServerInfo, String> {
     services::media_server::test(&server).await
 }
 
 #[tauri::command]
-pub async fn media_server_libraries(server: MediaServer) -> Result<Vec<services::media_server::MediaLibrary>, String> {
+pub async fn media_server_libraries(
+    server: MediaServer,
+) -> Result<Vec<services::media_server::MediaLibrary>, String> {
     services::media_server::libraries(&server).await
 }
 
@@ -956,9 +1072,16 @@ pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
         &server,
         &services::media_server::MediaItem {
             id: item_id,
-            name: String::new(), subtitle: String::new(), kind: String::new(),
-            series_name: String::new(), season_number: 0, episode_number: 0,
-            played: false, position_ms: 0, is_series: false, is_playable: true,
+            name: String::new(),
+            subtitle: String::new(),
+            kind: String::new(),
+            series_name: String::new(),
+            season_number: 0,
+            episode_number: 0,
+            played: false,
+            position_ms: 0,
+            is_series: false,
+            is_playable: true,
         },
     )
 }
@@ -969,9 +1092,16 @@ pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
         &server,
         &services::media_server::MediaItem {
             id: item_id,
-            name: String::new(), subtitle: String::new(), kind: String::new(),
-            series_name: String::new(), season_number: 0, episode_number: 0,
-            played: false, position_ms: 0, is_series: false, is_playable: true,
+            name: String::new(),
+            subtitle: String::new(),
+            kind: String::new(),
+            series_name: String::new(),
+            season_number: 0,
+            episode_number: 0,
+            played: false,
+            position_ms: 0,
+            is_series: false,
+            is_playable: true,
         },
     )
 }
