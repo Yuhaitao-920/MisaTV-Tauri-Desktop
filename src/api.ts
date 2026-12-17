@@ -64,6 +64,8 @@ export interface AppSettings {
   flowReceiveEnabled?: boolean;
   /** 功能页：内容过滤开关（对齐上游 contentFilter.enabled） */
   contentFilterEnabled?: boolean;
+  /** 无痕模式：播放不写观看历史/断点（对齐上游 playerSettings.incognito） */
+  incognito?: boolean;
 }
 
 export interface AppState {
@@ -136,6 +138,7 @@ export const defaultSettings: AppSettings = {
   homeColumns: 3,
   flowReceiveEnabled: false,
   contentFilterEnabled: true,
+  incognito: false,
 };
 
 const fallback: AppState = {

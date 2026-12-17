@@ -233,6 +233,11 @@ input { outline: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   text-shadow: 0 2px 8px rgba(0,0,0,.7);
 }
+.poster__variants {
+  position: absolute; right: 6px; top: 6px; z-index: 3;
+  padding: 2px 6px; border-radius: 8px; background: var(--accent);
+  color: #10160e; font-size: 10px; font-weight: 800;
+}
 .poster__title {
   padding: 8px 2px 0;
   font-size: 13px; font-weight: 600; line-height: 1.25;
@@ -396,6 +401,10 @@ input { outline: none; }
   color: var(--text-dim);
 }
 .episode.is-active { background: var(--accent-strong); color: var(--text); outline: 1px solid rgba(168,217,155,.4); }
+@keyframes ep-pulse { 0%,100% { box-shadow: 0 0 0 0 rgba(168,217,155,0); } 40% { box-shadow: 0 0 0 5px rgba(168,217,155,.45); } }
+.episode--pulse { animation: ep-pulse .6s ease-out 2; }
+#btn-sleep.is-active { color: var(--accent); }
+#btn-sleep.is-active svg { filter: drop-shadow(0 0 4px rgba(168,217,155,.6)); }
 .cast-row { display: flex; gap: 12px; overflow-x: auto; padding-bottom: 4px; }
 .cast { flex: 0 0 auto; width: 62px; text-align: center; font-size: 11px; color: var(--text-dim); }
 .cast img { width: 62px; height: 62px; border-radius: 50%; object-fit: cover; background: var(--card-2); }
@@ -803,6 +812,20 @@ body:has(.player-page[data-ready="true"]) .page-host {
   opacity: 0; pointer-events: none; transition: opacity .15s;
 }
 .search-field__clear.is-visible { opacity: 1; pointer-events: auto; }
+.search-suggest {
+  background: var(--card); border: 1px solid var(--border, rgba(128,128,128,.2));
+  border-radius: 14px; margin-top: 6px; overflow: hidden;
+}
+.suggest-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 12px; background: none; border: 0; color: var(--text);
+  text-align: left; font-size: 13px;
+}
+.suggest-row + .suggest-row { border-top: 1px solid var(--border, rgba(128,128,128,.12)); }
+.suggest-row__icon { flex: 0 0 auto; color: var(--text-faint); display: grid; place-items: center; }
+.suggest-row__icon svg { width: 18px; height: 18px; }
+.suggest-row__title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-row__kind { flex: 0 0 auto; font-size: 11px; color: var(--accent); }
 .search-recent { padding-top: 16px; }
 .section-title--row { justify-content: space-between; margin-bottom: 10px; }
 .link-btn { background: none; border: 0; color: var(--accent); font-size: 11px; font-weight: 600; }

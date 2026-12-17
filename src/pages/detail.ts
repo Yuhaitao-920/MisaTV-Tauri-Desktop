@@ -79,7 +79,7 @@ export function renderDetail(title: string, vod: Vod | null): string {
       ${
         lines.length
           ? `<div class="panel">
-        <div class="panel__title panel__title--row"><span>选集</span><small>${episodes.length} 集 · ${lines.length} 线路 <button class="link-btn" data-all-episodes style="margin-left:8px">全部选集 ›</button></small></div>
+        <div class="panel__title panel__title--row"><span>选集</span><small>${episodes.length} 集 · ${lines.length} 线路 <button class="link-btn" data-locate-current style="margin-left:8px">定位当前</button> <button class="link-btn" data-all-episodes style="margin-left:8px">全部选集 ›</button></small></div>
         ${
           lines.length > 1
             ? `<div class="chips detail-lines">
@@ -168,6 +168,15 @@ export function bindDetail(
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   root.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((b) => b.addEventListener('click', onFavorite));
+
+  /** 定位当前集：对齐上游 detail_page.dart locateCurrent/--jumpToActive，把高亮集滚到视口并脉冲提示。 */
+  root.querySelector<HTMLButtonElement>('[data-locate-current]')?.addEventListener('click', () => {
+    const active = epGrid?.querySelector<HTMLElement>('.episode.is-active');
+    if (!active) return;
+    active.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+    active.classList.add('episode--pulse');
+    window.setTimeout(() => active.classList.remove('episode--pulse'), 1200);
+  });
 
   /** 点击海报看大图：对齐上游 detail_page.dart 的 _openCover（InteractiveViewer + 点击关闭）。 */
   root.querySelector<HTMLImageElement>('[data-open-cover]')?.addEventListener('click', () => {

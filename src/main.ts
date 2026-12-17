@@ -784,9 +784,15 @@ async function renderTab() {
       break;
     }
     case 'search':
+      // 本地联想源：观看历史 + 收藏（对齐上游 search_page.dart _localSuggestions）
+      const localSources = [
+        ...(store.state?.history ?? []).map((h) => ({ title: h.title, kind: 'history' as const })),
+        ...(store.state?.favorites ?? []).map((f) => ({ title: f.title, kind: 'favorite' as const })),
+      ].filter((x, i, arr) => arr.findIndex((y) => y.title === x.title) === i);
       host.innerHTML = imShell(renderSearch(
         store.state?.searchHistory ?? [],
         (store.state?.siteConfigs ?? []).filter((s) => s.enabled !== false).length,
+        localSources,
       ), 'search');
       bindSearch(host, {
         openDetail: (vod) => openDetail(vod.id, vod.name, vod),
@@ -957,7 +963,10 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
   currentTitle = title;
   currentVod = vod ?? { id, name: title };
   currentEpisodes = parseEpisodes(currentVod);
-  void recordHistory(currentVod, 0).then(() => store.init());
+  // 无痕模式：不记录观看历史（对齐上游 playerSettings.incognito）
+  if (!store.state?.settings?.incognito) {
+    void recordHistory(currentVod, 0).then(() => store.init());
+  }
   if (overlay !== 'detail') pushHistory();
   overlay = 'detail';
   void renderTab();

@@ -167,6 +167,15 @@ pub struct AppSettings {
     pub default_rate: f64,
     #[serde(default = "default_columns")]
     pub home_columns: i32,
+    /// 功能页：接收其他设备流转（对齐上游 flowReceiveEnabled）
+    #[serde(default)]
+    pub flow_receive_enabled: bool,
+    /// 功能页：内容过滤开关（对齐上游 contentFilter.enabled）
+    #[serde(default = "default_true")]
+    pub content_filter_enabled: bool,
+    /// 无痕模式：播放不写入观看历史/断点（对齐上游 playerSettings.incognito）
+    #[serde(default)]
+    pub incognito: bool,
 }
 
 fn default_true() -> bool { true }
@@ -188,6 +197,9 @@ impl Default for AppSettings {
             aspect_ratio: "默认".into(),
             default_rate: 1.0,
             home_columns: 3,
+            flow_receive_enabled: false,
+            content_filter_enabled: true,
+            incognito: false,
         }
     }
 }

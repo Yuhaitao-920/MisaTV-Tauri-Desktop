@@ -24,6 +24,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
   // （一起看 / 接收设备流转 / 内容过滤），状态一眼可见。
   const flowOn = !!(s as unknown as Record<string, unknown>).flowReceiveEnabled;
   const filterOn = !!(s as unknown as Record<string, unknown>).contentFilterEnabled;
+  const incognitoOn = !!s.incognito;
   return `
     <div class="page" id="page-features">
       <div class="feat-head">
@@ -85,6 +86,21 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row">
             <span class="setting-item__label">屏蔽词管理</span>
             <button class="btn-ghost feat-row__action" data-feature="filter-words">编辑 ›</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="feat-card">
+        <div class="feat-card__head">
+          <span class="feat-card__icon">${icons.shield}</span>
+          <span class="feat-card__title">观影隐私</span>
+          <span class="feat-card__trail ${incognitoOn ? 'is-on' : ''}" id="feat-incognito-state">${incognitoOn ? '已开启' : '已关闭'}</span>
+        </div>
+        <div class="feat-card__divider"></div>
+        <div class="feat-card__body">
+          <div class="setting-item setting-item--toggle" data-setting="incognito" data-type="bool">
+            <span class="setting-item__label">无痕模式<small>开启后所有播放都不写入观看历史与断点进度；播放器内仍可对单次播放临时关闭</small></span>
+            <span class="switch ${incognitoOn ? 'is-on' : ''}"><span class="switch__knob"></span></span>
           </div>
         </div>
       </section>
@@ -499,6 +515,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
   };
   syncSwitch('flowReceiveEnabled', '#feat-flow-state');
   syncSwitch('contentFilterEnabled', '#feat-filter-state');
+  syncSwitch('incognito', '#feat-incognito-state');
 }
 
 /** 统一功能弹窗入口：供功能页与设置页「网盘与数据」分页复用。 */

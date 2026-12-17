@@ -46,6 +46,7 @@ export function renderPlayer(ctx: PlayerContext): string {
           <small>${esc(ctx.episodes?.[0]?.name ?? '第01集')} · 正在播放</small>
         </div>
         <span class="player-top__actions">
+          <button class="icon-btn" id="btn-sleep" title="睡眠定时">${icons.timer}</button>
           <button class="icon-btn" id="btn-pin" title="置顶">${icons.pin}</button>
           <button class="icon-btn" id="btn-cast" title="投屏">${icons.cast}</button>
           <button class="icon-btn" id="btn-episodes" title="播放列表">${icons.list}</button>
@@ -186,6 +187,56 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toastEl.style.display = 'none'), 1500);
   };
+  // ---- 睡眠定时（对齐上游 player_page.dart SleepTimer）：到点暂停播放 ----
+  let sleepTimerId = 0;
+  let sleepDeadline = 0;
+  const sleepBtn = root.querySelector<HTMLButtonElement>('#btn-sleep');
+  const clearSleep = () => {
+    if (sleepTimerId) window.clearInterval(sleepTimerId);
+    sleepTimerId = 0;
+    sleepDeadline = 0;
+    sleepBtn?.classList.remove('is-active');
+  };
+  const armSleep = (minutes: number) => {
+    clearSleep();
+    if (minutes <= 0) { toast('已关闭睡眠定时'); return; }
+    sleepDeadline = Date.now() + minutes * 60_000;
+    sleepBtn?.classList.add('is-active');
+    sleepTimerId = window.setInterval(() => {
+      const left = Math.max(0, sleepDeadline - Date.now());
+      if (left === 0) {
+        clearSleep();
+        void mpv.pause().catch(() => {});
+        toast('睡眠定时已到点，播放已暂停');
+      }
+    }, 1000);
+    toast(`${minutes} 分钟后自动暂停`);
+  };
+  const openSleepSheet = () => {
+    const opts = [
+      { m: 0, label: '关闭' },
+      { m: 15, label: '15 分钟' },
+      { m: 30, label: '30 分钟' },
+      { m: 45, label: '45 分钟' },
+      { m: 60, label: '60 分钟' },
+      { m: 90, label: '90 分钟' },
+    ];
+    sheet.innerHTML = `<div class="player-sheet__head">睡眠定时 <button data-sheet-close>✕</button></div>
+      <div class="setting-chips">
+        ${opts.map((o) => `<button class="setting-chip" data-sleep-min="${o.m}">${o.label}</button>`).join('')}
+      </div>
+      ${sleepDeadline ? `<div class="panel__title" id="sleep-left">剩余 ${fmt(Math.round((sleepDeadline - Date.now()) / 1000))}，到点自动暂停</div>` : ''}`;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+    sheet.querySelectorAll<HTMLElement>('[data-sleep-min]').forEach((b) =>
+      b.addEventListener('click', () => {
+        armSleep(Number(b.dataset.sleepMin ?? 0));
+        sheet.style.display = 'none';
+      }),
+    );
+  };
+  sleepBtn?.addEventListener('click', (e) => { e.stopPropagation(); openSleepSheet(); });
+
   const setLabel = (btn: HTMLElement | null, text: string) => {
     const label = btn?.querySelector<HTMLElement>('.player-text-btn__label');
     if (label) label.textContent = text;
@@ -535,8 +586,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         watchdogStart = Date.now();
       }
 
-      // 进度记忆
-      if (s.progressMemory && ctx.vod && started && lastPos > 3) {
+      // 进度记忆（无痕模式不写观看历史/断点，对齐上游 incognito）
+      if (s.progressMemory && !s.incognito && ctx.vod && started && lastPos > 3) {
         await recordHistory(ctx.vod, ratio);
       }
       // 自动连播
@@ -611,6 +662,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   (page as unknown as { _cleanup?: () => void })._cleanup = () => {
     clearInterval(poll);
     clearInterval(dmTimer);
+    clearSleep();
     danmaku.stop();
     mpv.destroy().catch(() => {});
   };

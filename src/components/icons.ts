@@ -43,6 +43,7 @@ export const icons = {
   folder: wrap('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
   devices: wrap('<rect x="3" y="5" width="14" height="10" rx="1.5"/><path d="M7 19h8M17 9h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3"/>'),
   upward: wrap('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+  timer: wrap('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>'),
 } as const;
 
 export type IconName = keyof typeof icons;

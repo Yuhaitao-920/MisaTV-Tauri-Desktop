@@ -2,8 +2,18 @@ import { icons } from '../components/icons';
 import { searchVods, type Vod } from '../api';
 import { coverHtml, escapeHtml } from './home';
 
-/** 搜索页渲染：对齐上游 search_page.dart（26px 大标题、搜索框、最近搜索 chip、空态引导）。 */
-export function renderSearch(history: string[] = [], siteCount = 0): string {
+export interface SearchSuggestionSource {
+  title: string;
+  kind: 'history' | 'favorite';
+}
+
+/** 搜索页渲染：对齐上游 search_page.dart。
+ *  26px 大标题、搜索框、本地联想（历史/收藏）、最近搜索 chip、空态引导。 */
+export function renderSearch(
+  history: string[] = [],
+  siteCount = 0,
+  localSources: SearchSuggestionSource[] = [],
+): string {
   return `
     <div class="page" id="page-search">
       <div class="search-head">
@@ -15,6 +25,8 @@ export function renderSearch(history: string[] = [], siteCount = 0): string {
         <input id="search-input" type="search" placeholder="搜索电影、剧集、动漫…；@ 指定站点，year:/type:/area: 过滤，-词 排除" autocomplete="off" />
         <button class="search-field__clear" id="search-clear" title="清空" aria-label="清空">✕</button>
       </div>
+      <div class="search-suggest" id="search-suggest" style="display:none"></div>
+      <script type="application/json" id="search-local-sources">${JSON.stringify(localSources).replace(/</g, '\\u003c')}</script>
       ${
         history.length
           ? `<div class="search-recent">
@@ -41,14 +53,15 @@ export interface SearchHandlers {
   onClearHistory: () => void;
 }
 
-/** 结果封面卡（对齐上游 PosterCard：封面 + 角标 + 来源）。 */
-function resultCard(v: Vod): string {
+/** 结果封面卡（对齐上游 PosterCard：封面 + 角标 + 来源 + 同名多源变体标记）。 */
+function resultCard(v: Vod, variantsCount = 1): string {
   const meta = [v.year, v.area].filter(Boolean).map((x) => escapeHtml(String(x))).join(' · ');
   return `
-    <button class="poster" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}" style="text-align:left">
+    <button class="poster" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}" data-name="${escapeHtml(v.name)}" style="text-align:left">
       <div class="poster__cover">
         ${coverHtml(v.cover, v.name)}
         <span class="poster__badge">${escapeHtml(v.source ?? (v.remarks || '源'))}</span>
+        ${variantsCount > 1 ? `<span class="poster__variants">${variantsCount} 源</span>` : ''}
       </div>
       <div class="poster__title">${escapeHtml(v.name)}</div>
       <div class="poster__sub">${meta || escapeHtml(v.remarks ?? '')}</div>
@@ -59,8 +72,45 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
   const input = root.querySelector<HTMLInputElement>('#search-input');
   const results = root.querySelector<HTMLElement>('#search-results')!;
   const clearBtn = root.querySelector<HTMLElement>('#search-clear');
+  const suggestBox = root.querySelector<HTMLElement>('#search-suggest');
+  let localSources: SearchSuggestionSource[] = [];
+  try {
+    const raw = root.querySelector<HTMLElement>('#search-local-sources')?.textContent ?? '[]';
+    localSources = JSON.parse(raw) as SearchSuggestionSource[];
+  } catch { /* 预览环境忽略 */ }
 
-  const syncClear = () => clearBtn?.classList.toggle('is-visible', !!input?.value);
+  // 本地联想：历史 / 收藏即时过滤（对齐上游 _localSuggestions）。
+  const renderSuggest = () => {
+    if (!suggestBox || !input) return;
+    const q = input.value.trim().toLowerCase();
+    if (!q || q.startsWith('@')) { suggestBox.style.display = 'none'; return; }
+    const hits = localSources
+      .filter((s) => s.title.toLowerCase().includes(q))
+      .slice(0, 8);
+    if (!hits.length) { suggestBox.style.display = 'none'; return; }
+    suggestBox.innerHTML = hits.map((s) => `
+      <button class="suggest-row" data-suggest="${escapeHtml(s.title)}">
+        <span class="suggest-row__icon">${s.kind === 'favorite' ? icons.heart : icons.history ?? icons.details}</span>
+        <span class="suggest-row__title">${escapeHtml(s.title)}</span>
+        <span class="suggest-row__kind">${s.kind === 'favorite' ? '收藏' : '最近观看'}</span>
+      </button>`).join('');
+    suggestBox.style.display = 'block';
+    suggestBox.querySelectorAll<HTMLButtonElement>('[data-suggest]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const kw = b.dataset.suggest ?? '';
+        if (input) input.value = kw;
+        suggestBox.style.display = 'none';
+        syncClear();
+        handlers.onSearch(kw);
+        void run(kw);
+      }),
+    );
+  };
+
+  const syncClear = () => {
+    clearBtn?.classList.toggle('is-visible', !!input?.value);
+    renderSuggest();
+  };
   input?.addEventListener('input', syncClear);
   syncClear();
   clearBtn?.addEventListener('click', () => {
@@ -82,6 +132,9 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
           const key = v.source || '未知来源';
           grouped.set(key, [...(grouped.get(key) ?? []), v]);
         }
+        // 同名变体计数（对齐上游 _variantsFor：同名多源聚合展示）
+        const nameCount = new Map<string, number>();
+        for (const v of list) nameCount.set(v.name, (nameCount.get(v.name) ?? 0) + 1);
         const filters = `
           <div class="search-source-filters">
             <button class="chip is-active" data-search-source="">全部 ${list.length}</button>
@@ -92,7 +145,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
               )
               .join('')}
           </div>`;
-        results.innerHTML = `<div class="section-title">找到 ${list.length} 个结果</div>${filters}<div class="poster-grid" id="search-grid">${list.map(resultCard).join('')}</div>`;
+        results.innerHTML = `<div class="section-title">找到 ${list.length} 个结果</div>${filters}<div class="poster-grid" id="search-grid">${list.map((v) => resultCard(v, nameCount.get(v.name) ?? 1)).join('')}</div>`;
         results.querySelectorAll<HTMLButtonElement>('[data-search-source]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const source = btn.dataset.searchSource ?? '';
@@ -111,7 +164,30 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
       results.querySelectorAll<HTMLButtonElement>('[data-title]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const vod = list.find((v) => v.id === btn.dataset.id);
-          if (vod) handlers.openDetail(vod);
+          if (!vod) return;
+          // 同名多源：弹出变体列表（对齐上游 _showVariants），单源直接进详情
+          const variants = list.filter((v) => v.name === vod.name);
+          if (variants.length <= 1) { handlers.openDetail(vod); return; }
+          const el = document.createElement('div');
+          el.className = 'overlay';
+          el.innerHTML = `<div class="dialog"><h2>${escapeHtml(vod.name)} <small>${variants.length} 个来源</small></h2>
+            <div class="sub-list">${variants.map((v) => `
+              <button class="sub-list-row" data-vid="${escapeHtml(v.id)}">
+                <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(v.source || '未知来源')}</span>
+                <span class="sub-list-row__sub">${escapeHtml([v.year, v.area].filter(Boolean).join(' · ') || v.remarks || '')}</span></span>
+              </button>`).join('')}</div>
+            <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+          </div>`;
+          document.body.appendChild(el);
+          el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+          el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+          el.querySelectorAll<HTMLElement>('[data-vid]').forEach((row) =>
+            row.addEventListener('click', () => {
+              const picked = list.find((v) => v.id === row.dataset.vid);
+              el.remove();
+              if (picked) handlers.openDetail(picked);
+            }),
+          );
         });
       });
     } catch (err) {
