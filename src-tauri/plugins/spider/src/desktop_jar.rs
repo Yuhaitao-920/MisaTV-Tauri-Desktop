@@ -159,8 +159,7 @@ fn merge_assets(raw: &Path, jar: &Path) {
             zw.write_all(&buf).map_err(|e| e.to_string())?;
         }
         drop(za);
-        zw.finish().map_err(|e| e.to_string())?;
-        drop(zw);
+        let _written = zw.finish().map_err(|e| e.to_string())?; // finish 消费 zw，无需再 drop
         if std::fs::metadata(&out).map(|m| m.len()).unwrap_or(0) > 1024 && std::fs::remove_file(jar).is_ok() {
             std::fs::rename(&out, jar).map_err(|e| e.to_string())?;
         } else {
