@@ -132,6 +132,23 @@ jobs:
             $base/org/jsoup/jsoup/1.16.1/jsoup-1.16.1.jar
           ls -lh src-tauri/plugins/spider/android/libs/
 
+      # tauri.conf.json 的 bundle.resources 指向 Windows 桌面专属的 mpv.exe 与 jvm/，
+      # Android 构建目录下并无这些文件，会导致 `resource path doesn't exist`。
+      # Android 走内嵌 JNI 桥，不需要桌面资源，构建前剥离该段。
+      - name: Strip desktop-only bundle resources for Android
+        run: |
+          python3 - <<'PY'
+          import json
+          p = 'src-tauri/tauri.conf.json'
+          d = json.load(open(p, encoding='utf-8'))
+          try:
+              d['bundle'].pop('resources', None)
+          except KeyError:
+              pass
+          json.dump(d, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
+          print('bundle.resources removed for Android build')
+          PY
+
       - name: Build APK
         run: npx tauri android build --apk --target aarch64 --ci
 
