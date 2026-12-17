@@ -115,14 +115,58 @@ impl<R: Runtime> Spider<R> {
             });
         }
         // __warm__：预建蜘蛛实例（含 init(ext)），失败不阻断加载（某些蜘蛛无 init）。
+        // 若 JVM 在 warm 中退出，自愈重建后重试一次。
         let warm_args = vec![payload.ext.clone()];
-        let warm = bridge.call(&class_name, "__warm__", &warm_args, Duration::from_secs(90));
+        let mut warm = bridge.call(&class_name, "__warm__", &warm_args, Duration::from_secs(90));
+        if let Err(ref e) = warm {
+            if Self::is_engine_dead_error(e) && self.restart_engine() {
+                let nb = self.state.lock().map(|s| s.bridge.clone()).unwrap_or(bridge.clone());
+                warm = nb.call(&class_name, "__warm__", &warm_args, Duration::from_secs(90));
+            }
+        }
         let (ok, error, pp) = match warm {
             Ok(r) if r.ok => (true, String::new(), r.proxy_port),
             Ok(r) => (false, r.data, r.proxy_port),
             Err(e) => (false, e, 0),
         };
         Ok(SpiderResult { ok, data: String::new(), error, proxy_port: pp, debug: String::new() })
+    }
+
+    /// 引擎自愈：常驻 JVM 意外退出后，复用 state 中已准备的 jar_list 重建桥
+    /// （不重复下载/解包 JAR）。对齐 Kotlin AppState::restartEngineBlocking。
+    /// 用 Mutex 串行化，避免并发请求同时拉起多个 JVM。
+    fn restart_engine(&self) -> bool {
+        let (bridge, jar_list) = {
+            let st = match self.state.lock() { Ok(s) => s, Err(_) => return false };
+            (st.bridge.clone(), st.jar_list.clone())
+        };
+        if bridge.is_alive() {
+            return true; // 别人已重建
+        }
+        if jar_list.is_empty() {
+            return false; // 还没准备过 jar，无法复用重建
+        }
+        log::warn!("[Spider] 解析引擎已退出，正在自动重启…");
+        bridge.shutdown();
+        match bridge.ensure_started(&jar_list) {
+            Ok(()) => {
+                log::info!("[Spider] 解析引擎自动重启成功");
+                true
+            }
+            Err(e) => {
+                log::warn!("[Spider] 解析引擎自动重启失败: {e}");
+                false
+            }
+        }
+    }
+
+    /// 判断一次调用失败是否由 JVM 进程退出导致（触发自愈重试的信号）。
+    fn is_engine_dead_error(err: &str) -> bool {
+        err.contains("JVM 进程已退出")
+            || err.contains("管道正在被关闭")
+            || err.contains("os error 232")
+            || err.contains("stdin 已关闭")
+            || err.contains("JVM 桥未启动")
     }
 
     pub fn invoke(&self, payload: InvokeArgs) -> Result<SpiderResult> {
@@ -141,7 +185,32 @@ impl<R: Runtime> Spider<R> {
                 proxy_port: 0, debug: String::new(),
             });
         }
-        match bridge.call(&class_name, &payload.method, &payload.args, Duration::from_secs(90)) {
+
+        // 调用前发现进程已死：先自愈重建，再取新桥。
+        let mut use_bridge = bridge;
+        let mut need_retry = !use_bridge.is_alive();
+        if need_retry && self.restart_engine() {
+            use_bridge = self.state.lock().map(|s| s.bridge.clone()).unwrap_or(use_bridge);
+            need_retry = false;
+        }
+
+        // 单次调用：JVM 在调用中退出 → 自愈后由外层重试一次。
+        let call_once = |b: &Arc<Bridge>| -> std::result::Result<crate::desktop_bridge::Reply, String> {
+            b.call(&class_name, &payload.method, &payload.args, Duration::from_secs(90))
+        };
+        let mut result = if need_retry {
+            Err("JVM 进程已退出".to_string())
+        } else {
+            call_once(&use_bridge)
+        };
+        if let Err(ref e) = result {
+            if Self::is_engine_dead_error(e) && self.restart_engine() {
+                use_bridge = self.state.lock().map(|s| s.bridge.clone()).unwrap_or(use_bridge);
+                result = call_once(&use_bridge); // 重试一次（对齐 Kotlin invokeSpiderOnce retried）
+            }
+        }
+
+        match result {
             Ok(r) => Ok(SpiderResult {
                 ok: r.ok,
                 data: r.data.clone(),

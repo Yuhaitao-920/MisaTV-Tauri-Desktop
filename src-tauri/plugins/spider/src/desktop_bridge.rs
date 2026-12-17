@@ -7,11 +7,16 @@
 //!
 //! 架构：一个常驻 stdout reader 线程解析信封并按 id 分发到 pending 通道；
 //! call() 注册通道 → 写 stdin（互斥串行）→ 等待应答。与 Kotlin 版一致。
+//!
+//! 自愈：alive 是跨线程共享标志，stdout reader 检测到 JVM 退出时置 false，
+//! 使 is_alive()/ensure_started()/call() 都能感知。对齐 Kotlin SpiderHostBridge
+//! 在 stdout 读线程退出时 synchronized(stateLock){ alive=false } 的行为——
+//! 否则 is_alive() 永远为真、ensure_started() 不重启，会永久卡在「管道已关闭」。
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -31,12 +36,13 @@ struct Inner {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     jar_list: String,
-    alive: bool,
 }
 
-/// JVM 桥。inner 保护进程与 stdin 写；pending 由 reader 线程与 call 共享。
+/// JVM 桥。inner 保护进程与 stdin 写；pending 由 reader 线程与 call 共享；
+/// alive 为跨线程共享标志（reader 线程在进程退出时置 false）。
 pub struct Bridge {
     inner: Mutex<Inner>,
+    alive: Arc<AtomicBool>,
     pending: PendingMap,
     seq: AtomicU64,
     java: PathBuf,
@@ -81,23 +87,24 @@ impl Bridge {
     pub fn new(java: PathBuf, classpath: String, jvm_args: Vec<String>) -> Self {
         Self {
             inner: Mutex::new(Inner {
-                child: None, stdin: None, jar_list: String::new(), alive: false,
+                child: None, stdin: None, jar_list: String::new(),
             }),
+            alive: Arc::new(AtomicBool::new(false)),
             pending: Arc::new(Mutex::new(std::collections::HashMap::new())),
             seq: AtomicU64::new(0),
             java, classpath, jvm_args,
         }
     }
 
-    /// 确保桥已启动且 jar_list 匹配；jar_list 变化则重启
+    /// 确保桥已启动且 jar_list 匹配；jar_list 变化或进程已退出则重启
     /// （serve 在启动时一次性 setupEnv(jars)，无法动态新增 jar）。
     pub fn ensure_started(&self, jar_list: &str) -> Result<(), String> {
         {
             let mut g = self.inner.lock().map_err(|_| "bridge lock poisoned".to_string())?;
-            if g.alive && g.jar_list == jar_list {
+            if self.alive.load(Ordering::SeqCst) && g.jar_list == jar_list {
                 return Ok(());
             }
-            Self::stop_inner(&mut g);
+            Self::stop_inner(&mut g, &self.alive);
             let mut cmd = Command::new(&self.java);
             cmd.args(&self.jvm_args)
                 .arg("-cp").arg(&self.classpath)
@@ -114,7 +121,7 @@ impl Bridge {
             g.stdin = Some(stdin);
             g.child = Some(child);
             g.jar_list = jar_list.to_string();
-            g.alive = true;
+            self.alive.store(true, Ordering::SeqCst);
 
             // stderr 消费线程：记录解包诊断行，防止管道写满卡死 JVM。
             std::thread::spawn(move || {
@@ -129,6 +136,8 @@ impl Bridge {
 
             // stdout 常驻 reader：解析信封，按 id 分发到 pending。
             let pending = self.pending.clone();
+            let alive = self.alive.clone();
+            let java = self.java.clone();
             std::thread::spawn(move || {
                 for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                     let t = line.trim();
@@ -142,8 +151,11 @@ impl Bridge {
                         }
                     }
                 }
-                // 进程退出：唤醒所有等待者
+                // 进程退出：JVM 进程已退出 → alive 置 false + 唤醒所有等待者。
+                // 关键：必须置 false，否则上层 is_alive() 永远真、不会自愈重启。
+                alive.store(false, Ordering::SeqCst);
                 fail_all_pending(&pending, "JVM 进程已退出");
+                log::warn!("[Bridge] JVM 进程退出: {}", java.display());
             });
         }
         // 预热探针必须在锁外（call 会取 inner 锁写 stdin）。
@@ -153,7 +165,7 @@ impl Bridge {
             .and_then(|r| if r.ok { Ok(()) } else { Err(format!("JVM 预热失败: {}", r.data)) })
     }
 
-    fn stop_inner(g: &mut Inner) {
+    fn stop_inner(g: &mut Inner, alive: &AtomicBool) {
         if let Some(mut stdin) = g.stdin.take() {
             let _ = stdin.write_all(b"quit\n");
             let _ = stdin.flush();
@@ -162,18 +174,18 @@ impl Bridge {
             let _ = child.kill();
             let _ = child.wait();
         }
-        g.alive = false;
+        alive.store(false, Ordering::SeqCst);
     }
 
     pub fn shutdown(&self) {
         if let Ok(mut g) = self.inner.lock() {
-            Self::stop_inner(&mut g);
+            Self::stop_inner(&mut g, &self.alive);
         }
         fail_all_pending(&self.pending, "JVM 桥已关闭");
     }
 
     pub fn is_alive(&self) -> bool {
-        self.inner.lock().map(|g| g.alive).unwrap_or(false)
+        self.alive.load(Ordering::SeqCst)
     }
 
     /// 发送一次 RPC 并等待应答。
@@ -190,16 +202,35 @@ impl Bridge {
         // 2) 写 stdin（inner 锁串行化，短持锁；stdin 以 &mut 写入）
         {
             let mut g = self.inner.lock().map_err(|_| "bridge lock poisoned".to_string())?;
-            if !g.alive { return Err("JVM 桥未启动".into()); }
+            if !self.alive.load(Ordering::SeqCst) {
+                if let Ok(mut map) = self.pending.lock() { map.remove(&id); }
+                return Err("JVM 进程已退出".into());
+            }
             let args_json = args.iter().map(|a| format!("\"{}\"", escape_json(a)))
                 .collect::<Vec<_>>().join(",");
             let req = format!(
                 "{{\"id\":\"{}\",\"className\":\"{}\",\"method\":\"{}\",\"args\":[{}]}}\n",
                 id, escape_json(class_name), escape_json(method), args_json
             );
-            let stdin = g.stdin.as_mut().ok_or_else(|| "stdin 已关闭".to_string())?;
-            stdin.write_all(req.as_bytes()).map_err(|e| format!("写入 stdin 失败: {e}"))?;
-            stdin.flush().map_err(|e| format!("flush 失败: {e}"))?;
+            let stdin = match g.stdin.as_mut() {
+                Some(s) => s,
+                None => {
+                    self.alive.store(false, Ordering::SeqCst);
+                    if let Ok(mut map) = self.pending.lock() { map.remove(&id); }
+                    return Err("JVM 进程已退出".into());
+                }
+            };
+            if let Err(e) = stdin.write_all(req.as_bytes()) {
+                // 管道已关闭（os error 232）→ 标记进程死亡，让上层自愈重启。
+                self.alive.store(false, Ordering::SeqCst);
+                if let Ok(mut map) = self.pending.lock() { map.remove(&id); }
+                return Err(format!("JVM 进程已退出: {e}"));
+            }
+            if let Err(e) = stdin.flush() {
+                self.alive.store(false, Ordering::SeqCst);
+                if let Ok(mut map) = self.pending.lock() { map.remove(&id); }
+                return Err(format!("JVM 进程已退出: {e}"));
+            }
         }
 
         // 3) 等待应答
