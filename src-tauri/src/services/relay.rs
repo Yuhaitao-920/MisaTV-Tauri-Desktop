@@ -1,0 +1,191 @@
+use reqwest::blocking::Client;
+use std::time::Duration;
+use tiny_http::{Header, Response, Server, StatusCode};
+
+/// 本机中继：127.0.0.1:9978/?url=<encoded>&ua=&referer=&cookie=&m3u8=1&noad=1
+/// 用途与上游一致：给取流请求注入 UA / Referer / Cookie，
+/// 并可递归改写 m3u8 分片与密钥地址、过滤广告片段。
+pub fn start() {
+    std::thread::spawn(|| {
+        let server = match Server::http("127.0.0.1:9978") {
+            Ok(s) => s,
+            Err(e) => {
+                log::error!("[relay] 无法监听 127.0.0.1:9978: {e}");
+                return;
+            }
+        };
+        let client = match Client::builder()
+            .timeout(Duration::from_secs(30))
+            .danger_accept_invalid_certs(true)
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                log::error!("[relay] 创建 HTTP 客户端失败: {e}");
+                return;
+            }
+        };
+
+        for request in server.incoming_requests() {
+            let uri = match reqwest::Url::parse(&format!("http://relay.local{}", request.url())) {
+                Ok(u) => u,
+                Err(_) => {
+                    let _ = request.respond(Response::from_string("bad request").with_status_code(StatusCode(400)));
+                    continue;
+                }
+            };
+            let mut pairs = uri.query_pairs();
+            let params: std::collections::HashMap<String, String> = pairs.by_ref()
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            let Some(target) = params.get("url").cloned() else {
+                let _ = request.respond(Response::from_string("missing url").with_status_code(StatusCode(400)));
+                continue;
+            };
+            let ua = params.get("ua").cloned();
+            let referer = params.get("referer").cloned();
+            let cookie = params.get("cookie").cloned();
+            let rewrite_m3u8 = params.get("m3u8").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+            let no_ad = params.get("noad").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+
+            let mut builder = client.get(&target);
+            if let Some(ua) = ua {
+                builder = builder.header("User-Agent", ua);
+            } else {
+                builder = builder.header("User-Agent", "Mozilla/5.0 (Linux; Android 13)");
+            }
+            if let Some(referer) = referer {
+                builder = builder.header("Referer", referer);
+            }
+            if let Some(cookie) = cookie {
+                builder = builder.header("Cookie", cookie);
+            }
+
+            let response = match builder.send() {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = request.respond(
+                        Response::from_string(format!("upstream error: {e}"))
+                            .with_status_code(StatusCode(502)),
+                    );
+                    continue;
+                }
+            };
+
+            let status = response.status().as_u16();
+            let content_type = response
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let body = response.bytes().unwrap_or_default().to_vec();
+
+            // m3u8 改写：把相对分片/密钥地址改成走本中继，保证鉴权头不丢。
+            let is_m3u8 = content_type.contains("mpegurl")
+                || target.to_ascii_lowercase().ends_with(".m3u8")
+                || String::from_utf8_lossy(&body[..body.len().min(64)]).starts_with("#EXTM3U");
+            let final_body = if rewrite_m3u8 && is_m3u8 {
+                rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params)
+                    .into_bytes()
+            } else if no_ad && is_m3u8 {
+                filter_ads(&String::from_utf8_lossy(&body)).into_bytes()
+            } else {
+                body
+            };
+
+            let mut out = Response::from_data(final_body).with_status_code(StatusCode(status));
+            if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
+                out.add_header(header);
+            }
+            if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]) {
+                out.add_header(header);
+            }
+            let _ = request.respond(out);
+        }
+    });
+}
+
+/// 把 m3u8 里的相对 URI 改为经本中继代理的绝对地址（递归保留 ua/referer/cookie）。
+fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collections::HashMap<String, String>) -> String {
+    let mut lines = Vec::new();
+    if no_ad {
+        for line in filter_ads(text).lines() { lines.push(line.to_string()); }
+    } else {
+        for line in text.lines() { lines.push(line.to_string()); }
+    }
+    let base_url = reqwest::Url::parse(base).ok();
+    let mut out = Vec::new();
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            // 处理 #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+            if trimmed.starts_with("#EXT-X-KEY") {
+                if let Some(uri) = extract_attr(trimmed, "URI") {
+                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params);
+                    out.push(trimmed.replace(&format!("URI=\"{}\"", uri), &format!("URI=\"{}\"", proxied)));
+                    continue;
+                }
+            }
+            // 处理 #EXT-X-MAP:URI="init.mp4"
+            if trimmed.starts_with("#EXT-X-MAP") {
+                if let Some(uri) = extract_attr(trimmed, "URI") {
+                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params);
+                    out.push(trimmed.replace(&format!("URI=\"{}\"", uri), &format!("URI=\"{}\"", proxied)));
+                    continue;
+                }
+            }
+            out.push(line);
+            continue;
+        }
+        let proxied = proxy_url(&resolve(trimmed, base_url.as_ref()), params);
+        out.push(proxied);
+    }
+    out.join("\n")
+}
+
+fn extract_attr(line: &str, key: &str) -> Option<String> {
+    let needle = format!("{}=\"", key);
+    let start = line.find(&needle)? + needle.len();
+    let rest = &line[start..];
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn resolve(uri: &str, base: Option<&reqwest::Url>) -> String {
+    if uri.starts_with("http://") || uri.starts_with("https://") {
+        return uri.to_string();
+    }
+    if let Some(b) = base {
+        if let Ok(j) = b.join(uri) { return j.to_string(); }
+    }
+    uri.to_string()
+}
+
+fn proxy_url(url: &str, params: &std::collections::HashMap<String, String>) -> String {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("url", url);
+    for key in ["ua", "referer", "cookie"] {
+        if let Some(v) = params.get(key) { q.append_pair(key, v); }
+    }
+    format!("http://127.0.0.1:9978/?{}", q.finish())
+}
+
+/// 去广告：过滤带 AD/广告 标记的 segment 与整个 DISCONTINUITY 广告段。
+fn filter_ads(text: &str) -> String {
+    let mut out = Vec::new();
+    let mut skipping = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.to_ascii_lowercase().contains("-ad") || t.contains("广告") {
+            continue;
+        }
+        if t.contains("#EXT-X-DISCONTINUITY") {
+            skipping = !skipping;
+            if skipping { continue; }
+        }
+        if skipping { continue; }
+        out.push(line);
+    }
+    out.join("\n")
+}

@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-sniff"
+description = "Enables the sniff command without any pre-configured scope."
+commands.allow = ["sniff"]
+
+[[permission]]
+identifier = "deny-sniff"
+description = "Denies the sniff command without any pre-configured scope."
+commands.deny = ["sniff"]

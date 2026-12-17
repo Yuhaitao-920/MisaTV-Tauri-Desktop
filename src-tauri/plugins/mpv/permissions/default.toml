@@ -1,0 +1,25 @@
+"$schema" = "../schemas/schema.json"
+
+# mpv 播放器默认权限集：允许前端调用全部播放器命令。
+# capabilities/default.json 引用 "mpv:default"，缺少该文件会导致所有
+# plugin:mpv|* 调用被权限系统拒绝，播放器进入 catch 显示“插件不可用”。
+[default]
+description = "允许前端使用全部 mpv 播放器命令"
+permissions = [
+  "allow-create",
+  "allow-load-file",
+  "allow-play",
+  "allow-pause",
+  "allow-seek",
+  "allow-set-rate",
+  "allow-set-volume",
+  "allow-set-orientation",
+  "allow-destroy",
+  "allow-get-state",
+  "allow-get-property",
+  "allow-set-property",
+  "allow-tracks",
+  "allow-select-track",
+  "allow-add-subtitle",
+  "allow-screenshot",
+]

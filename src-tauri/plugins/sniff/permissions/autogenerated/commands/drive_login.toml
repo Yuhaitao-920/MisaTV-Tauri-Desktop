@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-drive-login"
+description = "Enables the drive_login command without any pre-configured scope."
+commands.allow = ["drive_login"]
+
+[[permission]]
+identifier = "deny-drive-login"
+description = "Denies the drive_login command without any pre-configured scope."
+commands.deny = ["drive_login"]

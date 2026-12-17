@@ -1,0 +1,977 @@
+use std::{collections::HashMap, net::SocketAddr, time::Duration};
+
+use futures::stream::{self, StreamExt};
+use tauri::{Manager, State};
+use tauri_plugin_sniff::SniffExt;
+
+use crate::{
+    models::{AppState, FavoriteItem, HistoryItem, MediaServer, SiteConfig, Vod, VodList},
+    services::{self, cms},
+    state::StateStore,
+};
+
+/// 并发抓取站点数量上限。加固壳每站点首次加载需解压 + 初始化，过高会拖慢整机。
+const FETCH_CONCURRENCY: usize = 12;
+/// 单个站点抓取的硬超时。部分站点 DNS 解析失败或反复重试会挂住几十秒，
+/// 不设上限会拖垮整批首页加载，表现为"卡死"。超时即放弃该站点。
+const SITE_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// 给单个站点的抓取套上硬超时，超时返回 None（该站点被跳过）。
+async fn with_timeout<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
+    tokio::time::timeout(SITE_FETCH_TIMEOUT, future).await.ok()
+}
+
+/// 整批站点抓取的总时间预算。到点即返回已完成的部分，绝不让慢站点拖住首页。
+/// 98 站点里常有一二十个 DNS 失败/超时站点，等齐它们会把首页拖到 90 秒以上。
+const HOME_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
+
+#[tauri::command]
+pub fn get_state(store: State<'_, StateStore>) -> AppState {
+    store.snapshot()
+}
+
+#[tauri::command]
+pub fn set_state(store: State<'_, StateStore>, patch: serde_json::Value) -> Result<AppState, String> {
+    store.patch(patch)
+}
+
+#[tauri::command]
+pub fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+/// 展开 reqwest/anyhow 的完整错误链，避免只看到 "error sending request" 这种顶层信息。
+fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut parts = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(current) = source {
+        parts.push(current.to_string());
+        source = current.source();
+    }
+    parts.join(" <- ")
+}
+
+fn build_subscription_client(
+    resolved: Option<(String, SocketAddr)>,
+    accept_invalid_certs: bool,
+) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .gzip(true);
+    if accept_invalid_certs {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    if let Some((host, addr)) = resolved {
+        // 保留原域名做 SNI/Host，只把连接目标换成 DoH 解析出的 IP。
+        builder = builder.resolve(&host, addr);
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
+fn subscription_request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
+    client
+        .get(url)
+        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+        .header("Accept", "application/json,text/plain,*/*")
+        .header("Accept-Language", "zh-CN,zh;q=0.9")
+}
+
+/// 通过公共 DoH 解析域名。国内网络对部分订阅域名 DNS 污染/劫持时，直连会失败，
+/// 但用解析出的真实 IP + 原域名 SNI 往往可以正常完成 TLS 请求。
+async fn resolve_via_doh(host: &str) -> Vec<std::net::IpAddr> {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return Vec::new(),
+    };
+    let endpoints = [
+        "https://doh.pub/dns-query",
+        "https://dns.alidns.com/resolve",
+        "https://dns.google/resolve",
+        "https://cloudflare-dns.com/dns-query",
+    ];
+    for endpoint in endpoints {
+        let url = format!("{endpoint}?name={host}&type=A");
+        let response = match client
+            .get(&url)
+            .header("Accept", "application/dns-json")
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("DoH {} 请求失败: {}", endpoint, error_chain(&e));
+                continue;
+            }
+        };
+        let json: serde_json::Value = match response.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                log::warn!("DoH {} 响应解析失败: {}", endpoint, error_chain(&e));
+                continue;
+            }
+        };
+        let mut ips = Vec::new();
+        if let Some(answers) = json.get("Answer").and_then(|v| v.as_array()) {
+            for answer in answers {
+                if answer.get("type").and_then(|v| v.as_u64()) != Some(1) {
+                    continue;
+                }
+                if let Some(data) = answer.get("data").and_then(|v| v.as_str()) {
+                    if let Ok(ip) = data.parse::<std::net::IpAddr>() {
+                        if !ips.contains(&ip) {
+                            ips.push(ip);
+                        }
+                    }
+                }
+            }
+        }
+        if !ips.is_empty() {
+            log::info!("DoH {} 解析 {} -> {:?}", endpoint, host, ips);
+            return ips;
+        }
+    }
+    Vec::new()
+}
+
+async fn download_subscription(url: &str) -> Result<String, String> {
+    let direct = build_subscription_client(None, false)?;
+    let mut last_error = String::new();
+
+    match subscription_request(&direct, url).send().await {
+        Ok(response) => {
+            let status = response.status();
+            if !status.is_success() {
+                last_error = format!("直连返回 HTTP {status}");
+                log::warn!("订阅直连失败: {}", last_error);
+            } else {
+                let body = response.text().await.map_err(|e| error_chain(&e))?;
+                log::info!("订阅下载成功（直连），{} 字节", body.len());
+                return Ok(body);
+            }
+        }
+        Err(e) => {
+            last_error = error_chain(&e);
+            log::warn!("订阅直连失败: {}", last_error);
+        }
+    }
+
+    let parsed = reqwest::Url::parse(url).map_err(|e| format!("订阅地址无效: {e}"))?;
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let mut attempts: Vec<(String, reqwest::Client)> = Vec::new();
+
+    if !host.is_empty() && host.parse::<std::net::IpAddr>().is_err() {
+        for ip in resolve_via_doh(&host).await {
+            match build_subscription_client(Some((host.clone(), SocketAddr::new(ip, port))), false) {
+                Ok(client) => attempts.push((format!("DoH {ip}"), client)),
+                Err(e) => log::warn!("DoH 客户端构建失败 {ip}: {e}"),
+            }
+        }
+    }
+
+    let lower = last_error.to_lowercase();
+    if ["certificate", "tls", "ssl", "peer"].iter().any(|k| lower.contains(k)) {
+        match build_subscription_client(None, true) {
+            Ok(client) => attempts.push(("宽松证书直连".to_string(), client)),
+            Err(e) => log::warn!("宽松证书客户端构建失败: {e}"),
+        }
+    }
+
+    for (label, client) in attempts {
+        match subscription_request(&client, url).send().await {
+            Ok(response) => {
+                let status = response.status();
+                if !status.is_success() {
+                    last_error = format!("{label} 返回 HTTP {status}");
+                    log::warn!("订阅回退失败: {}", last_error);
+                    continue;
+                }
+                let body = response.text().await.map_err(|e| error_chain(&e))?;
+                log::info!("订阅下载成功（{label}），{} 字节", body.len());
+                return Ok(body);
+            }
+            Err(e) => {
+                last_error = format!("{label}: {}", error_chain(&e));
+                log::warn!("订阅回退失败: {}", last_error);
+            }
+        }
+    }
+
+    Err(format!("下载订阅失败: {last_error}（已尝试直连、DoH IP 回退与证书回退）"))
+}
+
+#[tauri::command]
+pub async fn import_subscription(store: State<'_, StateStore>, text: String) -> Result<usize, String> {
+    let body = if text.trim_start().starts_with("http://") || text.trim_start().starts_with("https://") {
+        download_subscription(text.trim()).await?
+    } else {
+        text
+    };
+
+    let sites = cms::parse_subscription(&body)?;
+    let mut next = store.snapshot();
+    for site in &sites {
+        if let Some(existing) = next.site_configs.iter_mut().find(|s| s.key == site.key) {
+            *existing = site.clone();
+        } else {
+            next.site_configs.push(site.clone());
+        }
+    }
+    next.sites = next.site_configs.iter().map(|s| s.name.clone()).collect();
+
+    // 完整 TVBox 配置附带解析接口、VIP 线路标记、直播源与加固壳地址，一并导入
+    next.parses = cms::parse_parses(&body);
+    next.flags = cms::parse_flags(&body);
+    let lives = cms::parse_lives(&body);
+    let lives_len_for_log = lives.len();
+    if !lives.is_empty() {
+        // 合并而非覆盖：保留用户已有频道，按 url 去重
+        for ch in lives {
+            if !next.live_channels.iter().any(|c| c.url == ch.url) {
+                next.live_channels.push(ch);
+            }
+        }
+    }
+    if let Ok(root) = serde_json::from_str::<serde_json::Value>(body.trim()) {
+        if let Some(spider) = root.get("spider").and_then(serde_json::Value::as_str) {
+            if !spider.is_empty() {
+                next.spider_url = spider.to_string();
+            }
+        }
+    }
+    let spider_url_for_log = next.spider_url.clone();
+    let parses_count = next.parses.len();
+    let flags_count = next.flags.len();
+
+    let count = sites.len();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    log::info!(
+        "导入订阅完成: {} 个站点, {} 个解析接口, {} 个 VIP 标记, {} 个直播频道, spider={}",
+        count,
+        parses_count,
+        flags_count,
+        lives_len_for_log,
+        if spider_url_for_log.is_empty() { "无" } else { "有" }
+    );
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn import_live(store: State<'_, StateStore>, text: String) -> Result<usize, String> {
+    let channels = services::live::parse_subscription(&text);
+    let mut next = store.snapshot();
+    next.live_channels = channels;
+    let count = next.live_channels.len();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn toggle_favorite(store: State<'_, StateStore>, vod: Vod) -> Result<bool, String> {
+    let mut next = store.snapshot();
+    let existed = next.favorites.iter().any(|f| f.id == vod.id);
+    if existed {
+        next.favorites.retain(|f| f.id != vod.id);
+    } else {
+        next.favorites.push(FavoriteItem {
+            id: vod.id,
+            title: vod.name,
+            cover: vod.cover,
+        });
+    }
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(!existed)
+}
+
+#[tauri::command]
+pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.history.retain(|h| h.id != vod.id);
+    next.history.insert(
+        0,
+        HistoryItem {
+            id: vod.id,
+            title: vod.name,
+            cover: vod.cover,
+            progress,
+        },
+    );
+    next.history.truncate(300);
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_history(store: State<'_, StateStore>) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.history.clear();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn record_search(store: State<'_, StateStore>, keyword: String) -> Result<(), String> {
+    let keyword = keyword.trim().to_string();
+    if keyword.is_empty() {
+        return Ok(());
+    }
+    let mut next = store.snapshot();
+    next.search_history.retain(|k| k != &keyword);
+    next.search_history.insert(0, keyword);
+    next.search_history.truncate(50);
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn clear_search_history(store: State<'_, StateStore>) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.search_history.clear();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+/// 导出完整状态为 JSON 备份（包含站点、收藏、历史、设置）。
+#[tauri::command]
+pub fn export_backup(store: State<'_, StateStore>) -> Result<String, String> {
+    serde_json::to_string_pretty(&store.snapshot()).map_err(|e| e.to_string())
+}
+
+/// 从 JSON 备份恢复状态；仅覆盖已知字段，未知字段忽略。
+#[tauri::command]
+pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("备份 JSON 解析失败: {e}"))?;
+    let _: AppState = serde_json::from_value(value.clone())
+        .map_err(|e| format!("备份结构不兼容: {e}"))?;
+    store.patch(value)?;
+    Ok(1)
+}
+
+#[tauri::command]
+pub fn list_sites(store: State<'_, StateStore>) -> Vec<SiteConfig> {
+    store
+        .snapshot()
+        .site_configs
+        .into_iter()
+        .filter(|s| s.enabled)
+        .collect()
+}
+
+#[tauri::command]
+pub async fn fetch_home<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    site_key: Option<String>,
+    type_id: Option<String>,
+    page: Option<i32>,
+) -> Result<VodList, String> {
+    let state = store.snapshot();
+    let sites: Vec<SiteConfig> = state
+        .site_configs
+        .clone()
+        .into_iter()
+        .filter(|s| s.enabled && site_key.as_ref().is_none_or(|k| &s.key == k))
+        .collect();
+    let spider_url = state.spider_url.clone();
+
+    let mut result = VodList {
+        list: Vec::new(),
+        categories: Vec::new(),
+        page: page.unwrap_or(1),
+        page_count: 1,
+    };
+
+    // 有界并发 + 总时间预算：每站点独立抓，且整批最多等 HOME_TOTAL_BUDGET。
+    // 到点立即把已完成站点返回，剩余慢站点交给后台，绝不让首页停在加载态 90 秒。
+    let site_count = sites.len();
+    let page_num = result.page;
+    let single_site = site_count <= 1;
+
+    // 单站点（用户主动切换）给足时间，聚合首页才用总预算收敛。
+    let budget = if single_site {
+        std::time::Duration::from_secs(25)
+    } else {
+        HOME_TOTAL_BUDGET
+    };
+    let deadline = tokio::time::Instant::now() + budget;
+
+    let tasks = stream::iter(sites.into_iter().map(|site| {
+        let app = app.clone();
+        let spider = spider_url.clone();
+        let type_id = type_id.clone();
+        async move {
+            let name = site.name.clone();
+            let part = if site.site_type == 3 || site.api.starts_with("csp_") {
+                if spider.is_empty() {
+                    return None;
+                }
+                with_timeout(services::spider_runtime::fetch_home(
+                    &app, &site, &spider, type_id.as_deref(), page_num,
+                )).await
+            } else {
+                with_timeout(cms::fetch_home(&site, type_id.as_deref(), page_num)).await
+            };
+            part.map(|p| (name, p))
+        }
+    }))
+    .buffer_unordered(FETCH_CONCURRENCY);
+
+    // 只要预算没到就持续收集完成结果；到点停止等待，用已完成的部分渲染。
+    tokio::pin!(tasks);
+    let mut done = 0usize;
+    loop {
+        match tokio::time::timeout_at(deadline, tasks.next()).await {
+            Ok(Some(item)) => {
+                done += 1;
+                if let Some((name, part)) = item {
+                    match part {
+                        Ok(part) => {
+                            if result.categories.is_empty() {
+                                result.categories = part.categories;
+                            }
+                            result.page_count = result.page_count.max(part.page_count);
+                            result.list.extend(part.list);
+                        }
+                        Err(e) => log::warn!("首页站点 {} 取数据失败: {}", name, e),
+                    }
+                }
+            }
+            Ok(None) => break,          // 所有站点都完成
+            Err(_) => {                  // 预算到点，停止等待剩余站点
+                log::info!("首页抓取到达 {}s 预算，已完成 {}/{} 个站点", budget.as_secs(), done, site_count);
+                break;
+            }
+        }
+    }
+    log::info!("首页加载完成: {} 个站点({} 已响应), {} 条数据", site_count, done, result.list.len());
+
+    // 仅默认首页（全站点、第一页、无分类）写缓存，供下次冷启动秒开。
+    if site_key.is_none() && type_id.is_none() && page.unwrap_or(1) <= 1 {
+        if let Ok(dir) = app.path().app_data_dir() {
+            let mut keys: Vec<String> = state
+                .site_configs
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.key.clone())
+                .collect();
+            keys.sort();
+            services::home_cache::save(&dir, &keys, &result);
+        }
+    }
+    Ok(result)
+}
+
+/// 通过站点 key 找到配置，供详情/播放复用。
+fn find_site(state: &AppState, key: &str) -> Result<SiteConfig, String> {
+    state
+        .site_configs
+        .iter()
+        .find(|s| s.key == key)
+        .cloned()
+        .ok_or_else(|| format!("未找到站点: {key}"))
+}
+
+/// 获取影片详情与选集。csp_ 蜘蛛站点走 detailContent，普通站点走 CMS。
+#[tauri::command]
+pub async fn fetch_detail<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    site_key: String,
+    id: String,
+    fallback: Vod,
+) -> Result<Vod, String> {
+    let state = store.snapshot();
+    let site = match find_site(&state, &site_key) {
+        Ok(s) => s,
+        Err(e) => return Ok(fallback), // 站点不在配置里：直接用首页/搜索已带的 Vod
+    };
+    if !is_spider(&site) {
+        return Ok(fallback); // 普通站点：Vod 里已含 playUrl
+    }
+    let spider_url = state.spider_url.clone();
+    if spider_url.is_empty() {
+        return Ok(fallback);
+    }
+    match services::spider_runtime::detail(&app, &site, &spider_url, &id).await {
+        Ok(list) => list.list.into_iter().next().ok_or_else(|| "蜘蛛未返回详情数据".to_string()),
+        Err(e) => {
+            log::warn!("蜘蛛详情失败，回退首页数据: {e}");
+            Ok(fallback)
+        }
+    }
+}
+
+/// 解析真实播放地址。csp_ 蜘蛛站点走 playerContent，普通站点应用 playUrl 模板。
+/// 命中订阅 flags[] 的 VIP 线路统一标记 parse=1，交给解析引擎处理。
+#[tauri::command]
+pub async fn resolve_play<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    site_key: String,
+    flag: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let state = store.snapshot();
+    let site = find_site(&state, &site_key)?;
+    let spider_url = state.spider_url.clone();
+    let vip = state.flags.iter().any(|f| f == &flag);
+    let mut result = if is_spider(&site) {
+        if spider_url.is_empty() {
+            return Err("尚未导入蜘蛛加固壳，无法解析播放地址".to_string());
+        }
+        // 对齐上游 drive_ext：每次取链前把本机网盘凭据同步给蜘蛛壳，
+        // 否则扫码成功后重试仍会拿到「还没有配置 Cookie」。
+        let cache_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| e.to_string())?
+            .join("spider")
+            .to_string_lossy()
+            .into_owned();
+        if let Err(e) = services::spider_runtime::sync_drive_accounts(
+            &app,
+            &state.netdisks,
+            &std::collections::HashMap::new(),
+            &cache_dir,
+        ) {
+            log::warn!("同步网盘凭据到蜘蛛失败: {e}");
+        }
+        services::spider_runtime::play(&app, &site, &spider_url, &flag, &id, &state.flags).await?
+    } else {
+        let target = if !site.play_url.is_empty() && site.play_url.contains("{playUrl}") {
+            site.play_url.replace("{playUrl}", &id)
+        } else {
+            id.clone()
+        };
+        serde_json::json!({ "url": target, "flag": flag })
+    };
+    // 对齐上游 jar_spider：壳返回的本机 /chunk 地址先把 thread/chunk 改写成实测最优值，
+    // 再做一次 Range 预热登记会话，否则 mpv 并发探针会踩壳的竞态一直停在「正在初始化」。
+    if let Some(map) = result.as_object_mut() {
+        if let Some(url) = map.get("url").and_then(serde_json::Value::as_str) {
+            if services::chunk_stream::is_local_chunk_play_url(url) {
+                let tuned = services::chunk_stream::tune_chunk_url(url);
+                log::info!("/chunk 改写: {url} -> {tuned}");
+                map.insert("url".into(), serde_json::json!(tuned));
+                // 预热必须在交给播放器之前完成；阻塞式裸 TCP 放在线程里，避免卡住 Tauri 异步运行时。
+                let warm_target = tuned.clone();
+                let warmed = tokio::task::spawn_blocking(move || {
+                    services::chunk_stream::warm_up_local_play_url(&warm_target)
+                })
+                .await
+                .unwrap_or(false);
+                if !warmed {
+                    log::warn!("/chunk 预热未成功，仍交给播放器尝试");
+                }
+                // 壳的首访响应会写两条相同的 Content-Length，ExoPlayer 能容忍，
+                // 但 mpv 的 HTTP demuxer 会判成 ErrorUnknownFormat。改走本机净化
+                // 代理：只保留一条 CL、规范化 Range/ContentType，流式转发不缓冲。
+                let proxied = services::chunk_proxy::proxy_url(&tuned);
+                log::info!("/chunk 交给净化代理: {tuned} -> {proxied}");
+                map.insert("url".into(), serde_json::json!(proxied));
+            }
+        }
+    }
+    if vip {
+        if let Some(map) = result.as_object_mut() {
+            map.insert("parse".into(), serde_json::json!(1));
+        }
+    }
+    let preview: String = serde_json::to_string(&result)
+        .unwrap_or_default()
+        .chars()
+        .take(600)
+        .collect();
+    let id_preview: String = id.chars().take(160).collect();
+    log::info!("resolve_play: flag={flag} id={id_preview} result={preview}");
+    Ok(result)
+}
+
+/// VIP / 网页解析：按订阅 parses[] 依次尝试 JSON 接口与网页嗅探。
+#[tauri::command]
+pub async fn resolve_parse<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    target: String,
+    headers: HashMap<String, String>,
+    click: String,
+) -> Result<Option<services::parse_service::ParseResolution>, String> {
+    let state = store.snapshot();
+    let parses = state.parses.clone();
+    let app_for_sniff = app.clone();
+    let resolved = services::parse_service::resolve(&parses, &target, &headers, &click, move |url, h, c| {
+        let app = app_for_sniff.clone();
+        async move {
+            let args = tauri_plugin_sniff::SniffArgs {
+                url: url.clone(),
+                headers: h.clone(),
+                click: c,
+                timeout_ms: 20_000,
+            };
+            let mobile = tokio::task::spawn_blocking(move || app.sniff().sniff(args))
+                .await
+                .ok()
+                .and_then(|result| result.ok());
+            match mobile {
+                Some(hit) if hit.ok && !hit.url.is_empty() => {
+                    Some(services::parse_service::ParseResolution {
+                        url: hit.url,
+                        headers: hit.headers,
+                        via: if hit.via.is_empty() { "sniff".into() } else { hit.via },
+                    })
+                }
+                _ => services::parse_service::http_sniff(&url, &h).await,
+            }
+        }
+    })
+    .await;
+    let target_preview: String = target.chars().take(200).collect();
+    match &resolved {
+        Some(hit) => {
+            let url_preview: String = hit.url.chars().take(200).collect();
+            log::info!("resolve_parse: target={target_preview} -> {url_preview} ({})", hit.via);
+        }
+        None => log::warn!("resolve_parse: target={target_preview} -> 无结果"),
+    }
+    Ok(resolved)
+}
+
+fn is_spider(site: &SiteConfig) -> bool {
+    site.site_type == 3 || site.api.starts_with("csp_") || site.api.starts_with("com.github.catvod")
+}
+
+/// 首页缓存的年龄（秒）。前端据此判断是否需要后台刷新：
+/// 缓存很新时直接展示，不再重复并发抓全部站点。
+#[tauri::command]
+pub fn home_cache_age<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+) -> Option<u64> {
+    let state = store.snapshot();
+    let mut keys: Vec<String> = state
+        .site_configs
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.key.clone())
+        .collect();
+    keys.sort();
+    app.path()
+        .app_data_dir()
+        .ok()
+        .and_then(|dir| services::home_cache::age_secs(&dir, &keys))
+}
+
+/// 冷启动时读取上次首页结果，让界面先显示数据，后台再静默刷新。
+/// 只有启用站点集合未变化时才命中，避免订阅变更后展示旧数据。
+#[tauri::command]
+pub fn fetch_home_cached<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+) -> Option<VodList> {
+    let state = store.snapshot();
+    let mut keys: Vec<String> = state
+        .site_configs
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| s.key.clone())
+        .collect();
+    keys.sort();
+    app.path()
+        .app_data_dir()
+        .ok()
+        .and_then(|dir| services::home_cache::load(&dir, &keys))
+}
+
+#[tauri::command]
+pub async fn search_vods<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    keyword: String,
+) -> Result<Vec<Vod>, String> {
+    let keyword = keyword.trim().to_string();
+    if keyword.is_empty() {
+        return Ok(Vec::new());
+    }
+    let state = store.snapshot();
+    let spider_url = state.spider_url.clone();
+    let sites: Vec<SiteConfig> = state
+        .site_configs
+        .into_iter()
+        .filter(|s| s.enabled && s.searchable)
+        .collect();
+
+    // 有界并发：搜索同样并行下发，避免长尾站点拖慢整体响应。
+    let site_count = sites.len();
+    let parts = stream::iter(sites.into_iter().map(|site| {
+        let app = app.clone();
+        let spider = spider_url.clone();
+        let kw = keyword.clone();
+        async move {
+            let name = site.name.clone();
+            let part = if site.site_type == 3 || site.api.starts_with("csp_") {
+                if spider.is_empty() {
+                    return None;
+                }
+                with_timeout(services::spider_runtime::search(&app, &site, &spider, &kw)).await
+            } else {
+                with_timeout(cms::search(&site, &kw)).await
+            };
+            part.map(|p| (name, p))
+        }
+    }))
+    .buffer_unordered(FETCH_CONCURRENCY)
+    .collect::<Vec<_>>()
+    .await;
+
+    let mut all = Vec::new();
+    for item in parts.into_iter().flatten() {
+        let (name, part) = item;
+        match part {
+            Ok(part) => all.extend(part.list),
+            Err(e) => log::warn!("搜索站点 {} 失败: {}", name, e),
+        }
+    }
+    log::info!("搜索 \"{}\" 完成: {} 个站点, {} 条结果", keyword, site_count, all.len());
+
+    let mut seen = std::collections::HashSet::new();
+    all.retain(|vod| {
+        let key = format!("{}|{}", vod.name, vod.year.clone().unwrap_or_default());
+        seen.insert(key)
+    });
+    Ok(all)
+}
+
+// ---------- 阶段5：网盘 / WebDAV / BT ----------
+
+#[tauri::command]
+pub async fn netdisk_qr(config: services::netdisk::NetdiskConfig) -> Result<services::netdisk::QrSession, String> {
+    services::netdisk::create_session(&config).await
+}
+
+#[tauri::command]
+pub async fn netdisk_poll(config: services::netdisk::NetdiskConfig, state: String) -> Result<serde_json::Value, String> {
+    services::netdisk::poll(&config, &state).await
+}
+
+/// 内置网盘服务商列表（对齐上游 MisaTV 的 driveProviderNames）。
+#[tauri::command]
+pub fn netdisk_providers() -> Vec<services::netdisk::ProviderInfo> {
+    services::netdisk::providers()
+}
+
+/// 网盘分享免转存取链（夸克/UC），只返回直链，不转存到用户网盘。
+#[tauri::command]
+pub async fn netdisk_resolve(provider: String, share_url: String, cookie: String) -> Result<Vec<services::netdisk::ShareFile>, String> {
+    services::netdisk::resolve_share(&provider, &share_url, &cookie).await
+}
+
+#[tauri::command]
+pub fn save_netdisk(store: State<'_, StateStore>, account: crate::models::NetdiskAccount) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.netdisks.retain(|a| a.provider != account.provider);
+    next.netdisks.push(account);
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn webdav_list(config: services::webdav::WebDavConfig, path: Option<String>) -> Result<Vec<services::webdav::WebDavEntry>, String> {
+    services::webdav::list(&config, path.as_deref()).await
+}
+
+#[tauri::command]
+pub fn save_webdav(store: State<'_, StateStore>, account: crate::models::WebDavAccount) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.webdavs.retain(|a| a.name != account.name);
+    next.webdavs.push(account);
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn parse_magnet(uri: String) -> Result<services::bt::BtInfo, String> {
+    services::bt::parse_magnet(&uri)
+}
+
+#[tauri::command]
+pub async fn probe_range(url: String) -> Result<services::bt::BtStream, String> {
+    services::bt::probe_range(&url).await
+}
+
+// ---------- 阶段6：蜘蛛运行时 / Syncplay / EPG ----------
+
+#[tauri::command]
+pub fn spider_runtimes() -> Vec<services::spider::RuntimeInfo> {
+    services::spider::detect()
+}
+
+#[tauri::command]
+pub async fn spider_execute(
+    config: services::spider::SpiderConfig,
+    app: tauri::AppHandle,
+) -> Result<serde_json::Value, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    services::spider::execute(&config, &dir).await
+}
+
+#[tauri::command]
+pub fn spider_shell_info() -> services::spider::jar::ShellInfo {
+    services::spider::jar::shell_info()
+}
+
+#[tauri::command]
+pub async fn epg_fetch(url: String, channel: Option<String>) -> Result<Vec<services::epg::Programme>, String> {
+    services::epg::fetch(&url, channel.as_deref()).await
+}
+
+#[tauri::command]
+pub fn epg_parse(xml: String, channel: Option<String>) -> Result<Vec<services::epg::Programme>, String> {
+    services::epg::parse_xmltv(&xml, channel.as_deref())
+}
+
+/// 抓取远程直播订阅并解析成频道列表（对齐上游 live_service.fetch）。
+#[tauri::command]
+pub async fn fetch_live_subscription(url: String) -> Result<Vec<crate::models::LiveChannel>, String> {
+    services::live::fetch_subscription(&url).await
+}
+
+#[tauri::command]
+pub fn sync_create(
+    state: State<'_, services::sync::SyncState>,
+    name: String,
+    media: String,
+    user: String,
+) -> services::sync::SyncRoom {
+    state.create(name, media, user)
+}
+
+#[tauri::command]
+pub fn sync_join(
+    state: State<'_, services::sync::SyncState>,
+    id: String,
+    user: String,
+) -> Result<services::sync::SyncRoom, String> {
+    state.join(&id, user)
+}
+
+#[tauri::command]
+pub fn sync_command(
+    state: State<'_, services::sync::SyncState>,
+    cmd: services::sync::SyncCommand,
+) -> Result<services::sync::SyncRoom, String> {
+    state.command(cmd)
+}
+
+#[tauri::command]
+pub fn sync_list(state: State<'_, services::sync::SyncState>) -> Vec<services::sync::SyncRoom> {
+    state.list()
+}
+
+#[tauri::command]
+pub fn sync_position(state: State<'_, services::sync::SyncState>, id: String) -> Option<f64> {
+    state.current_position(&id)
+}
+
+/// 把最近 7 天的运行日志复制到可访问目录，返回目标目录路径。
+#[tauri::command]
+pub fn export_logs(app: tauri::AppHandle) -> Result<String, String> {
+    use std::{fs, path::PathBuf};
+
+    let src = services::app_log::log_dir(&app).ok_or_else(|| "无法定位日志目录".to_string())?;
+    if !src.exists() {
+        return Err("暂无运行日志".to_string());
+    }
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = app.path().download_dir() {
+        candidates.push(p.join("MisaTV-logs"));
+    }
+    if let Ok(p) = app.path().document_dir() {
+        candidates.push(p.join("MisaTV-logs"));
+    }
+    if let Ok(p) = app.path().app_data_dir() {
+        candidates.push(p.join("logs_export"));
+    }
+    let dest = candidates
+        .into_iter()
+        .find(|p| fs::create_dir_all(p).is_ok())
+        .ok_or_else(|| "无法创建日志导出目录".to_string())?;
+
+    let mut copied = 0usize;
+    for entry in fs::read_dir(&src).map_err(|e| e.to_string())? {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("log") {
+            continue;
+        }
+        if let Some(name) = path.file_name() {
+            if fs::copy(&path, dest.join(name)).is_ok() {
+                copied += 1;
+            }
+        }
+    }
+    log::info!("导出运行日志 {} 个文件到 {}", copied, dest.display());
+    Ok(format!("{}（{} 个文件）", dest.display(), copied))
+}
+
+// ---------- 媒体服务器（Emby / Jellyfin）----------
+
+#[tauri::command]
+pub async fn media_server_test(server: MediaServer) -> Result<services::media_server::ServerInfo, String> {
+    services::media_server::test(&server).await
+}
+
+#[tauri::command]
+pub async fn media_server_libraries(server: MediaServer) -> Result<Vec<services::media_server::MediaLibrary>, String> {
+    services::media_server::libraries(&server).await
+}
+
+#[tauri::command]
+pub async fn media_server_items(
+    server: MediaServer,
+    parent_id: String,
+    search: String,
+) -> Result<Vec<services::media_server::MediaItem>, String> {
+    services::media_server::items(&server, &parent_id, &search).await
+}
+
+#[tauri::command]
+pub async fn media_server_episodes(
+    server: MediaServer,
+    series_id: String,
+) -> Result<Vec<services::media_server::MediaItem>, String> {
+    services::media_server::episodes(&server, &series_id).await
+}
+
+#[tauri::command]
+pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
+    services::media_server::image_url(
+        &server,
+        &services::media_server::MediaItem {
+            id: item_id,
+            name: String::new(), subtitle: String::new(), kind: String::new(),
+            series_name: String::new(), season_number: 0, episode_number: 0,
+            played: false, position_ms: 0, is_series: false, is_playable: true,
+        },
+    )
+}
+
+#[tauri::command]
+pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
+    services::media_server::stream_url(
+        &server,
+        &services::media_server::MediaItem {
+            id: item_id,
+            name: String::new(), subtitle: String::new(), kind: String::new(),
+            series_name: String::new(), season_number: 0, episode_number: 0,
+            played: false, position_ms: 0, is_series: false, is_playable: true,
+        },
+    )
+}

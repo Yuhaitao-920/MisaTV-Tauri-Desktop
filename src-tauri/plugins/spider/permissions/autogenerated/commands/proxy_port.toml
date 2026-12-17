@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-proxy-port"
+description = "Enables the proxy_port command without any pre-configured scope."
+commands.allow = ["proxy_port"]
+
+[[permission]]
+identifier = "deny-proxy-port"
+description = "Denies the proxy_port command without any pre-configured scope."
+commands.deny = ["proxy_port"]

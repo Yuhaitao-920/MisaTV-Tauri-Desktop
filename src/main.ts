@@ -1,0 +1,1195 @@
+import './styles.css';
+import {
+  acceptEula,
+  applySafeArea,
+  clearSearchHistory,
+  exportBackup,
+  exportLogs,
+  fetchDetail,
+  fetchHome,
+  fetchHomeCached,
+  fetchLiveSubscription,
+  homeCacheAge,
+  importBackup,
+  importLive,
+  importSubscription,
+  normalizeSpiderPlay,
+  openExternal,
+  recordHistory,
+  recordSearch,
+  resolveParse,
+  resolvePlay,
+  driveHint,
+  promptDriveLogin,
+  toggleFavorite,
+  type AppSettings,
+  type Vod,
+  type VodCategory,
+  type VodList,
+} from './api';
+import { bindNav, renderNav, type TabKey } from './components/nav';
+import { icons } from './components/icons';
+import { store } from './store';
+import { bindHome, renderHome } from './pages/home';
+import {
+  bindImmersive, renderImmersiveHome,
+  wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
+} from './pages/immersive';
+import { bindSearch, renderSearch } from './pages/search';
+import { bindLive, renderLive } from './pages/live';
+import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
+import { bindFeatures, renderFeatures, openFeatureDialog } from './pages/features';
+import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
+import { bindDetail, parseEpisodes, renderDetail } from './pages/detail';
+import { bindPlayer, renderPlayer } from './pages/player';
+import {
+  renderDavBrowse, bindDavBrowse,
+  renderMediaLibrary, bindMediaLibrary, type MediaTab,
+  renderDownloads, bindDownloads,
+  renderSync, bindSync,
+  renderLivePlayer, bindLivePlayer, type LiveCtx,
+  type DavServer,
+} from './pages/secondary';
+
+const eulaTerms = [
+  '本软件是本地播放器与信息聚合客户端，仅用于个人学习、研究与技术交流，不提供、不存储、不分发任何音视频内容。',
+  '软件不内置任何影视源、解析接口或直播源。所有订阅源、直播源均由你自行提供，其内容与合法性由你自行负责。',
+  '请遵守你所在地区的法律法规及内容服务条款，不得将本软件用于商业用途或任何违法用途。',
+  '使用本软件产生的一切后果由你自行承担；开发者不对第三方内容的可用性、合法性或安全性负责。',
+  '软件无账号、无遥测，数据只保存在本机。',
+];
+
+const app = document.querySelector<HTMLDivElement>('#app')!;
+let currentTab: TabKey = 'home';
+type Overlay = 'none' | 'detail' | 'player' | 'secondary';
+let overlay: Overlay = 'none';
+/** 二级独立页（对齐上游 DavBrowsePage / MediaLibraryPage / SyncPage / VideoDownloadsPage / LivePlayerPage）。 */
+type SecondaryState =
+  | { kind: 'dav'; server: DavServer }
+  | { kind: 'media'; tab: MediaTab }
+  | { kind: 'downloads' }
+  | { kind: 'sync' }
+  | { kind: 'live-player'; ctx: LiveCtx };
+let secondary: SecondaryState | null = null;
+
+/** 页面历史栈：支持详情页 → 播放器 → 二级页逐层返回上一级（对齐上游 Navigator.pop）。 */
+interface NavSnapshot {
+  overlay: Overlay;
+  secondary: SecondaryState | null;
+  tab: TabKey;
+  title: string;
+  vod: Vod | null;
+  playUrl: string;
+  playHeaders: Record<string, string>;
+  episodes: Array<{ name: string; url: string }>;
+}
+const navStack: NavSnapshot[] = [];
+function pushHistory() {
+  navStack.push({
+    overlay,
+    secondary,
+    tab: currentTab,
+    title: currentTitle,
+    vod: currentVod,
+    playUrl: currentPlayUrl,
+    playHeaders: currentPlayHeaders,
+    episodes: currentEpisodes,
+  });
+}
+
+let currentTitle = '';
+let currentVod: Vod | null = null;
+let currentPlayUrl = '';
+let currentPlayHeaders: Record<string, string> = {};
+let currentEpisodes: Array<{ name: string; url: string }> = [];
+/** 当前页面影片列表，供打开详情时取回完整 Vod（含 source）。 */
+let listCache: Vod[] = [];
+/** 首页完整数据（未分类过滤），切换分类时本地即时过滤，避免重复联网。 */
+let homeAllList: VodList | null = null;
+/** 当前首页选中的站点 key；null 表示全部站点聚合。对齐上游 activeSite。 */
+let activeSiteKey: string | null = (() => {
+  try {
+    return localStorage.getItem('misatv.activeSiteKey') || null;
+  } catch {
+    return null;
+  }
+})();
+/** 当前首页选中的分类 id；null 表示第一个分类。 */
+let activeCategoryId: string | null = null;
+/** 首页渲染代次：后台异步结果只覆盖最新一次渲染，避免旧请求覆盖分类切换。 */
+let homeGeneration = 0;
+/** 界面模式：phone=普通手机界面（pages），immersive=TV 沉浸界面。对齐上游两套 UI。 */
+type ViewMode = 'phone' | 'immersive';
+let viewMode: ViewMode = (() => {
+  try {
+    return localStorage.getItem('misatv.viewMode') === 'immersive' ? 'immersive' : 'phone';
+  } catch {
+    return 'phone';
+  }
+})();
+let libraryTab: LibraryTab = 'history';
+/** 设置页当前分页（对齐上游四分页），切换 Tab 后保持。 */
+let settingsPage: SettingsPageKey = 'content';
+/** 从首页台词点击发起的搜索：切到搜索页后自动填入并搜索。 */
+let pendingSearchKeyword = '';
+let requestSearchTimer: number | undefined;
+
+/** 切换界面模式并持久化，随即重绘。 */
+function setViewMode(mode: ViewMode) {
+  viewMode = mode;
+  try {
+    localStorage.setItem('misatv.viewMode', mode);
+  } catch {
+    // 忽略
+  }
+  document.documentElement.dataset.view = mode;
+  void renderTab();
+}
+
+function shell(): string {
+  return `
+    <div class="app">
+      <main class="page-host" id="page-host"></main>
+      <div id="nav-slot"></div>
+      <div id="back-slot"></div>
+    </div>`;
+}
+
+function renderEula() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.id = 'eula';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>用户协议与免责声明</h2>
+      <p>欢迎使用 MisaTV。开始使用前，请阅读并同意以下条款：</p>
+      ${eulaTerms.map((t, i) => `<p>${i + 1}. ${t}</p>`).join('')}
+      <p>点击「同意并继续」即表示你已阅读并同意以上条款。</p>
+      <div class="dialog__actions">
+        <button class="btn-primary" id="eula-accept">同意并继续</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('#eula-accept')?.addEventListener('click', async () => {
+    await acceptEula();
+    el.remove();
+  });
+}
+
+function renderTextImportDialog(
+  title: string,
+  description: string,
+  placeholder: string,
+  submit: (text: string) => Promise<number>,
+  onDone: (count: number) => void,
+) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>${title}</h2>
+      <p>${description}</p>
+      <div class="search-bar"><input id="sub-input" placeholder="${placeholder}" /></div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-import>导入</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = () => el.remove();
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.querySelector('[data-import]')?.addEventListener('click', async () => {
+    const input = el.querySelector<HTMLInputElement>('#sub-input');
+    const text = input?.value.trim() ?? '';
+    if (!text) return;
+    const btn = el.querySelector<HTMLButtonElement>('[data-import]')!;
+    btn.textContent = '导入中…';
+    try {
+      const count = await submit(text);
+      close();
+      await store.init();
+      onDone(count);
+    } catch (e) {
+      btn.textContent = '导入';
+      showToast(`导入失败：${String(e)}`);
+    }
+  });
+}
+
+/**
+ * 站点选择器：点击首页顶部站点名/站点数时打开。
+ * 对齐上游 source_picker：带搜索、显示可用数量、当前站点高亮。
+ * 单站点加载远快于聚合全部站点，这是首页不卡的关键。
+ */
+function renderSiteManager(
+  activeKey: string | null,
+  onSelect: (siteKey: string | null) => void,
+  onImport: () => void,
+) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  const allSites = store.state?.siteConfigs ?? [];
+  const sites = allSites.filter((s) => s.enabled !== false);
+  // 上游口径：可用 = 启用站点；这里简单按启用数展示。
+  const rowHtml = (list: typeof sites, startIndex: number) =>
+    list
+      .map(
+        (s, i) =>
+          `<button class="list-row ${activeKey === s.key ? 'is-selected' : ''}" data-site="${escapeHtml(s.key)}" style="width:100%;text-align:left">
+            <span class="list-row__index">${startIndex + i + 1}</span>
+            <span style="flex:1;min-width:0">
+              <span class="list-row__title">${escapeHtml(s.name)}</span>
+              <small class="list-row__sub">${activeKey === s.key ? '● 当前站点' : escapeHtml(s.api)}</small>
+            </span>
+          </button>`,
+      )
+      .join('');
+  const allRow = `<button class="list-row ${activeKey === null ? 'is-selected' : ''}" data-site="" style="width:100%;text-align:left">
+          <span class="list-row__index">◎</span>
+          <span style="flex:1;min-width:0">
+            <span class="list-row__title">全部站点（聚合，较慢）</span>
+            <small class="list-row__sub">${activeKey === null ? '● 当前视图' : '聚合全部站点的首页'}</small>
+          </span>
+        </button>`;
+  el.innerHTML = `
+    <div class="dialog site-manager">
+      <h2>选择站点</h2>
+      <p>${sites.length} 个可用 / ${allSites.length} 个已导入。点选单个站点加载更快。</p>
+      <div class="search-bar"><input id="site-search" placeholder="搜索站点名称" autocomplete="off" /></div>
+      <div class="site-manager__list" id="site-list">${allRow}${rowHtml(sites, 0) || ''}</div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>关闭</button>
+        <button class="btn-primary" data-import-sub>导入订阅</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = () => el.remove();
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.querySelector('[data-import-sub]')?.addEventListener('click', () => {
+    close();
+    onImport();
+  });
+  const listEl = el.querySelector<HTMLElement>('#site-list')!;
+  const bindRows = () => {
+    listEl.querySelectorAll<HTMLButtonElement>('[data-site]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.site ?? '';
+        close();
+        onSelect(key || null);
+      });
+    });
+  };
+  bindRows();
+  // 搜索过滤（保留“全部站点”首行）。
+  el.querySelector<HTMLInputElement>('#site-search')?.addEventListener('input', (e) => {
+    const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    const filtered = q
+      ? sites.filter((s) => s.name.toLowerCase().includes(q) || s.key.toLowerCase().includes(q))
+      : sites;
+    listEl.innerHTML = allRow + rowHtml(filtered, 0);
+    bindRows();
+  });
+  // 打开时把当前选中站点滚动到可见区域。
+  const selected = listEl.querySelector<HTMLElement>('.list-row.is-selected');
+  if (selected) selected.scrollIntoView({ block: 'center' });
+}
+
+function renderImportDialog(onDone: () => void) {
+  renderTextImportDialog(
+    '导入订阅',
+    '粘贴 TVBox JSON 的 URL，或直接粘贴 JSON 内容。本项目不内置任何站源。',
+    '订阅 URL 或 JSON',
+    importSubscription,
+    (count) => {
+      onDone();
+      showToast(`已导入 ${count} 个站点`);
+    },
+  );
+}
+
+function showToast(message: string) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+
+function renderBackupDialog(json: string) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>备份导出</h2>
+      <p>复制下方 JSON 并妥善保存。它包含站点、收藏、历史与设置，不含任何影视内容。</p>
+      <textarea id="backup-text" readonly style="width:100%;height:220px;background:var(--card-2);color:var(--text);border:1px solid var(--divider);border-radius:14px;padding:12px;font-size:11px;font-family:monospace">${escapeHtml(json)}</textarea>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>关闭</button>
+        <button class="btn-primary" data-copy>复制</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-copy]')?.addEventListener('click', async () => {
+    const text = el.querySelector<HTMLTextAreaElement>('#backup-text')!;
+    try {
+      await navigator.clipboard.writeText(text.value);
+      showToast('已复制到剪贴板');
+    } catch {
+      text.select();
+      showToast('请手动复制选中的文本');
+    }
+  });
+}
+
+function renderAboutDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>关于 MisaTV-Rust</h2>
+      <p>Rust + Tauri 2 + libmpv 实现的通用播放外壳，GPL-3.0 开源，标注上游 yagami-hue/MisaTV。</p>
+      <p>本项目不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅由使用者自行提供，其合法性与后果由使用者自行承担。</p>
+      <div class="dialog__actions"><button class="btn-primary" data-close>知道了</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+}
+
+function escapeHtml(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+function render() {
+  document.documentElement.dataset.theme = store.state?.theme ?? 'dark';
+  document.documentElement.dataset.view = viewMode;
+  app.innerHTML = shell();
+  void renderTab();
+  // ?preview=1 仅用于浏览器内静态预览界面，不影响 Tauri 正式包。
+  if (store.state && !store.state.eulaAccepted && !location.search.includes('preview=1')) renderEula();
+}
+
+/**
+ * 渲染首页并缓存影片列表，供打开详情时取回完整 Vod。
+ * activeSiteName / activeCategoryId 让站点名与分类高亮跟随实际选中状态。
+ */
+function paintHome(host: HTMLElement, list: VodList, loading = false, activeSiteName?: string) {
+  listCache = list.list;
+  const siteNames = availableSiteNames();
+
+  if (viewMode === 'immersive') {
+    host.innerHTML = renderImmersiveHome(
+      list, activeSiteName ?? '全部站点', activeCategoryId, list.categories, loading,
+    );
+    bindImmersive(host, {
+      openDetail: (id, title) => {
+        const vod = listCache.find((v) => v.id === id) ?? { id, name: title };
+        openDetail(id, title, vod);
+      },
+      onPickSource: () => homeHandlers(host).onSiteManager(),
+      onCategory: (typeId) => homeHandlers(host).onCategory(typeId),
+    });
+    return;
+  }
+
+  host.innerHTML = renderHome(list.list, list.categories, siteNames, {
+    activeSiteName,
+    activeCategoryId: activeCategoryId,
+    loading,
+    page: list.page,
+    pageCount: list.pageCount,
+    hasMore: !!list.pageCount && list.page < list.pageCount,
+  });
+  bindHome(host, homeHandlers(host, list));
+}
+
+/**
+ * 按当前分类从完整列表本地过滤；命中缓存时零网络请求，秒级响应。
+ * 聚合了多个站点时各站 typeId 不统一，因此按「分类 id / 分类名 / 影片类型名」多重匹配。
+ */
+function filteredHome(list: VodList, typeId: string | null, activeCategory?: VodCategory): VodList {
+  if (!typeId) return list;
+  const catName = activeCategory?.name ?? '';
+  const items = list.list.filter((v) => {
+    if (v.typeId === typeId || v.typeName === typeId) return true;
+    // 跨站点：用选中分类的名字去匹配影片 typeName（如“动漫/电影/综艺”）。
+    if (catName && v.typeName === catName) return true;
+    return false;
+  });
+  // 过滤不出时返回空列表（而非回退全部），让分类切换所见即所得。
+  return { ...list, list: items, page: 1, pageCount: 1 };
+}
+
+/** 可用站点名：上游口径为已启用站点。 */
+function availableSiteNames(): string[] {
+  const configs = (store.state?.siteConfigs ?? []).filter((s) => s.enabled !== false);
+  if (configs.length) return configs.map((s) => s.name);
+  return store.state?.sites ?? [];
+}
+
+/** 当前选中站点的展示名；聚合视图返回“全部站点”。 */
+function currentSiteDisplayName(): string | undefined {
+  if (!activeSiteKey) return '全部站点';
+  return (store.state?.siteConfigs ?? []).find((s) => s.key === activeSiteKey)?.name
+    ?? '全部站点';
+}
+
+/** 对齐上游 AppScope.requestSearch：从任意页面跳到搜索页并自动搜索。 */
+function requestSearch(keyword: string) {
+  if (!keyword) return;
+  pendingSearchKeyword = keyword;
+  overlay = 'none';
+  currentTab = 'search';
+  if (requestSearchTimer) window.clearTimeout(requestSearchTimer);
+  requestSearchTimer = window.setTimeout(() => {
+    requestSearchTimer = undefined;
+    const host = app.querySelector<HTMLElement>('#page-host');
+    const input = host?.querySelector<HTMLInputElement>('#search-input');
+    if (!input) return;
+    input.value = pendingSearchKeyword;
+    pendingSearchKeyword = '';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  }, 0);
+  void renderTab();
+}
+
+/** 用户是否显式选过站点（含主动选“全部站点”）。用于区分“从未选过”与“主动聚合”。 */
+function siteChoiceMade(): boolean {
+  try {
+    return localStorage.getItem('misatv.siteChoiceMade') === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** 持久化当前站点选择，重启后保持。 */
+function selectSite(siteKey: string | null) {
+  activeSiteKey = siteKey;
+  try {
+    if (siteKey) localStorage.setItem('misatv.activeSiteKey', siteKey);
+    else localStorage.removeItem('misatv.activeSiteKey');
+    localStorage.setItem('misatv.siteChoiceMade', '1');
+  } catch {
+    // 忽略隐私模式下的存储失败
+  }
+}
+
+/**
+ * 新用户默认选中第一个启用站点：对齐上游 activeSite 单站点模式。
+ * 默认聚合全部站点会并发初始化上百个加固壳，把应用拖到 ANR / 反复重启，
+ * 表现为“一直转圈、点不动”。只有用户主动在站点选择器选“全部站点”时才聚合。
+ */
+function ensureDefaultSite() {
+  if (activeSiteKey || siteChoiceMade()) return;
+  const first = (store.state?.siteConfigs ?? []).find((s) => s.enabled !== false);
+  if (!first) return;
+  activeSiteKey = first.key;
+  try {
+    localStorage.setItem('misatv.activeSiteKey', first.key);
+    localStorage.setItem('misatv.siteChoiceMade', '1');
+  } catch {
+    // 忽略
+  }
+}
+
+/** 首页统一的事件绑定，缓存渲染与实时渲染共用。 */
+function homeHandlers(host: HTMLElement, list?: VodList) {
+  return {
+    onPage: (delta: number) => {
+      const cur = list?.page ?? 1;
+      const target = cur + delta;
+      if (target < 1 || (list?.pageCount && target > list.pageCount)) return;
+      const gen = ++homeGeneration;
+      paintHome(host, { list: [], categories: list?.categories ?? [], page: target, pageCount: list?.pageCount ?? 1 }, true, currentSiteDisplayName());
+      void fetchHome(activeSiteKey, activeCategoryId, target)
+        .then((next) => {
+          if (currentTab !== 'home' || gen !== homeGeneration) return;
+          homeAllList = next;
+          paintHome(host, next, false, currentSiteDisplayName());
+        })
+        .catch(() => { if (currentTab === 'home' && gen === homeGeneration) void renderTab(); });
+    },
+    onRetry: () => void renderTab(),
+    onFolderBack: () => void renderTab(),
+    openDetail: (id: string, title: string) => {
+      const vod = listCache.find((v) => v.id === id) ?? { id, name: title };
+      openDetail(id, title, vod);
+    },
+    openImport: () => renderImportDialog(() => void renderTab()),
+    onSiteManager: () =>
+      renderSiteManager(
+        activeSiteKey,
+        (siteKey) => {
+          // 对齐上游 activeSite 切换：代次 +1 让旧请求失效，立即显示加载态。
+          const gen = ++homeGeneration;
+          selectSite(siteKey);
+          activeCategoryId = null;
+          homeAllList = null;
+          paintHome(
+            host,
+            { list: [], categories: [], page: 1, pageCount: 1 },
+            true,
+            currentSiteDisplayName(),
+          );
+          void fetchHome(siteKey, null, 1)
+            .then((next) => {
+              if (currentTab !== 'home' || gen !== homeGeneration) return;
+              homeAllList = next;
+              activeCategoryId = null;
+              paintHome(host, next, false, currentSiteDisplayName());
+            })
+            .catch(() => {
+              if (currentTab !== 'home' || gen !== homeGeneration) return;
+              paintHome(
+                host,
+                { list: [], categories: [], page: 1, pageCount: 1 },
+                false,
+                currentSiteDisplayName(),
+              );
+            });
+        },
+        () => renderImportDialog(() => void renderTab()),
+      ),
+    onCategory: (typeId: string) => {
+      // 对齐上游 _loadCategory：切分类即对当前站点重新发 category 请求。
+      // 代次 +1 让在途请求失效，避免旧结果覆盖新分类（这正是之前“点了没反应”的根因）。
+      const gen = ++homeGeneration;
+      activeCategoryId = typeId || null;
+
+      // 先用本地数据即时显示对应分类，做到“点下去立刻有反馈”。
+      const cat = homeAllList?.categories.find((c) => c.id === activeCategoryId);
+      const local = homeAllList?.list.length ? filteredHome(homeAllList, activeCategoryId, cat) : null;
+      paintHome(
+        host,
+        local ?? { list: [], categories: homeAllList?.categories ?? [], page: 1, pageCount: 1 },
+        !local?.list.length,
+        currentSiteDisplayName(),
+      );
+
+      // 只对当前站点发 category 请求（单站点，快）；聚合视图不做分类联网。
+      if (!activeSiteKey) return;
+      void fetchHome(activeSiteKey, typeId || null, 1)
+        .then((next) => {
+          if (currentTab !== 'home' || gen !== homeGeneration) return;
+          homeAllList = next;
+          paintHome(host, next, false, currentSiteDisplayName());
+        })
+        .catch(() => {
+          // 联网失败时保留本地过滤结果
+        });
+    },
+    onQuoteSearch: (keyword: string) => requestSearch(keyword),
+    onFilter: () => showToast('当前分类暂无可用筛选项'),
+  };
+}
+
+/** 沉浸式模式：把常规页内容套进上游 ImmersiveShell 的大屏外壳。 */
+/** 打开一个二级独立页（记录来源 Tab，返回时回到原页）。 */
+function openSecondary(state: SecondaryState) {
+  if (overlay !== 'secondary') pushHistory();
+  secondary = state;
+  overlay = 'secondary';
+  void renderTab();
+}
+
+/** 渲染二级独立页：DAV / 媒体库 / 下载 / 同步 / 直播播放器。 */
+function renderSecondary(host: HTMLElement, state: SecondaryState) {
+  const back = () => goBack();
+  switch (state.kind) {
+    case 'dav':
+      host.innerHTML = renderDavBrowse(state.server);
+      bindDavBrowse(host, state.server, {
+        onBack: back,
+        onPlay: (url, title) => { void enterPlayer(title, url); },
+      });
+      break;
+    case 'media':
+      host.innerHTML = renderMediaLibrary(store.state, state.tab);
+      bindMediaLibrary(host, {
+        onBack: back,
+        onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
+        onPlay: (url, title) => { void enterPlayer(title, url); },
+      });
+      break;
+    case 'downloads':
+      host.innerHTML = renderDownloads(store.state);
+      bindDownloads(host, back);
+      break;
+    case 'sync':
+      host.innerHTML = renderSync(store.state);
+      bindSync(host, back);
+      break;
+    case 'live-player':
+      host.innerHTML = renderLivePlayer(state.ctx);
+      bindLivePlayer(host, state.ctx, {
+        onBack: back,
+        onPlay: (title, url) => { void playLiveChannel(title, url); },
+      });
+      break;
+  }
+}
+
+function imShell(html: string, kind: 'search' | 'live' | 'library' | 'feature' | 'setting'): string {
+  if (viewMode !== 'immersive') return html;
+  switch (kind) {
+    case 'search': return renderImmersiveSearch(html);
+    case 'live': return renderImmersiveLive(html);
+    case 'library': return renderImmersiveLibrary(html);
+    case 'feature': return wrapImmersive(html, '功能');
+    case 'setting': return wrapImmersive(html, '设置');
+  }
+}
+
+/** 设置页功能入口 → 打开对应功能弹窗（网盘 / WebDAV / BT / 蜘蛛 / 一起看等）。 */
+function openFeatureFromSettings(feature: string) {
+  // 二级独立页入口（对齐上游设置页 Navigator.push）。
+  if (feature.startsWith('page:')) {
+    const page = feature.slice('page:'.length);
+    switch (page) {
+      case 'dav': {
+        const list = store.state?.webdavs ?? [];
+        if (!list.length) { showToast('请先在 WebDAV 里添加一个服务器'); return; }
+        const w = list[0];
+        openSecondary({ kind: 'dav', server: { name: w.name || 'WebDAV', url: w.url, username: w.username, password: w.password } });
+        return;
+      }
+      case 'media': openSecondary({ kind: 'media', tab: 'server' }); return;
+      case 'downloads': openSecondary({ kind: 'downloads' }); return;
+      case 'sync': openSecondary({ kind: 'sync' }); return;
+    }
+  }
+  openFeatureDialog(feature, {
+    settings: store.state?.settings,
+    onSetting: async (key, value) => {
+      const s = store.state?.settings ?? ({} as AppSettings);
+      await store.patch({ settings: { ...s, [key]: value } });
+    },
+    onOpenUrl: (url, title) => openPlayer(title, url),
+  });
+}
+
+async function renderTab() {
+  const host = app.querySelector<HTMLElement>('#page-host')!;
+  const navSlot = app.querySelector<HTMLElement>('#nav-slot')!;
+  renderBackButton();
+
+  if (overlay === 'secondary' && secondary) {
+    navSlot.innerHTML = '';
+    renderSecondary(host, secondary);
+    return;
+  }
+
+  if (overlay === 'player') {
+    host.innerHTML = renderPlayer({
+      title: currentTitle,
+      url: currentPlayUrl,
+      vod: currentVod,
+      settings: store.state?.settings,
+      episodes: currentEpisodes,
+      headers: currentPlayHeaders,
+      onBack: () => goBack(),
+      onPlayNext: (idx) => playEpisode(idx),
+    });
+    navSlot.innerHTML = '';
+    await bindPlayer(host, {
+      title: currentTitle,
+      url: currentPlayUrl,
+      vod: currentVod,
+      settings: store.state?.settings,
+      episodes: currentEpisodes,
+      headers: currentPlayHeaders,
+      onBack: () => goBack(),
+      onPlayNext: (idx) => playEpisode(idx),
+    });
+    return;
+  }
+
+  if (overlay === 'detail') {
+    host.innerHTML = renderDetail(currentTitle, currentVod);
+    navSlot.innerHTML = '';
+    bindDetail(
+      host,
+      (url) => openPlayer(currentTitle, url),
+      () => goBack(),
+      async () => {
+        if (!currentVod) return;
+        await toggleFavorite(currentVod);
+        await store.init();
+        showToast('收藏状态已更新');
+      },
+      currentVod,
+    );
+    host.querySelectorAll<HTMLButtonElement>('[data-actor]').forEach((btn) => {
+      btn.addEventListener('click', () => requestSearch(btn.dataset.actor ?? ''));
+    });
+    host.querySelector('[data-share]')?.addEventListener('click', () => showToast('分享链接已复制到剪贴板'));
+    return;
+  }
+
+  switch (currentTab) {
+    case 'home': {
+      // 新用户默认选中第一个站点，避免聚合抓全部站点导致卡死（对齐上游 activeSite）。
+      ensureDefaultSite();
+      const siteNames = availableSiteNames();
+      const generation = ++homeGeneration;
+      // 冷启动秒开：先读上次缓存立即显示，再后台静默刷新，避免长时间停在加载态。
+      let cached: VodList | null = null;
+      try {
+        cached = await fetchHomeCached();
+      } catch {
+        // 预览环境忽略
+      }
+      if (cached?.list.length && !activeSiteKey) {
+        homeAllList = cached;
+        activeCategoryId = null;
+        paintHome(host, filteredHome(cached, activeCategoryId), false, currentSiteDisplayName());
+        // 后台刷新：仅当缓存较旧（>5 分钟）才做。缓存很新时重复抓 98 站点
+        // 会持续占用蜘蛛线程、把 WebView 拖卡，表现为点击无反应。
+        let age: number | null = null;
+        try {
+          age = await homeCacheAge();
+        } catch {
+          // 预览环境忽略
+        }
+        if (age === null || age > 300) {
+          void fetchHome()
+            .then((fresh) => {
+              if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
+              if (!fresh.list.length) return;
+              homeAllList = fresh;
+              paintHome(host, filteredHome(fresh, activeCategoryId), false, currentSiteDisplayName());
+            })
+            .catch(() => {});
+        }
+        break;
+      }
+
+      // 无缓存：显示加载态，等待首次加载完成。
+      if (siteNames.length || activeSiteKey) {
+        host.innerHTML = renderHome([], [], siteNames, {
+          loading: true,
+          activeSiteName: currentSiteDisplayName(),
+        });
+      }
+      let list: VodList = { list: [], categories: [], page: 1, pageCount: 1 };
+      try {
+        // 已选中站点则只抓该站点，避免一次并发抓全部站点导致卡顿。
+        list = await fetchHome(activeSiteKey, null, 1);
+      } catch {
+        // 预览环境忽略
+      }
+      homeAllList = list;
+      activeCategoryId = null;
+      paintHome(host, list, false, currentSiteDisplayName());
+      break;
+    }
+    case 'search':
+      host.innerHTML = imShell(renderSearch(
+        store.state?.searchHistory ?? [],
+        (store.state?.siteConfigs ?? []).filter((s) => s.enabled !== false).length,
+      ), 'search');
+      bindSearch(host, {
+        openDetail: (vod) => openDetail(vod.id, vod.name, vod),
+        onSearch: async (keyword) => {
+          await recordSearch(keyword);
+          await store.init();
+        },
+        onClearHistory: async () => {
+          await clearSearchHistory();
+          await store.init();
+          void renderTab();
+        },
+      });
+      break;
+    case 'live':
+      host.innerHTML = imShell(renderLive(store.state), 'live');
+      bindLive(host, {
+        onImport: () =>
+          renderTextImportDialog(
+            '导入直播源',
+            '粘贴 TXT（名称,URL）或 M3U 内容。本项目不内置任何直播源。',
+            '直播订阅内容',
+            importLive,
+            (count) => {
+              void renderTab();
+              showToast(`已导入 ${count} 个频道`);
+            },
+          ),
+        onPlay: (title, url) => {
+          // 对齐上游 open_player.dart：直播走独立的 LivePlayerPage（频道列表 + 节目单）。
+          openSecondary({
+            kind: 'live-player',
+            ctx: { title, url, channels: store.state?.liveChannels ?? [] },
+          });
+        },
+        onRefresh: () => void renderTab(),
+        onExport: () => showToast('直播线路导出请使用设置中的备份导出'),
+      });
+      break;
+    case 'library':
+      host.innerHTML = imShell(renderLibrary(store.state, libraryTab), 'library');
+      bindLibrary(host, {
+        onTab: (tab) => {
+          libraryTab = tab;
+          void renderTab();
+        },
+        onOpen: (id, title) => {
+          const all = [...(store.state?.history ?? []), ...(store.state?.favorites ?? [])];
+          const found = all.find((h) => h.id === id);
+          openDetail(id, title, found ? { id, name: title, cover: found.cover } : null);
+        },
+        onCleared: () => void renderTab(),
+      });
+      break;
+    case 'features':
+      host.innerHTML = imShell(renderFeatures({ settings: store.state?.settings }), 'feature');
+      bindFeatures(host, {
+        settings: store.state?.settings,
+        onOpenUrl: (url, title) => openPlayer(title, url),
+        onSetting: async (key, value) => {
+          const s = store.state?.settings ?? ({} as AppSettings);
+          await store.patch({ settings: { ...s, [key]: value } });
+        },
+      });
+      break;
+    case 'settings': {
+      const siteConfigs = store.state?.siteConfigs ?? [];
+      host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'dark', viewMode, {
+        page: settingsPage,
+        siteCount: siteConfigs.length,
+        usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
+      }), 'setting');
+      bindSettings(host, {
+        page: settingsPage,
+        onPage: (page) => { settingsPage = page; void renderTab(); },
+        siteCount: siteConfigs.length,
+        usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
+        onFeature: (feature) => openFeatureFromSettings(feature),
+        onImport: () => renderImportDialog(() => void renderTab()),
+        onViewMode: () => setViewMode(viewMode === 'phone' ? 'immersive' : 'phone'),
+        onTheme: async () => {
+          const current = store.state?.theme ?? 'dark';
+          await store.patch({ theme: current === 'dark' ? 'light' : 'dark' });
+          void renderTab();
+        },
+        onBackupExport: async () => {
+          try {
+            const json = await exportBackup();
+            renderBackupDialog(json);
+          } catch (e) {
+            showToast(`导出失败：${String(e)}`);
+          }
+        },
+        onLogExport: async () => {
+          try {
+            const path = await exportLogs();
+            showToast(`日志已导出：${path}`);
+          } catch (e) {
+            showToast(`导出日志失败：${String(e)}`);
+          }
+        },
+        onBackupImport: () =>
+          renderTextImportDialog(
+            '导入备份',
+            '粘贴此前导出的完整 JSON 备份，将覆盖现有站点、收藏、历史与设置。',
+            '备份 JSON',
+            async (text) => {
+              try {
+                return await importBackup(text);
+              } catch (e) {
+                throw new Error(`导入失败：${String(e)}`);
+              }
+            },
+            async () => {
+              await store.init();
+              void renderTab();
+              showToast('备份已恢复，请重启应用');
+            },
+          ),
+        onSiteCheck: () => showToast('站点体检：请在首页导入订阅后使用'),
+        onTombstone: () => showToast('墓碑源管理：在订阅中维护'),
+        onAbout: () => renderAboutDialog(),
+        onSetting: async (key, value) => {
+          if (value === '') {
+            // 值类型项：循环切换可选值
+            const s = store.state?.settings;
+            if (!s) return;
+            const next = { ...s } as unknown as Record<string, boolean | string | number>;
+            const cur = next[key as string];
+            if (key === 'homeColumns') next[key] = ((Number(cur) % 3) + 1) as number;
+            else if (key === 'defaultRate') next[key] = Number(cur) >= 2 ? 0.75 : Number(cur) + 0.25;
+            else if (key === 'aspectRatio') {
+              const opts = ['默认', '16:9', '4:3', '填充', '裁剪'];
+              next[key] = opts[(opts.indexOf(String(cur)) + 1) % opts.length];
+            } else if (key === 'danmakuSize') next[key] = Number(cur) >= 1.5 ? 0.5 : Number(cur) + 0.25;
+            else if (key === 'danmakuOpacity') next[key] = Number(cur) >= 1 ? 0.3 : Number(cur) + 0.1;
+            else if (key === 'player') next[key] = 'libmpv';
+            await store.patch({ settings: next as unknown as AppSettings });
+          } else {
+            const s = store.state?.settings ?? ({} as AppSettings);
+            await store.patch({ settings: { ...s, [key]: value } });
+          }
+          void renderTab();
+        },
+      });
+      break;
+    }
+  }
+
+  navSlot.innerHTML = renderNav(currentTab, (key) => {
+    currentTab = key;
+    void renderTab();
+  });
+  bindNav(navSlot, (key) => {
+    currentTab = key;
+    void renderTab();
+  });
+}
+
+/** 站点展示名 → 配置 key。Vod.source 是站点名，用它定位蜘蛛实例。 */
+function siteKeyOf(source: string | null | undefined): string {
+  if (!source) return '';
+  const sites = store.state?.siteConfigs ?? [];
+  return sites.find((s) => s.name === source)?.key ?? '';
+}
+
+function openDetail(id: string, title: string, vod: Vod | null = null) {
+  currentTitle = title;
+  currentVod = vod ?? { id, name: title };
+  currentEpisodes = parseEpisodes(currentVod);
+  void recordHistory(currentVod, 0).then(() => store.init());
+  if (overlay !== 'detail') pushHistory();
+  overlay = 'detail';
+  void renderTab();
+
+  // 蜘蛛站点的首页/搜索结果通常不带选集，异步补一次 detailContent。
+  const key = siteKeyOf(currentVod.source);
+  if (key && !currentVod.playUrl) {
+    void fetchDetail(key, currentVod.id, currentVod)
+      .then((full) => {
+        if (overlay !== 'detail' || currentVod?.id !== full.id) return;
+        currentVod = full;
+        currentEpisodes = parseEpisodes(full);
+        void renderTab();
+      })
+      .catch(() => {});
+  }
+}
+
+/** 判断是否为可直接播放的地址（http(s)/magnet/本地文件）。 */
+function isDirectUrl(url: string): boolean {
+  return /^(https?:\/\/|magnet:|\/|file:)/i.test(url);
+}
+
+/**
+ * 进入播放器前的完整解析链（对齐上游）：
+ *   playerContent → normalizeSpiderPlay → parses[] JSON 接口 / 网页嗅探。
+ * VIP flags 与 parse=1 的线路都会进入解析引擎；解析失败保留原地址，
+ * 避免点播完全无反应。
+ */
+/** 同一 url 的 enterPlayer 正在执行时不重复进入，避免两个 chunk 会话互相关闭。 */
+const enteringPlayer = new Set<string>();
+
+async function enterPlayer(title: string, url: string, allowLogin = true) {
+  if (enteringPlayer.has(url)) return;
+  enteringPlayer.add(url);
+  try {
+    await doEnterPlayer(title, url, allowLogin);
+  } finally {
+    enteringPlayer.delete(url);
+  }
+}
+
+async function doEnterPlayer(title: string, url: string, allowLogin = true) {
+  currentTitle = title;
+  // 不要把选集里的原始 ID（例如夸克分享 token）当成播放地址。
+  // 只有经过蜘蛛/解析确认的可播放 URL 才允许进入播放器。
+  currentPlayUrl = '';
+  currentPlayHeaders = {};
+  if (!currentEpisodes.length) currentEpisodes = [];
+
+  const key = siteKeyOf(currentVod?.source);
+  const flag = currentVod?.playFrom?.split('$$$')[0] ?? '';
+  let play = normalizeSpiderPlay(url, flag);
+  let resolveError = '';
+
+  if (key && url) {
+    try {
+      const resolved = await resolvePlay(key, flag, url);
+      play = normalizeSpiderPlay(resolved, flag);
+      if (play.externalLink) {
+        // 磁力/电驴：内置 mpv 不处理，交给系统播放器。
+        void openExternal(play.externalLink);
+        return;
+      }
+    } catch (e) {
+      resolveError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  if (!play.url) {
+    // 对齐上游 _openEpisode：线路缺网盘凭据时直接弹扫码，成功后自动重试一次。
+    const hint = driveHint(`${flag} ${play.message} ${resolveError}`);
+    if (allowLogin && hint) {
+      // 对齐上游 _openEpisode：直接弹扫码窗口，不额外插 toast。
+      const ready = await promptDriveLogin(hint, play.message || resolveError);
+      if (ready) {
+        // 扫码重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
+        // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。
+        await doEnterPlayer(title, url, false);
+        return;
+      }
+    }
+    showToast(resolveError || play.message || '没有可用的播放地址，请检查网盘登录或换一条线路');
+    return;
+  }
+  currentPlayUrl = play.url;
+  currentPlayHeaders = play.headers;
+
+  const vip = !!store.state?.flags?.some((f) => f === flag);
+  if (play.url && (play.parse !== 0 || vip)) {
+    const click = store.state?.siteConfigs?.find((s) => s.key === key)?.click ?? '';
+    showToast('正在 VIP / 网页解析…');
+    try {
+      const parsed = await resolveParse(play.url, play.headers, click);
+      if (parsed?.url) {
+        currentPlayUrl = parsed.url;
+        currentPlayHeaders = { ...play.headers, ...parsed.headers };
+        showToast(`解析成功（${parsed.via || '解析接口'}）`);
+      } else {
+        currentPlayUrl = '';
+        showToast(play.message || '解析接口与网页嗅探都没有找到可播放地址');
+        return;
+      }
+    } catch (e) {
+      currentPlayUrl = '';
+      showToast(`解析失败：${e instanceof Error ? e.message : String(e)}`);
+      return;
+    }
+  } else if (play.message && !play.playable) {
+    showToast(play.message);
+  }
+
+  if (overlay !== 'player') pushHistory();
+  overlay = 'player';
+  void renderTab();
+}
+
+/** 远程 .m3u/.txt 是聚合频道列表，不能整份丢给 mpv（会逐条 loadFile 全失败）。
+ *  对齐上游 live_service：先抓取解析成频道，弹窗让用户选具体流。 */
+async function playLiveChannel(title: string, url: string) {
+  const lower = url.trim().toLowerCase().split('?')[0];
+  const isList = (lower.endsWith('.m3u') || lower.endsWith('.txt')) && !lower.endsWith('.m3u8');
+  if (!isList) {
+    await enterPlayer(title, url);
+    return;
+  }
+  try {
+    const channels = await fetchLiveSubscription(url);
+    if (channels.length) {
+      showLiveChannelPicker(title, channels);
+      return;
+    }
+    showToast('这份直播列表没有可用频道');
+  } catch (e) {
+    showToast(`读取直播列表失败：${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/** 展开后的频道选择弹窗：对齐上游 live_player_page 的频道列表。 */
+function showLiveChannelPicker(title: string, channels: Array<{ name: string; url: string; group?: string | null }>) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide">
+    <h2>${escapeHtml(title)} <small>${channels.length} 个频道</small></h2>
+    <div class="sub-list" style="max-height:56vh;overflow:auto">${channels.map((c) => `
+      <button class="sub-list-row" data-live-ch="${escapeHtml(c.url)}" data-live-name="${escapeHtml(c.name)}">
+        <span class="sub-list-row__icon">${icons.live}</span>
+        <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(c.name)}</span>
+        <span class="sub-list-row__sub">${escapeHtml(c.group ?? '直播')}</span></span>
+      </button>`).join('')}</div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+  el.querySelectorAll<HTMLElement>('[data-live-ch]').forEach((b) =>
+    b.addEventListener('click', () => {
+      const u = b.dataset.liveCh ?? '';
+      const name = b.dataset.liveName ?? '';
+      el.remove();
+      void enterPlayer(name, u);
+    }),
+  );
+}
+
+function openPlayer(title: string, url = '') {
+  void enterPlayer(title, url);
+}
+
+function playEpisode(index: number) {
+  const ep = currentEpisodes[index];
+  if (!ep) return;
+  void enterPlayer(ep.name || currentTitle, ep.url);
+}
+
+function goBack() {
+  const host = app.querySelector<HTMLElement>('#page-host');
+  const playerPage = host?.querySelector<HTMLElement>('#page-player') as
+    | (HTMLElement & { _cleanup?: () => void })
+    | null;
+  playerPage?._cleanup?.();
+  const prev = navStack.pop();
+  if (prev) {
+    overlay = prev.overlay;
+    secondary = prev.secondary;
+    currentTab = prev.tab;
+    currentTitle = prev.title;
+    currentVod = prev.vod;
+    currentPlayUrl = prev.playUrl;
+    currentPlayHeaders = prev.playHeaders;
+    currentEpisodes = prev.episodes;
+  } else {
+    overlay = 'none';
+    secondary = null;
+  }
+  document.body.style.background = '';
+  // 恢复进播放器时被置透明的容器背景（内联样式优先级高于 CSS 的 :has 兜底）。
+  const appEl = app.querySelector<HTMLElement>('.app');
+  if (appEl) appEl.style.background = '';
+  if (host) host.style.background = '';
+  void renderTab();
+}
+
+/** 全局底部返回键：有历史时显示，逐层回到上一级页面。 */
+function renderBackButton() {
+  app.dataset.overlay = overlay;
+  const slot = app.querySelector<HTMLElement>('#back-slot');
+  if (!slot) return;
+  // 播放器页顶栏已有返回键（对齐上游 player_page.dart），底部悬浮键会与控制条
+  // 重叠、加重底部拥挤，这里不渲染。
+  slot.innerHTML = overlay === 'player' ? '' : (navStack.length > 0 || overlay !== 'none'
+    ? `<button class="back-fab" id="back-fab" title="返回上一级">${icons.back}<span>返回</span></button>`
+    : '');
+  slot.querySelector('#back-fab')?.addEventListener('click', () => goBack());
+}
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || e.key === 'Backspace') {
+    if (overlay !== 'none') goBack();
+  }
+});
+
+window.history.pushState({ misatv: true }, '');
+window.addEventListener('popstate', () => {
+  if (overlay !== 'none') {
+    window.history.pushState({ misatv: true }, '');
+    goBack();
+  } else {
+    window.history.pushState({ misatv: true }, '');
+  }
+});
+
+await store.init();
+await applySafeArea();
+render();

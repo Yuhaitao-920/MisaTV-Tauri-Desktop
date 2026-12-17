@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-invoke-spider"
+description = "Enables the invoke_spider command without any pre-configured scope."
+commands.allow = ["invoke_spider"]
+
+[[permission]]
+identifier = "deny-invoke-spider"
+description = "Denies the invoke_spider command without any pre-configured scope."
+commands.deny = ["invoke_spider"]

@@ -1,0 +1,5 @@
+"$schema" = "../schemas/schema.json"
+
+[default]
+description = "允许前端调用网页嗅探与网盘扫码登录命令"
+permissions = ["allow-sniff", "allow-drive-login", "allow-window-insets"]

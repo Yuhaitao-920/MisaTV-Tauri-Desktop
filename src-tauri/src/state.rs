@@ -1,0 +1,55 @@
+use std::{fs, path::PathBuf, sync::Mutex};
+
+use crate::models::AppState;
+
+pub struct StateStore {
+    inner: Mutex<AppState>,
+    file: PathBuf,
+}
+
+impl StateStore {
+    pub fn load(file: PathBuf) -> Self {
+        let state = fs::read_to_string(&file)
+            .ok()
+            .and_then(|s| serde_json::from_str::<AppState>(&s).ok())
+            .unwrap_or_default();
+        Self {
+            inner: Mutex::new(state),
+            file,
+        }
+    }
+
+    pub fn snapshot(&self) -> AppState {
+        self.inner.lock().expect("state lock poisoned").clone()
+    }
+
+    pub fn patch(&self, patch: serde_json::Value) -> Result<AppState, String> {
+        let mut current = self.inner.lock().expect("state lock poisoned");
+        let mut value = serde_json::to_value(current.clone()).map_err(|e| e.to_string())?;
+        merge(&mut value, patch);
+        let next: AppState = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        if let Some(parent) = self.file.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&self.file, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        *current = next.clone();
+        Ok(next)
+    }
+}
+
+fn merge(base: &mut serde_json::Value, patch: serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+            for (k, v) in b {
+                match a.get_mut(&k) {
+                    Some(target) => merge(target, v),
+                    None => {
+                        a.insert(k, v);
+                    }
+                }
+            }
+        }
+        (slot, value) => *slot = value,
+    }
+}

@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "default",
+  "description": "MisaTV-Rust 默认能力集",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "opener:default",
+    "mpv:default",
+    "spider:default",
+    "sniff:default"
+  ]
+}

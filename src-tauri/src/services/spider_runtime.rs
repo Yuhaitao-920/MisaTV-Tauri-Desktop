@@ -1,0 +1,353 @@
+//! TVBox/CatVod 蜘蛛运行时接入层。
+//!
+//! 把订阅里的 `spider` 加固壳 JAR 下载到本地缓存，通过 tauri-plugin-spider
+//! （Android 端 DexClassLoader + 原生解密）加载 csp_* 蜘蛛并调用 home/search/detail/play。
+//! 本项目不内置任何蜘蛛 JAR 或影视源，全部由使用者订阅提供。
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+use tauri::{Manager, Runtime};
+use tauri_plugin_spider::{InvokeArgs, LoadSpiderArgs, SpiderExt, SyncDriveArgs};
+
+use crate::models::{SiteConfig, Vod, VodCategory, VodList};
+
+/// 蜘蛛 JAR 缓存目录：<app_data>/spider/jars
+fn jars_dir<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("spider")
+        .join("jars");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+/// 从 URL 下载蜘蛛 JAR 到本地缓存，返回本地路径。
+/// URL 可能形如 `http://.../xxx.jpg;md5;HASH`，取 `;` 前的真实地址。
+async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<PathBuf, String> {
+    let real_url = url.split(';').next().unwrap_or(url).trim();
+    if real_url.is_empty() {
+        return Err("蜘蛛 JAR 地址为空".to_string());
+    }
+    let dir = jars_dir(app)?;
+    // 用 URL 的稳定哈希做文件名，避免重复下载
+    let mut seed: u64 = 0xcbf29ce484222325;
+    for b in real_url.bytes() {
+        seed ^= b as u64;
+        seed = seed.wrapping_mul(0x100000001b3);
+    }
+    let path = dir.join(format!("spider_{seed:016x}.jar"));
+    if path.exists() && std::fs::metadata(&path).map(|m| m.len() > 1024).unwrap_or(false) {
+        return Ok(path);
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let bytes = client
+        .get(real_url)
+        .header("User-Agent", "Mozilla/5.0")
+        .send()
+        .await
+        .map_err(|e| format!("下载蜘蛛 JAR 失败: {e}"))?
+        .bytes()
+        .await
+        .map_err(|e| e.to_string())?;
+    if bytes.len() < 1024 {
+        return Err("蜘蛛 JAR 文件过小，可能下载失败".to_string());
+    }
+    std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// 同步网盘凭据到原生壳（从 AppState.netdisks 构造）。
+pub fn sync_drive_accounts<R: Runtime>(
+    app: &impl Manager<R>,
+    accounts: &[crate::models::NetdiskAccount],
+    seed: &std::collections::HashMap<String, String>,
+    cache_dir: &str,
+) -> Result<(), String> {
+    let cookies: std::collections::HashMap<String, String> = accounts
+        .iter()
+        .map(|a| {
+            let value = if !a.cookie.is_empty() {
+                a.cookie.clone()
+            } else if !a.token.is_empty() {
+                a.token.clone()
+            } else {
+                a.session.clone()
+            };
+            (a.provider.clone(), value)
+        })
+        .collect();
+    let res = app.spider().sync_drive(SyncDriveArgs {
+        cookies,
+        seed: seed.clone(),
+        cache_dir: cache_dir.to_string(),
+    }).map_err(|e| e.to_string())?;
+    if res.ok {
+        Ok(())
+    } else {
+        Err(res.error)
+    }
+}
+
+/// TVBox 约定：`csp_Xxx` → `com.github.catvod.spider.Xxx`，其余按全类名/补包名。
+/// 订阅里的 api 是展示用的别名，必须映射后才能交给 DexClassLoader。
+pub fn spider_class_name(api: &str) -> String {
+    let mut value = api.trim();
+    if let Some(q) = value.find('?') {
+        value = &value[..q];
+    }
+    if value.starts_with("csp_") {
+        format!("com.github.catvod.spider.{}", &value[4..])
+    } else if value.contains('.') {
+        value.to_string()
+    } else {
+        format!("com.github.catvod.spider.{value}")
+    }
+}
+
+/// 加载一个蜘蛛站点（csp_* 类名），复用已加载实例。
+async fn load_site<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+) -> Result<String, String> {
+    let jar = ensure_jar(app, spider_url).await?;
+    let cache_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("spider")
+        .to_string_lossy()
+        .into_owned();
+    let key = site.key.clone();
+    let class_name = spider_class_name(&site.api);
+    log::info!("蜘蛛站点 {} → 类名 {}", site.name, class_name);
+    let res = app.spider().load_spider(LoadSpiderArgs {
+        paths: vec![jar.to_string_lossy().into_owned()],
+        class_name,
+        ext: site.ext.clone(),
+        cache_dir,
+        instance_key: key.clone(),
+    }).map_err(|e| e.to_string())?;
+    if res.ok {
+        log::info!("蜘蛛 {} 加载成功: {}", site.name, jar.display());
+        Ok(key)
+    } else {
+        log::error!("蜘蛛 {} 加载失败: {}", site.name, res.error);
+        Err(res.error)
+    }
+}
+
+async fn call<R: Runtime>(
+    app: &impl Manager<R>,
+    instance_key: &str,
+    method: &str,
+    args: Vec<String>,
+) -> Result<String, String> {
+    let res = app.spider().invoke(InvokeArgs {
+        method: method.to_string(),
+        args,
+        class_name: String::new(),
+        instance_key: instance_key.to_string(),
+    }).map_err(|e| e.to_string())?;
+    if res.ok {
+        log::info!("蜘蛛调用 {} 成功, 返回 {} 字节", method, res.data.len());
+        Ok(res.data)
+    } else {
+        log::error!("蜘蛛调用 {} 失败: {}", method, res.error);
+        Err(res.error)
+    }
+}
+
+fn is_spider_site(site: &SiteConfig) -> bool {
+    site.site_type == 3 || site.api.starts_with("csp_") || site.api.starts_with("com.github.catvod")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spider_class_name;
+
+    #[test]
+    fn maps_tvbox_aliases() {
+        assert_eq!(
+            spider_class_name("csp_NewDouBanGuard"),
+            "com.github.catvod.spider.NewDouBanGuard"
+        );
+        assert_eq!(
+            spider_class_name("csp_AiNewYiDong4KGuard"),
+            "com.github.catvod.spider.AiNewYiDong4KGuard"
+        );
+        assert_eq!(
+            spider_class_name("com.custom.Spider"),
+            "com.custom.Spider"
+        );
+        assert_eq!(
+            spider_class_name("MySpider?a=1"),
+            "com.github.catvod.spider.MySpider"
+        );
+    }
+}
+
+/// 通过蜘蛛获取首页/分类，返回 VodList。
+pub async fn fetch_home<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+    type_id: Option<&str>,
+    page: i32,
+) -> Result<VodList, String> {
+    if !is_spider_site(site) {
+        return Err("该站点不是蜘蛛站点".to_string());
+    }
+    let key = load_site(app, site, spider_url).await?;
+    let method = if type_id.is_none() || type_id == Some("") {
+        "homeContent"
+    } else {
+        "categoryContent"
+    };
+    let args = if method == "categoryContent" {
+        vec![
+            type_id.unwrap_or("").to_string(),
+            page.to_string(),
+            String::new(),
+        ]
+    } else {
+        vec!["true".to_string()]
+    };
+    let data = call(app, &key, method, args).await?;
+    parse_vod_list(&data, &site.name, page)
+}
+
+/// 通过蜘蛛搜索。
+pub async fn search<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+    keyword: &str,
+) -> Result<VodList, String> {
+    if !is_spider_site(site) {
+        return Err("该站点不是蜘蛛站点".to_string());
+    }
+    let key = load_site(app, site, spider_url).await?;
+    let data = call(app, &key, "searchContent", vec![keyword.to_string(), "1".to_string()]).await?;
+    parse_vod_list(&data, &site.name, 1)
+}
+
+/// 通过蜘蛛获取详情（选集/播放地址）。
+pub async fn detail<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+    id: &str,
+) -> Result<VodList, String> {
+    let key = load_site(app, site, spider_url).await?;
+    let data = call(app, &key, "detailContent", vec![id.to_string()]).await?;
+    parse_vod_list(&data, &site.name, 1)
+}
+
+/// 通过蜘蛛解析播放地址。返回 playerContent JSON（含 flag/url/header）。
+pub async fn play<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+    flag: &str,
+    id: &str,
+    vip_flags: &[String],
+) -> Result<Value, String> {
+    let key = load_site(app, site, spider_url).await?;
+    // 上游契约：playerContent(flag, id, vipFlags)，VIP 线路依赖订阅的 flags[]。
+    let data = call(
+        app,
+        &key,
+        "playerContent",
+        vec![flag.to_string(), id.to_string(), vip_flags.join(",")],
+    )
+    .await?;
+    let trimmed = data.trim();
+    // 对齐上游：加固壳可能直接返回裸播放地址，而不是 JSON 契约。
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        serde_json::from_str(trimmed).map_err(|e| format!("播放地址解析失败: {e}"))
+    } else if trimmed.is_empty() {
+        Err("蜘蛛没有返回播放地址".to_string())
+    } else {
+        Ok(serde_json::json!({ "url": trimmed }))
+    }
+}
+
+/// 把蜘蛛返回的 JSON 解析为 VodList（兼容 list/class 结构）。
+fn parse_vod_list(text: &str, source: &str, page: i32) -> Result<VodList, String> {
+    let root: Value = serde_json::from_str(text.trim())
+        .map_err(|e| format!("蜘蛛返回不是 JSON: {e}"))?;
+    let list = root
+        .get("list")
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(|v| map_vod(v, source)).collect())
+        .unwrap_or_default();
+    let categories = root
+        .get("class")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    Some(VodCategory {
+                        id: as_string(c.get("type_id")).or_else(|| as_string(c.get("typeId")))?,
+                        name: as_string(c.get("type_name"))
+                            .or_else(|| as_string(c.get("typeName")))
+                            .unwrap_or_default(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let page_count = root
+        .get("pagecount")
+        .or_else(|| root.get("pageCount"))
+        .and_then(Value::as_i64)
+        .unwrap_or(1) as i32;
+    Ok(VodList {
+        list,
+        categories,
+        page,
+        page_count,
+    })
+}
+
+fn as_string(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::String(s)) => Some(s.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+fn map_vod(item: &Value, source: &str) -> Option<Vod> {
+    let id = as_string(item.get("vod_id")).or_else(|| as_string(item.get("vodId")))?;
+    let name = as_string(item.get("vod_name"))
+        .or_else(|| as_string(item.get("vodName")))
+        .unwrap_or_default();
+    if name.is_empty() {
+        return None;
+    }
+    Some(Vod {
+        id,
+        name,
+        cover: as_string(item.get("vod_pic")).or_else(|| as_string(item.get("vodPic"))),
+        remarks: as_string(item.get("vod_remarks")).or_else(|| as_string(item.get("vodRemarks"))),
+        year: as_string(item.get("vod_year")).or_else(|| as_string(item.get("vodYear"))),
+        area: as_string(item.get("vod_area")).or_else(|| as_string(item.get("vodArea"))),
+        actor: as_string(item.get("vod_actor")).or_else(|| as_string(item.get("vodActor"))),
+        director: as_string(item.get("vod_director")).or_else(|| as_string(item.get("vodDirector"))),
+        content: as_string(item.get("vod_content")).or_else(|| as_string(item.get("vodContent"))),
+        play_from: as_string(item.get("vod_play_from")).or_else(|| as_string(item.get("vodPlayFrom"))),
+        play_url: as_string(item.get("vod_play_url")).or_else(|| as_string(item.get("vodPlayUrl"))),
+        type_id: as_string(item.get("type_id")).or_else(|| as_string(item.get("typeId"))),
+        type_name: as_string(item.get("type_name")).or_else(|| as_string(item.get("typeName"))),
+        source: Some(source.to_string()),
+    })
+}

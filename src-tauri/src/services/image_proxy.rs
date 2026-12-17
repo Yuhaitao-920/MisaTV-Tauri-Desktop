@@ -1,0 +1,159 @@
+//! 本机封面图代理，对齐上游 LocalRelay 的 /img 路由职责：
+//! 资源站封面图床普遍校验 Referer/UA，WebView 直接 <img src> 会被判盗链返回 403，
+//! 首页于是全是破图。这里用桌面 UA + 可选 Referer 抓取远程图片，落盘缓存后
+//! 以 image/* 返回给 WebView，前端把封面地址改写成 /img?u=...&ref=... 即可。
+
+use std::collections::hash_map::DefaultHasher;
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::Path;
+use std::time::Duration;
+
+use crate::services::chunk_proxy::PROXY_PORT;
+
+const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+/// 把封面地址包成本机 /img 代理地址。referer 为空时省略。
+pub fn relay_image_url(url: &str, referer: &str) -> String {
+    let u = url.trim();
+    if u.is_empty() {
+        return String::new();
+    }
+    let mut enc = url::form_urlencoded::Serializer::new(String::new());
+    enc.append_pair("u", u);
+    if !referer.trim().is_empty() {
+        enc.append_pair("ref", referer.trim());
+    }
+    format!("http://127.0.0.1:{PROXY_PORT}/img?{}", enc.finish())
+}
+
+/// 真正抓图：校验 http(s)、桌面 UA + Referer、仅接受 image/*、磁盘缓存。
+pub fn fetch_image(url: &str, referer: &str, cache_dir: &Path) -> (String, Vec<u8>) {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return (bad_request(), Vec::new());
+    }
+    let mut hasher = DefaultHasher::new();
+    (url.to_string(), referer.to_string()).hash(&mut hasher);
+    let key = format!("{:016x}", hasher.finish());
+    let ext = image_ext(url);
+    let cache_file = cache_dir.join(format!("{key}.{ext}"));
+    if let Ok(bytes) = fs::read(&cache_file) {
+        if !bytes.is_empty() {
+            return (ok_head(&content_type(&ext), bytes.len()), bytes);
+        }
+    }
+    let builder = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::limited(4));
+    let client = match builder.build() {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("[image-proxy] 构建客户端失败: {e}");
+            return (bad_gateway(), Vec::new());
+        }
+    };
+    let mut req = client.get(url).header("User-Agent", DESKTOP_UA);
+    if !referer.trim().is_empty() {
+        req = req.header("Referer", referer.trim());
+    }
+    let resp = match req.send() {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("[image-proxy] 抓取封面失败 {}: {e}", truncate(url, 90));
+            return (bad_gateway(), Vec::new());
+        }
+    };
+    if !resp.status().is_success() {
+        log::warn!("[image-proxy] 上游状态 {} {}", resp.status(), truncate(url, 90));
+        return (bad_gateway(), Vec::new());
+    }
+    let ctype = resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !ctype.starts_with("image/") {
+        // 站点返回的可能是 HTML 反盗链页，直接拒绝，不缓存。
+        log::warn!("[image-proxy] 非图片响应 {ctype} {}", truncate(url, 90));
+        return (bad_gateway(), Vec::new());
+    }
+    let bytes = match resp.bytes() {
+        Ok(b) => b.to_vec(),
+        Err(e) => {
+            log::warn!("[image-proxy] 读取封面字节失败: {e}");
+            return (bad_gateway(), Vec::new());
+        }
+    };
+    if bytes.is_empty() {
+        return (bad_gateway(), Vec::new());
+    }
+    let _ = fs::write(&cache_file, &bytes);
+    (ok_head(&content_type(&ext), bytes.len()), bytes)
+}
+
+fn content_type(ext: &str) -> &'static str {
+    match ext {
+        "png" => "image/png",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        _ => "image/jpeg",
+    }
+}
+
+fn image_ext(url: &str) -> String {
+    let lower = url.to_ascii_lowercase();
+    let no_query = lower.split('?').next().unwrap_or("");
+    for ext in ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"] {
+        if no_query.ends_with(&format!(".{ext}")) {
+            return ext.to_string();
+        }
+    }
+    "jpg".to_string()
+}
+
+fn ok_head(ctype: &str, len: usize) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\nCache-Control: public, max-age=604800\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
+    )
+}
+
+fn bad_request() -> String {
+    "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+}
+
+fn bad_gateway() -> String {
+    "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+}
+
+fn truncate(s: &str, n: usize) -> String {
+    s.chars().take(n).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_wraps_url_and_referer() {
+        let u = relay_image_url("https://img.example/p.jpg?x=1&y=2", "https://site/");
+        assert!(u.starts_with("http://127.0.0.1:19977/img?"));
+        assert!(u.contains("u=https%3A%2F%2Fimg.example"));
+        assert!(u.contains("ref=https%3A%2F%2Fsite%2F"));
+    }
+
+    #[test]
+    fn relay_skips_referer_when_empty() {
+        let u = relay_image_url("https://img.example/p.jpg", "");
+        assert!(!u.contains("ref="));
+    }
+
+    #[test]
+    fn image_extension_detection() {
+        assert_eq!(image_ext("https://x/a.PNG?token=1"), "png");
+        assert_eq!(image_ext("https://x/a.webp"), "webp");
+        assert_eq!(image_ext("https://x/pic"), "jpg");
+    }
+}

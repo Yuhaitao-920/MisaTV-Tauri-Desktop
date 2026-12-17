@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-load-spider"
+description = "Enables the load_spider command without any pre-configured scope."
+commands.allow = ["load_spider"]
+
+[[permission]]
+identifier = "deny-load-spider"
+description = "Denies the load_spider command without any pre-configured scope."
+commands.deny = ["load_spider"]

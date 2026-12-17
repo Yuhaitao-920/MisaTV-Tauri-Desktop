@@ -1,0 +1,193 @@
+//! 桌面端 mpv JSON IPC 客户端。
+//!
+//! Windows 上 mpv `--input-ipc-server=\\.\pipe\<name>` 建立命名管道，
+//! 本模块用 interprocess 连接它，通过 JSON 命令控制播放、查询属性。
+//! 命令契约与 Android libmpv 插件完全一致，前端 `api.ts` 无需改动。
+
+use std::{
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
+
+use serde_json::{json, Value};
+
+use crate::{Error, Result};
+
+#[cfg(windows)]
+use interprocess::os::windows::named_pipe::{pipe_mode, DuplexPipeStream};
+
+static REQ_ID: AtomicU64 = AtomicU64::new(1);
+
+/// 一条已建立的 mpv IPC 会话。
+pub struct MpvSession {
+    #[allow(dead_code)]
+    child: Child,
+    pipe_name: String,
+    #[cfg(windows)]
+    reader: BufReader<DuplexPipeStream<pipe_mode::Bytes>>,
+    #[cfg(not(windows))]
+    reader: BufReader<std::os::unix::net::UnixStream>,
+}
+
+impl MpvSession {
+    /// 启动 mpv 并等待命名管道可用，然后连接。
+    pub fn start(
+        mpv_exe: &PathBuf,
+        url: &str,
+        headers: &std::collections::HashMap<String, String>,
+    ) -> Result<Self> {
+        let pipe_name = format!(r"\\.\pipe\misatv_mpv_{}", std::process::id());
+        let pipe_arg = format!("--input-ipc-server={}", pipe_name);
+
+        // 对齐 Kotlin 桌面版已验证的 mpv 参数：禁用外部配置 / 关 ytdl / 保留窗口 / 赤道参数用等号。
+        let mut cmd = Command::new(mpv_exe);
+        cmd.arg("--no-config")
+            .arg("--ytdl=no")
+            .arg("--keep-open=yes")
+            .arg("--force-window=yes")
+            .arg("--idle=yes")
+            .arg("--msg-level=all=warn")
+            .arg(&pipe_arg);
+
+        if !headers.is_empty() {
+            let hs = headers
+                .iter()
+                .map(|(k, v)| format!("{}: {}", k, v))
+                .collect::<Vec<_>>()
+                .join(", ");
+            cmd.arg(format!("--http-header-fields={}", hs));
+            if let Some(ua) = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("User-Agent"))
+            {
+                cmd.arg(format!("--user-agent={}", ua.1));
+            }
+            if let Some(rf) = headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("Referer"))
+            {
+                cmd.arg(format!("--referrer={}", rf.1));
+            }
+        }
+
+        if !url.is_empty() {
+            cmd.arg(url);
+        }
+
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let child = cmd.spawn().map_err(|e| Error::Io(e))?;
+
+        // 连接命名管道：mpv 启动到建管道有短暂延迟，轮询等待最多 8 秒。
+        let deadline = Instant::now() + Duration::from_secs(8);
+        loop {
+            match connect_pipe(&pipe_name) {
+                Ok(stream) => {
+                    return Ok(MpvSession {
+                        child,
+                        pipe_name,
+                        reader: BufReader::new(stream),
+                    })
+                }
+                Err(_) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(120))
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn pipe_name(&self) -> &str {
+        &self.pipe_name
+    }
+
+    /// 发送一条 JSON IPC 命令并返回 `data` 字段（若有）。
+    /// `params` 是完整的 mpv 命令数组，如 `["loadfile", url, "replace"]`。
+    pub fn command(&mut self, params: Value) -> Result<Option<Value>> {
+        let id = REQ_ID.fetch_add(1, Ordering::Relaxed);
+        let req = json!({ "command": params, "request_id": id });
+
+        let line = serde_json::to_string(&req).map_err(|_| Error::Ipc("serialize".into()))?;
+        // 通过 reader 底层的可写句柄发送（BufReader 不实现 Write，用 get_mut）。
+        self.reader
+            .get_mut()
+            .write_all(line.as_bytes())
+            .map_err(Error::Io)?;
+        self.reader.get_mut().write_all(b"\n").map_err(Error::Io)?;
+
+        // 读响应：跳过事件消息，按 request_id 匹配。
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            if Instant::now() > deadline {
+                return Err(Error::Ipc("timeout".into()));
+            }
+            let mut buf = String::new();
+            let n = self.reader.read_line(&mut buf).map_err(|e| Error::Io(e))?;
+            if n == 0 {
+                return Err(Error::Ipc("eof".into()));
+            }
+            let v: Value = match serde_json::from_str(buf.trim()) {
+                Ok(v) => v,
+                Err(_) => continue, // 非 JSON 日志行，忽略
+            };
+            if v.get("error").and_then(|e| e.as_str()) == Some("event") {
+                continue;
+            }
+            if v.get("request_id").and_then(|x| x.as_u64()) == Some(id) {
+                let err = v.get("error").and_then(|e| e.as_str()).unwrap_or("success");
+                if err != "success" {
+                    return Err(Error::Ipc(err.to_string()));
+                }
+                return Ok(v.get("data").cloned());
+            }
+            // 其它 request_id 的响应（并发命令）——单会话串行调用时不应出现，忽略。
+        }
+    }
+
+    /// 查询单个属性，返回值已转为字符串。
+    pub fn get_property_str(&mut self, key: &str) -> Result<String> {
+        let data = self.command(json!(["get_property", key]))?;
+        Ok(value_to_string(data))
+    }
+
+    pub fn get_property_num(&mut self, key: &str) -> Result<f64> {
+        let data = self.command(json!(["get_property", key]))?;
+        Ok(data.and_then(|v| v.as_f64()).unwrap_or(0.0))
+    }
+
+    pub fn get_property_bool(&mut self, key: &str) -> Result<bool> {
+        let data = self.command(json!(["get_property", key]))?;
+        Ok(data.and_then(|v| v.as_bool()).unwrap_or(false))
+    }
+
+    pub fn set_property(&mut self, key: &str, value: Value) -> Result<()> {
+        self.command(json!(["set_property", key, value]))?;
+        Ok(())
+    }
+}
+
+fn value_to_string(v: Option<Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s,
+        Some(Value::Number(n)) => n.to_string(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    }
+}
+
+#[cfg(windows)]
+fn connect_pipe(name: &str) -> Result<DuplexPipeStream<pipe_mode::Bytes>> {
+    DuplexPipeStream::<pipe_mode::Bytes>::connect_by_path(name).map_err(|e| Error::Io(e))
+}
+
+#[cfg(not(windows))]
+fn connect_pipe(name: &str) -> Result<std::os::unix::net::UnixStream> {
+    let path = name.trim_start_matches(r"\\.\pipe\");
+    std::os::unix::net::UnixStream::connect(path).map_err(|e| Error::Io(e))
+}

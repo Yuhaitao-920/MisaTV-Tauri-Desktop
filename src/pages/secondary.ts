@@ -1,0 +1,693 @@
+/**
+ * 独立二级页面：按上游 yagami-hue/MisaTV 源码还原
+ * - dav_browse_page.dart      WebDAV 目录浏览
+ * - media_library_page.dart   媒体库（Emby / Jellyfin + 本地视频）
+ * - video_downloads_page.dart 下载管理
+ * - sync_page.dart            多端同步
+ * - live_player_page.dart     直播播放器（频道选择 + EPG）
+ *
+ * 每个页面导出 renderXxx(state) -> html 与 bindXxx(root, handlers)。
+ * 二级页面由 main.ts 以 overlay='secondary' 承载，返回时回到原 Tab。
+ */
+import { icons } from '../components/icons';
+import {
+  webdavList,
+  type WebDavEntry,
+  mediaTest, mediaLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
+  type MediaServer, type MediaLibrary, type MediaItem,
+  type AppState, type Programme,
+  syncList, syncCreate, syncJoin, syncCommand, epgFetch,
+  type SyncRoom,
+} from '../api';
+import { escapeHtml } from './home';
+import { store } from '../store';
+
+/** 顶层二级页标题栏（对齐上游 AppBar：返回 + 标题 + 副标题 + 右侧动作）。 */
+export function subHeader(title: string, subtitle = '', actions = ''): string {
+  return `
+    <div class="sub-head">
+      <button class="sub-head__back" data-sub-back aria-label="返回">${icons.back}</button>
+      <div class="sub-head__text">
+        <div class="sub-head__title">${escapeHtml(title)}</div>
+        ${subtitle ? `<div class="sub-head__sub">${escapeHtml(subtitle)}</div>` : ''}
+      </div>
+      <div class="sub-head__actions">${actions}</div>
+    </div>`;
+}
+
+export function subEmpty(icon: string, title: string, message: string, action = ''): string {
+  return `<div class="sub-empty">
+    <div class="sub-empty__icon">${icon}</div>
+    <div class="sub-empty__title">${escapeHtml(title)}</div>
+    <div class="sub-empty__msg">${escapeHtml(message)}</div>
+    ${action}
+  </div>`;
+}
+
+export function bindSubBack(root: HTMLElement, onBack: () => void) {
+  root.querySelectorAll<HTMLElement>('[data-sub-back]').forEach((el) =>
+    el.addEventListener('click', onBack),
+  );
+}
+
+/* ============================================================
+ * 1. WebDAV 目录浏览（dav_browse_page.dart）
+ * ============================================================ */
+export interface DavServer { name: string; url: string; username?: string; password?: string; }
+
+export function renderDavBrowse(server: DavServer, path = '/'): string {
+  return `
+    <div class="page sub-page" id="page-dav">
+      ${subHeader(server.name, path, `
+        <button class="icon-btn" data-dav-up title="上一级">${icons.unfold}</button>
+        <button class="icon-btn" data-dav-refresh title="刷新">${icons.refresh}</button>
+      `)}
+      <div class="sub-body" id="dav-body">
+        <div class="sub-loading">正在读取目录…</div>
+      </div>
+      <div class="toast" id="dav-toast" style="display:none"></div>
+    </div>`;
+}
+
+function looksVideo(name: string): boolean {
+  return /\.(mp4|mkv|avi|ts|rmvb|rm|mov|wmv|flv|webm|m4v|3gp|mpg|mpeg)$/i.test(name);
+}
+function davSize(size: number): string {
+  if (size <= 0) return '';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = size; let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+function davParent(path: string): string {
+  const p = path.replace(/\/+$/, '');
+  const i = p.lastIndexOf('/');
+  return i <= 0 ? '/' : p.slice(0, i);
+}
+
+export function bindDavBrowse(
+  root: HTMLElement,
+  server: DavServer,
+  handlers: { onPlay: (url: string, name: string) => void; onBack: () => void },
+) {
+  bindSubBack(root, handlers.onBack);
+  const body = root.querySelector<HTMLElement>('#dav-body')!;
+  const titleEl = root.querySelector<HTMLElement>('.sub-head__sub')!;
+  const toast = root.querySelector<HTMLElement>('#dav-toast')!;
+  let path = '/';
+  let current: WebDavEntry[] = [];
+  let seq = 0;
+  const notify = (msg: string) => {
+    toast.textContent = msg; toast.style.display = 'block';
+    window.setTimeout(() => (toast.style.display = 'none'), 2200);
+  };
+
+  async function load(next: string) {
+    const my = ++seq;
+    path = next;
+    titleEl.textContent = path;
+    body.innerHTML = '<div class="sub-loading">正在读取目录…</div>';
+    try {
+      const cfg = { url: server.url, username: server.username, password: server.password };
+      const entries = await webdavList(cfg, path === '/' ? undefined : path);
+      if (my !== seq) return;
+      current = entries;
+      render();
+    } catch (e) {
+      if (my !== seq) return;
+      body.innerHTML = subEmpty(
+        icons.cloud,
+        '目录读取失败',
+        String(e),
+        `<button class="btn-primary" data-dav-retry>${icons.refresh} 重试</button>`,
+      );
+      body.querySelector('[data-dav-retry]')?.addEventListener('click', () => load(path));
+    }
+  }
+
+  function render() {
+    if (!current.length) {
+      body.innerHTML = subEmpty(icons.folder, '空目录', '这里没有文件');
+      return;
+    }
+    const withUp = path !== '/';
+    const rows: string[] = [];
+    if (withUp) {
+      rows.push(`<button class="sub-list-row" data-dav-open="__up__">
+        <span class="sub-list-row__icon">${icons.unfold}</span>
+        <span class="sub-list-row__body"><span class="sub-list-row__title">上一级</span></span>
+      </button>`);
+    }
+    for (const e of current) {
+      const icon = e.isDir ? icons.folder : looksVideo(e.name) ? icons.play : icons.info;
+      const sub = [e.isDir ? '' : davSize(e.size), e.modified].filter(Boolean).join(' · ');
+      rows.push(`<button class="sub-list-row" data-dav-open="${escapeHtml(e.href)}" data-name="${escapeHtml(e.name)}" data-dir="${e.isDir}">
+        <span class="sub-list-row__icon ${e.isDir ? 'is-dir' : ''}">${icon}</span>
+        <span class="sub-list-row__body">
+          <span class="sub-list-row__title">${escapeHtml(e.name)}</span>
+          ${sub ? `<span class="sub-list-row__sub">${escapeHtml(sub)}</span>` : ''}
+        </span>
+      </button>`);
+    }
+    body.innerHTML = `<div class="sub-list">${rows.join('')}</div>`;
+    body.querySelectorAll<HTMLElement>('[data-dav-open]').forEach((row) => {
+      row.addEventListener('click', () => {
+        if (row.dataset.davOpen === '__up__') { load(davParent(path)); return; }
+        const href = row.dataset.davOpen ?? '';
+        const name = row.dataset.name ?? '';
+        if (row.dataset.dir === 'true') {
+          // href 可能是绝对路径（包含根目录），取末段拼到当前路径下。
+          const seg = decodeURIComponent(href).split('/').filter(Boolean).pop() ?? name;
+          load(path === '/' ? `/${seg}` : `${path}/${seg}`);
+        } else if (looksVideo(name)) {
+          handlers.onPlay(href, name);
+        } else {
+          notify('该文件不是视频');
+        }
+      });
+    });
+  }
+
+  root.querySelector('[data-dav-up]')?.addEventListener('click', () => {
+    if (path !== '/') load(davParent(path));
+  });
+  root.querySelector('[data-dav-refresh]')?.addEventListener('click', () => load(path));
+  void load('/');
+}
+
+/* ============================================================
+ * 2. 媒体库（media_library_page.dart）
+ * ============================================================ */
+export type MediaTab = 'server' | 'local';
+
+export function renderMediaLibrary(state: AppState | null, tab: MediaTab = 'server'): string {
+  const servers = state?.mediaServers ?? [];
+  return `
+    <div class="page sub-page" id="page-media">
+      ${subHeader('媒体库', '', `<button class="icon-btn" data-media-add title="添加服务器">${icons.plus}</button>`)}
+      <div class="sub-seg">
+        <button class="sub-seg__btn ${tab === 'server' ? 'is-active' : ''}" data-media-tab="server">${icons.dns} 媒体服务器</button>
+        <button class="sub-seg__btn ${tab === 'local' ? 'is-active' : ''}" data-media-tab="local">${icons.folder} 本地视频</button>
+      </div>
+      <div class="sub-body" id="media-body">
+        ${tab === 'server' ? renderMediaServers(servers) : renderLocalMedia(state)}
+      </div>
+    </div>`;
+}
+
+function renderMediaServers(servers: MediaServer[]): string {
+  if (!servers.length) {
+    return subEmpty(
+      icons.dns,
+      '还没有媒体服务器',
+      '支持 Emby 与 Jellyfin：填写服务器地址与 API Key 后即可浏览、搜索并原画直通播放。',
+      `<button class="btn-primary" data-media-add>${icons.plus} 添加服务器</button>`,
+    );
+  }
+  return `<div class="sub-list">${servers.map((s) => `
+    <button class="sub-list-row" data-media-server="${escapeHtml(s.id)}">
+      <span class="sub-list-row__icon is-dir">${icons.dns}</span>
+      <span class="sub-list-row__body">
+        <span class="sub-list-row__title">${escapeHtml(s.name || s.kind)}</span>
+        <span class="sub-list-row__sub">${escapeHtml(s.kind)} · ${escapeHtml(s.baseUrl)}</span>
+      </span>
+      <span class="sub-list-row__trail">${icons.chevron}</span>
+    </button>`).join('')}</div>`;
+}
+
+function renderLocalMedia(state: AppState | null): string {
+  const dirs = state?.localMediaDirs ?? [];
+  return `
+    <div class="sub-pad">
+      <p class="sub-hint">扫描本机文件夹里的视频，用内置播放器或外部播放器打开。文件不会被移动或转码。</p>
+      ${dirs.length
+        ? `<div class="sub-list">${dirs.map((d) => `
+            <div class="sub-list-row">
+              <span class="sub-list-row__icon is-dir">${icons.folder}</span>
+              <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(d)}</span></span>
+              <button class="sub-list-row__trail" data-local-remove="${escapeHtml(d)}">${icons.back}</button>
+            </div>`).join('')}</div>`
+        : `<p class="sub-hint">还没有添加文件夹。点右上角「添加文件夹」选择目录。</p>`}
+      <button class="btn-primary" data-local-add style="margin-top:12px">${icons.plus} 添加文件夹</button>
+      ${subEmpty(icons.folder, '没有扫描到视频', '支持 mp4 / mkv / avi / ts / rmvb 等常见格式。')}
+    </div>`;
+}
+
+export function bindMediaLibrary(
+  root: HTMLElement,
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string) => void },
+) {
+  bindSubBack(root, handlers.onBack);
+  const body = root.querySelector<HTMLElement>('#media-body')!;
+  const state = store.state;
+  const servers = state?.mediaServers ?? [];
+
+  root.querySelectorAll<HTMLElement>('[data-media-tab]').forEach((btn) =>
+    btn.addEventListener('click', () => handlers.onTab(btn.dataset.mediaTab as MediaTab)),
+  );
+
+  const addServer = () => {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <h2>添加媒体服务器</h2>
+      <div class="sub-seg" style="margin:4px 0 12px">
+        <button class="sub-seg__btn is-active" data-kind="jellyfin">Jellyfin</button>
+        <button class="sub-seg__btn" data-kind="emby">Emby</button>
+      </div>
+      <input id="ms-name" class="dialog-input" placeholder="名称（可留空）" />
+      <input id="ms-url" class="dialog-input" placeholder="服务器地址，如 http://192.168.1.10:8096" style="margin-top:8px" />
+      <input id="ms-key" class="dialog-input" placeholder="API Key" style="margin-top:8px" />
+      <input id="ms-user" class="dialog-input" placeholder="用户 ID（可选）" style="margin-top:8px" />
+      <div id="ms-test" class="set-hint" style="min-height:18px"></div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-test>测试连接</button>
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存</button>
+      </div>
+    </div>`;
+    document.body.appendChild(el);
+    let kind = 'jellyfin';
+    el.querySelectorAll<HTMLElement>('[data-kind]').forEach((b) =>
+      b.addEventListener('click', () => {
+        kind = b.dataset.kind ?? 'jellyfin';
+        el.querySelectorAll('[data-kind]').forEach((x) => x.classList.remove('is-active'));
+        b.classList.add('is-active');
+      }),
+    );
+    const draft = (): MediaServer => ({
+      id: `${kind}-${(el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim()}`,
+      kind,
+      name: (el.querySelector<HTMLInputElement>('#ms-name')?.value ?? '').trim(),
+      baseUrl: (el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim(),
+      apiKey: (el.querySelector<HTMLInputElement>('#ms-key')?.value ?? '').trim(),
+      userId: (el.querySelector<HTMLInputElement>('#ms-user')?.value ?? '').trim(),
+    });
+    el.querySelector('[data-test]')?.addEventListener('click', async () => {
+      const t = el.querySelector<HTMLElement>('#ms-test')!;
+      t.textContent = '正在连接…';
+      try {
+        const info = await mediaTest(draft());
+        t.textContent = `连接成功：${info.name || kind}${info.version ? ` · ${info.version}` : ''}`;
+      } catch (e) { t.textContent = `连接失败：${String(e)}`; }
+    });
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+    el.querySelector('[data-save]')?.addEventListener('click', async () => {
+      const s = draft();
+      if (!s.baseUrl) return;
+      const list = [...(store.state?.mediaServers ?? []).filter((x) => x.id !== s.id), s];
+      await store.patch({ mediaServers: list });
+      el.remove();
+      root.innerHTML = renderMediaLibrary(store.state, 'server');
+      bindMediaLibrary(root, handlers);
+    });
+  };
+
+  root.querySelectorAll<HTMLElement>('[data-media-add]').forEach((b) =>
+    b.addEventListener('click', addServer),
+  );
+
+  root.querySelectorAll<HTMLElement>('[data-media-server]').forEach((row) => {
+    row.addEventListener('click', async () => {
+      const s = servers.find((x) => x.id === row.dataset.mediaServer);
+      if (!s) return;
+      body.innerHTML = '<div class="sub-loading">正在读取媒体库…</div>';
+      try {
+        const libs = await mediaLibraries(s);
+        openMediaBrowser(root, body, s, libs, handlers);
+      } catch (e) {
+        body.innerHTML = subEmpty(icons.cloud, '读取失败', String(e),
+          '<button class="btn-ghost" data-media-retry>重试</button>');
+        body.querySelector('[data-media-retry]')?.addEventListener('click', () => {
+          root.innerHTML = renderMediaLibrary(store.state, 'server');
+          bindMediaLibrary(root, handlers);
+        });
+      }
+    });
+  });
+
+  root.querySelector('[data-local-add]')?.addEventListener('click', async () => {
+    // 安卓无目录选择器命令时用文本输入；有值时保存。
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <h2>添加文件夹</h2>
+      <input id="lf-dir" class="dialog-input" placeholder="/sdcard/Movies" />
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-save>保存</button></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.querySelector('[data-save]')?.addEventListener('click', async () => {
+      const dir = (el.querySelector<HTMLInputElement>('#lf-dir')?.value ?? '').trim();
+      if (dir) await store.patch({ localMediaDirs: [...(store.state?.localMediaDirs ?? []), dir] });
+      el.remove();
+      root.innerHTML = renderMediaLibrary(store.state, 'local');
+      bindMediaLibrary(root, handlers);
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-local-remove]').forEach((b) =>
+    b.addEventListener('click', async () => {
+      const dir = b.dataset.localRemove ?? '';
+      await store.patch({ localMediaDirs: (store.state?.localMediaDirs ?? []).filter((d) => d !== dir) });
+      root.innerHTML = renderMediaLibrary(store.state, 'local');
+      bindMediaLibrary(root, handlers);
+    }),
+  );
+}
+
+function openMediaBrowser(
+  root: HTMLElement,
+  body: HTMLElement,
+  server: MediaServer,
+  libs: MediaLibrary[],
+  handlers: { onPlay: (url: string, title: string) => void },
+) {
+  let libraryId = libs[0]?.id ?? '';
+  let search = '';
+
+  async function showItems(parentId: string, term = '') {
+    body.innerHTML = '<div class="sub-loading">正在读取媒体项…</div>';
+    try {
+      const items = await mediaItems(server, parentId, term);
+      renderGrid(items);
+    } catch (e) {
+      body.innerHTML = subEmpty(icons.cloud, '读取失败', String(e));
+    }
+  }
+
+  function renderGrid(items: MediaItem[]) {
+    const chips = libs.length && !search
+      ? `<div class="sub-chips">${libs.map((l) => `<button class="chip ${l.id === libraryId ? 'is-active' : ''}" data-lib-id="${escapeHtml(l.id)}">${escapeHtml(l.name)}</button>`).join('')}</div>`
+      : '';
+    if (!items.length) {
+      body.innerHTML = `${chips}${subEmpty(icons.play, '这个媒体库是空的', '换个媒体库，或用上方搜索。')}`;
+    } else {
+      body.innerHTML = `${chips}<div class="sub-grid">${items.map((it) => {
+        const img = mediaImageUrl(server, it.id).catch(() => '');
+        void img.then((url) => {
+          const node = body.querySelector<HTMLImageElement>(`[data-media-img="${CSS.escape(it.id)}"]`);
+          if (node && url) node.src = url;
+        });
+        const sub = [it.subtitle, it.seriesName].filter(Boolean).join(' · ');
+        return `<button class="sub-card" data-media-item="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-series="${it.isSeries ? '1' : '0'}">
+          <span class="sub-card__poster"><span class="sub-card__ph">${icons.play}</span></span>
+          <span class="sub-card__title">${escapeHtml(it.name)}</span>
+          ${sub ? `<span class="sub-card__sub">${escapeHtml(sub)}</span>` : ''}
+        </button>`;
+      }).join('')}</div>`;
+    }
+    body.querySelectorAll<HTMLElement>('[data-lib-id]').forEach((b) =>
+      b.addEventListener('click', () => { libraryId = b.dataset.libId ?? ''; void showItems(libraryId); }),
+    );
+    body.querySelectorAll<HTMLElement>('[data-media-item]').forEach((card) =>
+      card.addEventListener('click', async () => {
+        const id = card.dataset.mediaItem ?? '';
+        const name = card.dataset.name ?? '';
+        if (card.dataset.series === '1') {
+          body.innerHTML = '<div class="sub-loading">正在读取剧集…</div>';
+          try {
+            const eps = await mediaEpisodes(server, id);
+            if (!eps.length) { body.innerHTML = subEmpty(icons.play, '这部剧还没有可播放的集', ''); return; }
+            body.innerHTML = `${subHeader(name, `${eps.length} 集`, '')}
+              <div class="sub-list">${eps.map((ep, i) => `<button class="sub-list-row" data-ep-id="${escapeHtml(ep.id)}" data-ep-name="${escapeHtml(ep.name)}">
+                <span class="sub-list-row__icon">${icons.play}</span>
+                <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(`S${String(ep.seasonNumber ?? 0).padStart(2, '0')} E${String(ep.episodeNumber ?? 0).padStart(2, '0')} · ${ep.name}`)}</span>
+                ${ep.played ? '<span class="sub-list-row__sub">已看完</span>' : ''}</span>
+              </button>`).join('')}</div>`;
+            bindSubBack(body, () => void showItems(libraryId, search));
+            body.querySelectorAll<HTMLElement>('[data-ep-id]').forEach((b) =>
+              b.addEventListener('click', async () => {
+                const url = await mediaStreamUrl(server, b.dataset.epId ?? '');
+                handlers.onPlay(url, b.dataset.epName ?? name);
+              }),
+            );
+          } catch (e) { body.innerHTML = subEmpty(icons.cloud, '读取剧集失败', String(e)); }
+        } else {
+          const url = await mediaStreamUrl(server, id);
+          handlers.onPlay(url, name);
+        }
+      }),
+    );
+  }
+
+  body.innerHTML = `
+    <div class="sub-search">${icons.search}<input id="media-q" placeholder="搜索媒体库" /></div>
+    <div id="media-grid-host"></div>`;
+  const q = body.querySelector<HTMLInputElement>('#media-q')!;
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { search = q.value.trim(); void showItems(search ? '' : libraryId, search); }
+  });
+  void showItems(libraryId);
+}
+
+/* ============================================================
+ * 3. 下载管理（video_downloads_page.dart / downloads_page.dart）
+ * ============================================================ */
+export function renderDownloads(state: AppState | null): string {
+  const records = state?.downloadRecords ?? [];
+  const done = records.filter((r) => r.status === 'completed').length;
+  const active = records.filter((r) => r.status === 'downloading').length;
+  return `
+    <div class="page sub-page" id="page-downloads">
+      ${subHeader('下载管理', '', `<button class="icon-btn" data-dl-clear title="批量操作">${icons.list}</button>`)}
+      <div class="sub-body" id="download-body">
+        <div class="dl-summary">
+          <div class="dl-metric"><strong>${records.length}</strong><span>任务</span></div>
+          <div class="dl-metric"><strong>${active}</strong><span>下载中</span></div>
+          <div class="dl-metric"><strong>${done}</strong><span>已完成</span></div>
+        </div>
+        <div class="sub-section-head">手动下载 ${records.length ? `<span class="dl-badge">${records.length} 个</span>` : ''}</div>
+        ${
+          records.length
+            ? `<div class="sub-list">${records.map((r) => `
+                <div class="sub-list-row" data-dl-row="${escapeHtml(r.id)}">
+                  <span class="sub-list-row__icon">${icons.download}</span>
+                  <span class="sub-list-row__body">
+                    <span class="sub-list-row__title">${escapeHtml(r.title)}</span>
+                    <span class="sub-list-row__sub">${escapeHtml(r.status)} · ${formatBytes(r.size ?? 0)}</span>
+                    <span class="dl-progress"><span style="width:${Math.round((r.progress ?? 0) * 100)}%"></span></span>
+                  </span>
+                </div>`).join('')}</div>`
+            : subEmpty(icons.download, '还没有下载记录', '在播放器底栏点下载按钮，即可把当前视频保存到本机下载目录。')
+        }
+        <div class="sub-section-head">边播缓存</div>
+        <div class="sub-list-row">
+          <span class="sub-list-row__icon">${icons.speed}</span>
+          <span class="sub-list-row__body">
+            <span class="sub-list-row__title">已缓存 0 B</span>
+            <span class="sub-list-row__sub">播放时顺手缓存的分片，用于重看 / 拖动时不再回源。</span>
+          </span>
+        </div>
+        <div class="sub-hint" style="padding:14px">下载目录：应用数据目录 / downloads</div>
+      </div>
+    </div>`;
+}
+
+function formatBytes(n: number): string {
+  if (n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let v = n; let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+export function bindDownloads(root: HTMLElement, onBack: () => void) {
+  bindSubBack(root, onBack);
+  root.querySelector('[data-dl-clear]')?.addEventListener('click', () => {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <h2>批量操作</h2>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-clear>清除全部记录（保留文件）</button>
+        <button class="btn-ghost" data-close>取消</button>
+      </div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.querySelector('[data-clear]')?.addEventListener('click', async () => {
+      await store.patch({ downloadRecords: [] });
+      el.remove();
+      const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
+      host.innerHTML = renderDownloads(store.state);
+      bindDownloads(host, onBack);
+    });
+  });
+}
+
+/* ============================================================
+ * 4. 多端同步（sync_page.dart）
+ * ============================================================ */
+export function renderSync(state: AppState | null): string {
+  const s = state?.syncSettings ?? {};
+  const webdavs = state?.webdavs ?? [];
+  const last = s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleString('zh-CN') : '还没有同步过';
+  return `
+    <div class="page sub-page" id="page-sync">
+      ${subHeader('多端同步')}
+      <div class="sub-body">
+        <p class="sub-hint">同步观看历史、收藏与片头片尾设置。历史使用版本号 + 墓碑合并，删除与清空不会被另一台设备的旧数据复活；收藏与片头片尾按更新时间取新。</p>
+        <div class="sub-card">
+          <div class="sub-card__head">${icons.devices} 本机</div>
+          <div class="sub-field"><label>设备名</label><input id="sync-device" class="dialog-input" placeholder="留空则使用系统主机名" value="${escapeHtml(s.deviceName ?? '')}" /><button class="btn-ghost" data-sync-device>保存</button></div>
+          <div class="sub-field"><label>局域网配对码</label><code>${escapeHtml(s.lanToken || '未生成')}</code></div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-card__head">${icons.cloud} WebDAV 同步</div>
+          ${
+            webdavs.length
+              ? `<div class="sub-field"><label>服务器</label><select id="sync-server" class="dialog-input">${webdavs.map((w) => `<option value="${escapeHtml(w.url)}">${escapeHtml(w.name || w.url)}</option>`).join('')}</select></div>`
+              : '<p class="sub-hint">还没有 WebDAV 服务器。请到「设置 → 网盘与数据 → WebDAV」添加。</p>'
+          }
+          <div class="sub-field"><label>远端文件路径</label><input id="sync-path" class="dialog-input" value="${escapeHtml(s.remotePath || '/MisaTV/sync.json')}" /></div>
+          <div class="sub-hint">${escapeHtml(last)}</div>
+          <div class="sub-actions"><button class="btn-primary" data-sync-now ${webdavs.length ? '' : 'disabled'}>${icons.refresh} 立即同步</button></div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-card__head">${icons.cloud} 一起看房间</div>
+          <div class="sub-field"><label>我的昵称</label><input id="sync-user" class="dialog-input" value="观众" /></div>
+          <div class="sub-field"><label>房间名</label><input id="sync-room" class="dialog-input" placeholder="新建房间" /></div>
+          <div class="sub-actions"><button class="btn-primary" data-sync-create>${icons.plus} 创建房间</button></div>
+          <div id="sync-rooms"></div>
+        </div>
+        <div class="sub-card">
+          <div class="sub-card__head">${icons.devices} 设备流转</div>
+          <p class="sub-hint">在播放器里点「流转」，选择同一局域网的另一台 MisaTV，就能把正在看的这一集推过去接着播。</p>
+          <p class="sub-hint">· 像投屏一样是一次性操作：点一次用一次，不常驻后台广播。<br/>
+          · 只传「播放地址 + 片名/集数」，不传订阅与账号凭据。<br/>
+          · 接收方播完退出后，若已配置 WebDAV 同步，会自动同步一次观看历史。</p>
+        </div>
+      </div>
+    </div>`;
+}
+
+export function bindSync(root: HTMLElement, onBack: () => void) {
+  bindSubBack(root, onBack);
+  const patch = (p: Partial<NonNullable<AppState['syncSettings']>>) =>
+    store.patch({ syncSettings: { ...(store.state?.syncSettings ?? {}), ...p } });
+
+  root.querySelector('[data-sync-device]')?.addEventListener('click', async () => {
+    await patch({ deviceName: root.querySelector<HTMLInputElement>('#sync-device')?.value.trim() ?? '' });
+  });
+  root.querySelector('[data-sync-now]')?.addEventListener('click', async () => {
+    const path = root.querySelector<HTMLInputElement>('#sync-path')?.value.trim();
+    await patch({ remotePath: path, lastSyncAt: Date.now() });
+    const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
+    host.innerHTML = renderSync(store.state);
+    bindSync(host, onBack);
+  });
+
+  const rooms = root.querySelector<HTMLElement>('#sync-rooms')!;
+  const renderRooms = async () => {
+    try {
+      const list = await syncList();
+      rooms.innerHTML = list.length
+        ? `<div class="sub-list">${list.map((r: SyncRoom) => `<button class="sub-list-row" data-room="${escapeHtml(r.id)}">
+            <span class="sub-list-row__icon">${icons.group}</span>
+            <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(r.name)}</span>
+            <span class="sub-list-row__sub">${r.members.length} 人 · ${r.playing ? '播放中' : '暂停'}</span></span>
+          </button>`).join('')}</div>`
+        : '<div class="sub-hint">暂无房间</div>';
+      rooms.querySelectorAll<HTMLElement>('[data-room]').forEach((b) =>
+        b.addEventListener('click', async () => {
+          const user = root.querySelector<HTMLInputElement>('#sync-user')?.value.trim() || '观众';
+          await syncJoin(b.dataset.room ?? '', user);
+          await syncCommand(b.dataset.room ?? '', 'play', 0, user);
+        }),
+      );
+    } catch { rooms.innerHTML = '<div class="sub-hint">房间列表读取失败</div>'; }
+  };
+  root.querySelector('[data-sync-create]')?.addEventListener('click', async () => {
+    const name = root.querySelector<HTMLInputElement>('#sync-room')?.value.trim();
+    const user = root.querySelector<HTMLInputElement>('#sync-user')?.value.trim() || '观众';
+    if (name) { await syncCreate(name, '', user); await renderRooms(); }
+  });
+  void renderRooms();
+}
+
+/* ============================================================
+ * 5. 直播播放器（live_player_page.dart）
+ * ============================================================ */
+export interface LiveCtx {
+  title: string;
+  url: string;
+  channels: Array<{ name: string; url: string; group?: string | null }>;
+  epgUrl?: string;
+}
+
+export function renderLivePlayer(ctx: LiveCtx): string {
+  return `
+    <div class="page sub-page sub-page--live" id="page-live-player">
+      ${subHeader(ctx.title, '直播', `
+        <button class="icon-btn" data-live-picker title="频道列表">${icons.list}</button>
+        <button class="icon-btn" data-live-epg title="节目单">${icons.details}</button>
+      `)}
+      <div class="sub-body" id="live-body">
+        <div class="sub-loading">正在打开直播…</div>
+      </div>
+      <div class="toast" id="live-toast" style="display:none"></div>
+    </div>`;
+}
+
+export function bindLivePlayer(
+  root: HTMLElement,
+  ctx: LiveCtx,
+  handlers: { onBack: () => void; onPlay: (title: string, url: string) => void },
+) {
+  bindSubBack(root, handlers.onBack);
+  const body = root.querySelector<HTMLElement>('#live-body')!;
+  const toast = root.querySelector<HTMLElement>('#live-toast')!;
+  const showToast = (m: string) => {
+    toast.textContent = m; toast.style.display = 'block';
+    window.setTimeout(() => (toast.style.display = 'none'), 2000);
+  };
+  body.innerHTML = `<div class="live-placeholder">
+    <div class="live-placeholder__icon">${icons.live}</div>
+    <div class="live-placeholder__title">${escapeHtml(ctx.title)}</div>
+    <div class="live-placeholder__sub">正在使用内置播放器播放该直播线路</div>
+    <button class="btn-primary" data-live-open>${icons.play} 开始播放</button>
+  </div>`;
+  body.querySelector('[data-live-open]')?.addEventListener('click', () => handlers.onPlay(ctx.title, ctx.url));
+  root.querySelector('[data-live-picker]')?.addEventListener('click', () => {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog dialog--wide">
+      <h2>频道列表 <small>${ctx.channels.length} 个</small></h2>
+      <div class="sub-list" style="max-height:56vh;overflow:auto">${ctx.channels.map((c) => `
+        <button class="sub-list-row ${c.url === ctx.url ? 'is-selected' : ''}" data-ch="${escapeHtml(c.url)}" data-ch-name="${escapeHtml(c.name)}">
+          <span class="sub-list-row__icon">${icons.live}</span>
+          <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(c.name)}</span>
+          <span class="sub-list-row__sub">${escapeHtml(c.group ?? '直播')}</span></span>
+        </button>`).join('')}</div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+    el.querySelectorAll<HTMLElement>('[data-ch]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const url = b.dataset.ch ?? '';
+        const name = b.dataset.chName ?? '';
+        el.remove();
+        ctx.url = url; ctx.title = name;
+        handlers.onPlay(name, url);
+      }),
+    );
+  });
+  root.querySelector('[data-live-epg]')?.addEventListener('click', async () => {
+    if (!ctx.epgUrl) { showToast('这份直播订阅未配置 EPG 地址'); return; }
+    body.innerHTML = '<div class="sub-loading">正在读取节目单…</div>';
+    try {
+      const list: Programme[] = await epgFetch(ctx.epgUrl, ctx.title);
+      body.innerHTML = list.length
+        ? `<div class="sub-list">${list.slice(0, 40).map((p) => `<div class="sub-list-row">
+            <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(p.title)}</span>
+            <span class="sub-list-row__sub">${escapeHtml(p.start)} - ${escapeHtml(p.stop)}</span></span>
+          </div>`).join('')}</div>`
+        : subEmpty(icons.details, '暂无节目单', '该频道今天没有可显示的节目');
+    } catch (e) {
+      body.innerHTML = subEmpty(icons.cloud, '节目单读取失败', String(e));
+    }
+  });
+}

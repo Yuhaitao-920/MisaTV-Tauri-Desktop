@@ -1,0 +1,129 @@
+name: Build MisaTV Desktop (Tauri 2 / Windows)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'src-tauri/**'
+      - 'index.html'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+      - '.github/workflows/build-desktop.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tauri-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Set up Rust (MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-msvc
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Download & extract bundled mpv (v0.42.0, 118MB)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '2026-12-11-afd386480c'
+          $name = 'mpv-x86_64-20261211-git-afd386480c.7z'
+          $dest = 'src-tauri/resources'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $ok = $false
+          foreach ($base in @(
+            "https://ghfast.top/https://github.com/zhongfly/mpv-winbuild/releases/download/$tag/$name",
+            "https://gh-proxy.com/https://github.com/zhongfly/mpv-winbuild/releases/download/$tag/$name",
+            "https://github.com/zhongfly/mpv-winbuild/releases/download/$tag/$name"
+          )) {
+            try {
+              Write-Host "Trying $base"
+              Invoke-WebRequest -Uri $base -OutFile mpv.7z -TimeoutSec 300 -ErrorAction Stop
+              if ((Get-Item mpv.7z).Length -gt 30MB) { $ok = $true; break }
+            } catch { Write-Host "Failed: $($_.Exception.Message)" }
+          }
+          if (-not $ok) { throw 'mpv download failed from all mirrors' }
+          $sevenZip = 'C:\Program Files\7-Zip\7z.exe'
+          if (-not (Test-Path $sevenZip)) { $sevenZip = '7z' }
+          & $sevenZip e -y -o"$dest" mpv.7z mpv.exe | Out-Null
+          if (-not (Test-Path "$dest\mpv.exe")) { throw 'mpv.exe not extracted' }
+          $size = (Get-Item "$dest\mpv.exe").Length
+          Write-Host "mpv.exe ready: $size bytes"
+          if ($size -ne 123703808) { throw "mpv.exe size mismatch: $size (expected 123703808)" }
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build Tauri app
+        shell: bash
+        run: |
+          set -o pipefail
+          npx tauri build 2>&1 | tee tauri-build.log
+
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -Ei "error\[|error:|failed|panicked|cannot find|unresolved" tauri-build.log | head -80 || true
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-desktop-build-log
+          path: tauri-build.log
+          if-no-files-found: ignore
+
+      - name: Pack portable ZIP ( MSI + EXE )
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $bundle = "src-tauri\target\release\bundle"
+          $stage = "misatv-tauri-portable"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Write-Host "=== bundle tree ==="
+          Get-ChildItem -Path $bundle -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+          # MSI / NSIS 安装包
+          Get-ChildItem -Path $bundle -Recurse -Include *.msi,*.exe | ForEach-Object {
+            Copy-Item -Path $_.FullName -Destination $stage -Force
+          }
+          # 免安装目录（Tauri 默认产出 bundle 下的 app 目录，若存在）
+          $msi = Get-ChildItem -Path $bundle -Recurse -Filter *.msi | Select-Object -First 1
+          if (-not $msi) { throw 'no MSI produced' }
+          Compress-Archive -Path "$stage\*" -DestinationPath "misatv-tauri-desktop-v1.zip" -Force
+          Get-Item "misatv-tauri-desktop-v1.zip" | ForEach-Object { Write-Host ("portable zip: " + $_.Length + " bytes") }
+
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: misatv-tauri-desktop-portable
+          path: misatv-tauri-desktop-v1.zip
+          if-no-files-found: error
+
+      - name: Upload MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: misatv-tauri-desktop-msi
+          path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: warn

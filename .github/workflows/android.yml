@@ -1,0 +1,179 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # ubuntu-latest 已自带 Android SDK；setup-android@v3 会尝试安装已下线的
+      # 旧 tools 包而失败，因此直接使用预装 SDK 并补齐需要的组件。
+      - name: Configure Android SDK
+        run: |
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Download libmpv AAR
+        run: |
+          mkdir -p src-tauri/plugins/mpv/android/libs
+          curl -fL --retry 3 \
+            -o src-tauri/plugins/mpv/android/libs/libmpv-android-release.aar \
+            https://github.com/sbenmeddour/libmpv-android/releases/download/v0.0.2-alpha.4/libmpv-android-release.aar
+
+      - name: Init Tauri Android project
+        run: npx tauri android init --ci
+
+      # 加固壳解密出的蜘蛛大量使用 http:// 数据源，Android 9+ 默认禁止明文流量，
+      # 不打开 usesCleartextTraffic 会抛 CLEARTEXT not permitted，homeContent 拿到空响应。
+      - name: Allow cleartext HTTP traffic
+        run: |
+          python3 - <<'PY'
+          import re
+          p = 'src-tauri/gen/android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          if 'android:usesCleartextTraffic' in s:
+              s = re.sub(r'android:usesCleartextTraffic="[^"]*"',
+                         'android:usesCleartextTraffic="true"', s)
+          else:
+              s = s.replace('<application',
+                            '<application android:usesCleartextTraffic="true"', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -n 'usesCleartextTraffic' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+
+      # 播放器进入时切换横屏；若 Activity 未声明 configChanges，旋转会重建
+      # WebView 导致播放中断。确保 orientation/screenSize 等变化不重建 Activity。
+      - name: Keep activity on screen rotation
+        run: |
+          python3 - <<'PY'
+          import re
+          p = 'src-tauri/gen/android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          needed = 'orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode'
+          m = re.search(r'android:configChanges="([^"]*)"', s)
+          if m:
+              cur = [x for x in m.group(1).split('|') if x]
+              for flag in needed.split('|'):
+                  if flag not in cur:
+                      cur.append(flag)
+              s = s.replace(m.group(0), 'android:configChanges="' + '|'.join(cur) + '"')
+          else:
+              s = s.replace('<activity', '<activity android:configChanges="' + needed + '"', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -n 'configChanges' src-tauri/gen/android/app/src/main/AndroidManifest.xml
+
+      # libmpv AAR 带有 kotlinx.serialization / coroutines 依赖，R8 在部分
+      # Gradle 版本上会误判缺失类。关闭 release 混淆，优先保证出包可用。
+      - name: Disable R8 minify
+        run: |
+          sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/' \
+            src-tauri/gen/android/app/build.gradle.kts
+          grep -n 'isMinifyEnabled' src-tauri/gen/android/app/build.gradle.kts
+
+      # 加固壳解密出的真实蜘蛛运行在宿主 ClassLoader 链上，会直接引用 TVBox 宿主库，
+      # 缺了就在 homeContent 抛 NoClassDefFoundError: Lokhttp3/Request$Builder。
+      # 依赖必须打成插件 libs/*.jar 由插件 fileTree 引入：tauri android build 内部的
+      # android-studio-script 会重新生成主 app 的 build.gradle.kts，注入到 gen 目录的会被覆盖。
+      # OkHttp 固定 3.12.x（壳按 3.x API 编译，4.x 会 NoSuchMethodError），并带 okio。
+      - name: Fetch TVBox host library jars
+        run: |
+          mkdir -p src-tauri/plugins/spider/android/libs
+          base=https://repo1.maven.org/maven2
+          curl -fL --retry 3 -o src-tauri/plugins/spider/android/libs/okhttp-3.12.13.jar \
+            $base/com/squareup/okhttp3/okhttp/3.12.13/okhttp-3.12.13.jar
+          curl -fL --retry 3 -o src-tauri/plugins/spider/android/libs/okio-1.17.2.jar \
+            $base/com/squareup/okio/okio/1.17.2/okio-1.17.2.jar
+          curl -fL --retry 3 -o src-tauri/plugins/spider/android/libs/gson-2.10.1.jar \
+            $base/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar
+          curl -fL --retry 3 -o src-tauri/plugins/spider/android/libs/jsoup-1.16.1.jar \
+            $base/org/jsoup/jsoup/1.16.1/jsoup-1.16.1.jar
+          ls -lh src-tauri/plugins/spider/android/libs/
+
+      - name: Build APK
+        run: npx tauri android build --apk --target aarch64 --ci
+
+      # Tauri 产出的是未签名 APK，这里用一次性调试密钥签名，方便直接安装验证。
+      - name: Sign APK
+        run: |
+          keytool -genkeypair -keystore debug.jks -storepass android -keypass android \
+            -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+            -validity 10000 -keyalg RSA >/dev/null
+          UNSIGNED=$(find src-tauri/gen/android -name '*-unsigned.apk' -type f | head -n 1)
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" sign \
+            --ks debug.jks --ks-pass pass:android --key-pass pass:android \
+            --out MisaTV-Rust-arm64.apk "$UNSIGNED"
+
+      # 验证构建防覆盖：确认最终 APK 里明文流量已放行、OkHttp 已进 dex。
+      - name: Verify APK requirements
+        run: |
+          AAPT2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
+          echo '=== usesCleartextTraffic ==='
+          $AAPT2 dump xmltree --file AndroidManifest.xml MisaTV-Rust-arm64.apk | grep -i usesCleartextTraffic
+          $AAPT2 dump xmltree --file AndroidManifest.xml MisaTV-Rust-arm64.apk | grep -qi 'usesCleartextTraffic.*=true' \
+            || { echo 'ERROR: usesCleartextTraffic 未生效'; exit 1; }
+          echo '=== okhttp3 in dex ==='
+          DEX=$(unzip -p MisaTV-Rust-arm64.apk classes.dex)
+          echo "$DEX" | grep -qa 'Lokhttp3/' || { echo 'ERROR: okhttp3 未进 dex'; exit 1; }
+          echo 'verify OK'
+
+      - name: Locate APK
+        id: apk
+        run: |
+          APK=$(find . -name 'MisaTV-Rust-arm64.apk' -type f | head -n 1)
+          echo "path=$APK" >> $GITHUB_OUTPUT
+          test -n "$APK"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MisaTV-Rust-arm64
+          path: ${{ steps.apk.outputs.path }}
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.path }}

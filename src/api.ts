@@ -1,0 +1,810 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export interface SiteConfig {
+  key: string;
+  name: string;
+  api: string;
+  searchable: boolean;
+  enabled: boolean;
+  filterable: boolean;
+  siteType?: number;
+  ext?: string;
+  indexs?: boolean;
+  click?: string;
+  playUrl?: string;
+}
+
+export interface Vod {
+  id: string;
+  name: string;
+  cover?: string | null;
+  remarks?: string | null;
+  year?: string | null;
+  area?: string | null;
+  actor?: string | null;
+  director?: string | null;
+  content?: string | null;
+  playFrom?: string | null;
+  playUrl?: string | null;
+  typeId?: string | null;
+  typeName?: string | null;
+  source?: string | null;
+}
+
+export interface LiveChannel {
+  name: string;
+  url: string;
+  group?: string | null;
+}
+
+export interface VodCategory {
+  id: string;
+  name: string;
+}
+
+export interface VodList {
+  list: Vod[];
+  categories: VodCategory[];
+  page: number;
+  pageCount: number;
+}
+
+export interface AppSettings {
+  progressMemory: boolean;
+  autoPlay: boolean;
+  immersiveMode: boolean;
+  danmakuEnabled: boolean;
+  danmakuSize: number;
+  danmakuOpacity: number;
+  player: string;
+  aspectRatio: string;
+  defaultRate: number;
+  homeColumns: number;
+  /** 功能页：接收其他设备流转（对齐上游 flowReceiveEnabled） */
+  flowReceiveEnabled?: boolean;
+  /** 功能页：内容过滤开关（对齐上游 contentFilter.enabled） */
+  contentFilterEnabled?: boolean;
+}
+
+export interface AppState {
+  eulaAccepted: boolean;
+  theme: 'light' | 'dark' | 'system';
+  seed: string;
+  sites: string[];
+  siteConfigs?: SiteConfig[];
+  liveChannels?: LiveChannel[];
+  history: Array<{ id: string; title: string; cover?: string; progress: number }>;
+  favorites: Array<{ id: string; title: string; cover?: string }>;
+  searchHistory?: string[];
+  settings?: AppSettings;
+  netdisks?: NetdiskAccount[];
+  /** WebDAV 服务器列表（后端 AppState.webdavs） */
+  webdavs?: WebDavAccount[];
+  spiderUrl?: string;
+  /** 订阅 parses[]：VIP / 网页解析接口 */
+  parses?: ParseConfig[];
+  /** 订阅 flags[]：需要解析的 VIP 线路 */
+  flags?: string[];
+  mediaServers?: MediaServer[];
+  localMediaDirs?: string[];
+  downloadRecords?: DownloadRecord[];
+  syncSettings?: SyncSettings;
+}
+
+export interface ParseConfig {
+  name: string;
+  url: string;
+  ext?: string;
+  type?: number;
+}
+
+/** Rust 解析链返回的直链与请求头。 */
+export interface ParseResolution {
+  url: string;
+  headers: Record<string, string>;
+  via: string;
+}
+
+/** 按订阅 parses[] 执行 VIP / 网页解析。 */
+export async function resolveParse(
+  target: string,
+  headers: Record<string, string>,
+  click: string,
+): Promise<ParseResolution | null> {
+  return invoke<ParseResolution | null>('resolve_parse', { target, headers, click });
+}
+
+export interface NetdiskAccount {
+  provider: string;
+  session?: string;
+  cookie?: string;
+  token?: string;
+  nickname?: string;
+  avatar?: string;
+}
+
+export const defaultSettings: AppSettings = {
+  progressMemory: true,
+  autoPlay: true,
+  immersiveMode: false,
+  danmakuEnabled: true,
+  danmakuSize: 1,
+  danmakuOpacity: 1,
+  player: 'libmpv',
+  aspectRatio: '默认',
+  defaultRate: 1,
+  homeColumns: 3,
+  flowReceiveEnabled: false,
+  contentFilterEnabled: true,
+};
+
+const fallback: AppState = {
+  eulaAccepted: false,
+  theme: 'dark',
+  seed: '#8fbf8f',
+  sites: [],
+  history: [],
+  favorites: [],
+};
+
+/** 浏览器预览时 Tauri IPC 不存在，这里做静默降级，方便先看界面。 */
+export async function getState(): Promise<AppState> {
+  try {
+    return await invoke<AppState>('get_state');
+  } catch {
+    return { ...fallback, sites: [...fallback.sites], history: [], favorites: [] };
+  }
+}
+
+export async function setState(patch: Partial<AppState>): Promise<void> {
+  try {
+    await invoke('set_state', { patch });
+  } catch {
+    // 预览环境忽略
+  }
+}
+
+export async function acceptEula(): Promise<void> {
+  await setState({ eulaAccepted: true });
+}
+
+export async function openExternal(url: string): Promise<void> {
+  try {
+    await invoke('open_external', { url });
+  } catch {
+    window.open(url, '_blank');
+  }
+}
+
+export async function importSubscription(text: string): Promise<number> {
+  return invoke<number>('import_subscription', { text });
+}
+
+export async function listSites(): Promise<SiteConfig[]> {
+  return invoke<SiteConfig[]>('list_sites');
+}
+
+export async function fetchHome(
+  siteKey?: string | null,
+  typeId?: string | null,
+  page?: number | null,
+): Promise<VodList> {
+  return invoke<VodList>('fetch_home', {
+    siteKey: siteKey ?? null,
+    typeId: typeId ?? null,
+    page: page ?? null,
+  });
+}
+
+/** 冷启动读首页缓存，命中则立即返回，供界面秒开。 */
+export async function fetchHomeCached(): Promise<VodList | null> {
+  return invoke<VodList | null>('fetch_home_cached');
+}
+
+/** 首页缓存年龄（秒）；缓存很新时跳过后台刷新，避免重复抓全部站点。 */
+export async function homeCacheAge(): Promise<number | null> {
+  return invoke<number | null>('home_cache_age');
+}
+
+/** 通过蜘蛛 detailContent 获取详情与选集；普通站点回退传入的 Vod。 */
+export async function fetchDetail(siteKey: string, id: string, fallback: Vod): Promise<Vod> {
+  return invoke<Vod>('fetch_detail', { siteKey, id, fallback });
+}
+
+/**
+ * 通过蜘蛛 playerContent 解析真实播放地址。
+ *
+ * 同一集在极短时间内（扫码成功回调 + 用户点击重试）可能被并发触发两次。
+ * 加固壳的取流服务在每次请求时都会新建会话并关掉前一个，两次请求拿到的
+ * chunk id 不同，后一次会让前一次失效，mpv 最终拿到失效会话 →
+ * EndFile ErrorUnknownFormat。这里对进行中的同参数请求做 in-flight 去重，
+ * 让并发调用复用同一个 Promise。
+ */
+const resolvePlayInFlight = new Map<string, Promise<unknown>>();
+export function resolvePlay(siteKey: string, flag: string, id: string): Promise<unknown> {
+  const key = `${siteKey}\u0000${flag}\u0000${id}`;
+  const running = resolvePlayInFlight.get(key);
+  if (running) return running;
+  const task = invoke<unknown>('resolve_play', { siteKey, flag, id });
+  resolvePlayInFlight.set(key, task);
+  const done = () => { resolvePlayInFlight.delete(key); };
+  task.then(done, done);
+  return task;
+}
+
+/**
+ * 播放结果归一化：对齐上游 yagami-hue/MisaTV 的 normalizeSpiderPlay。
+ * 处理 JSON 对象/数组/裸地址、URL 内嵌请求头、parse 标记与网页播放页。
+ */
+export interface PlayResult {
+  url: string;
+  parse: number;
+  flag: string;
+  headers: Record<string, string>;
+  message: string;
+  externalLink: string;
+  playable: boolean;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asString(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return '';
+}
+
+function tryDecode(text: string): unknown {
+  const t = text.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return null;
+  try {
+    return JSON.parse(t) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** 兼容 TVBox 常见写法：`http://host/a.m3u8@User-Agent=xx@Referer=yy`。 */
+function splitUrlHeaders(raw: string): { url: string; headers: Record<string, string> } {
+  const s = raw.trim();
+  const headers: Record<string, string> = {};
+  const match = /@([A-Za-z0-9-]+)=/.exec(s);
+  if (!match || match.index === 0) return { url: s, headers };
+  const url = s.slice(0, match.index);
+  if (!/^https?:\/\//i.test(url)) return { url: s, headers };
+  const rest = s.slice(match.index + 1);
+  for (const kv of rest.matchAll(/([A-Za-z0-9-]+)=([^@]*)/g)) {
+    const key = kv[1].toLowerCase();
+    const value = kv[2].trim();
+    if (!value) continue;
+    if (key === 'referer' || key === 'referrer') headers['Referer'] ??= value;
+    else if (key === 'user-agent' || key === 'ua') headers['User-Agent'] ??= value;
+    else if (key === 'cookie') headers['Cookie'] ??= value;
+  }
+  return { url, headers };
+}
+
+function splitUrlHeadersClean(raw: string): string {
+  return splitUrlHeaders(raw).url;
+}
+
+function isPlayableMediaUrl(raw: string): boolean {
+  const url = raw.trim();
+  if (!url) return false;
+  if (/error\.mp4/i.test(url)) return false;
+  if (/^[A-Za-z]:[\\/]/.test(url)) return true;
+  if (/^file:\/\//i.test(url)) return true;
+  return /^[a-zA-Z][a-zA-Z0-9+.\-]*:\/\//.test(url);
+}
+
+function isLikelyVideoPage(raw: string): boolean {
+  const url = splitUrlHeadersClean(raw).trim();
+  if (!url) return false;
+  const lower = url.toLowerCase();
+  if (!/^https?:\/\//.test(lower)) return false;
+  if (/\.(m3u8|mp4|flv|ts|mkv|webm|mov|avi|mp3|m4a|m4v|mpd)($|\?)/.test(lower)) return false;
+  const hosts = [
+    'v.qq.com', 'iqiyi.com', 'qiyi.com', 'youku.com', 'mgtv.com', 'bilibili.com',
+    'sohu.com', 'le.com', 'pptv.com', '1905.com', 'wasu.cn', 'ixigua.com',
+    'douyin.com', 'acfun.cn', 'tudou.com', 'ruyi.tv', 'migu.cn',
+  ];
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return hosts.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+function parseHeaders(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  const map = asRecord(raw);
+  if (map) {
+    for (const [k, v] of Object.entries(map)) {
+      const value = asString(v);
+      if (value) out[k] = value;
+    }
+    return out;
+  }
+  const text = asString(raw).trim();
+  if (!text) return out;
+  const decoded = tryDecode(text);
+  if (decoded) return parseHeaders(decoded);
+  for (const pair of text.split(/[&,]/)) {
+    const idx = pair.indexOf(':');
+    if (idx > 0) {
+      const key = pair.slice(0, idx).trim();
+      const value = pair.slice(idx + 1).trim();
+      if (key && value) out[key] = value;
+    }
+  }
+  return out;
+}
+
+function playResult(options: Partial<PlayResult> & Pick<PlayResult, 'url'>): PlayResult {
+  return {
+    parse: 0,
+    flag: '',
+    headers: {},
+    message: '',
+    externalLink: '',
+    playable: isPlayableMediaUrl(options.url),
+    ...options,
+  };
+}
+
+export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
+  let decoded = input;
+  if (typeof decoded === 'string') {
+    const text = decoded.trim();
+    if (!text) return playResult({ url: '', flag, message: '蜘蛛没有返回播放地址' });
+    decoded = tryDecode(text) ?? text;
+  }
+
+  if (typeof decoded === 'string') {
+    const value = decoded.trim();
+    if (isLikelyVideoPage(value)) {
+      const parts = splitUrlHeaders(value);
+      return playResult({ url: parts.url, headers: parts.headers, parse: 1, flag, message: '该线路是网页播放页，正在尝试解析' });
+    }
+    if (isPlayableMediaUrl(value)) {
+      const parts = splitUrlHeaders(value);
+      return playResult({ url: parts.url, headers: parts.headers, flag });
+    }
+    return playResult({ url: '', flag, message: '蜘蛛返回了无法识别的播放信息' });
+  }
+
+  if (Array.isArray(decoded)) {
+    for (const item of decoded) {
+      const result = normalizeSpiderPlay(item, flag);
+      if (result.playable || result.parse) return result;
+    }
+    return playResult({ url: '', flag, message: '蜘蛛没有返回可播放地址' });
+  }
+
+  const map = asRecord(decoded);
+  if (!map) return playResult({ url: '', flag, message: '蜘蛛返回了无法识别的播放信息' });
+  if (map['__error']) {
+    return playResult({ url: '', flag, message: `蜘蛛返回错误：${asString(map['__error'])}` });
+  }
+
+  const parseRaw = map['parse'];
+  const parse = parseRaw === undefined || asString(parseRaw) === '' ? 0 : Number(parseRaw) || 0;
+  const message = asString(map['msg'] ?? map['message']);
+  const rawUrl = map['url'];
+  const urlCandidates = Array.isArray(rawUrl) ? rawUrl.map(asString) : [asString(rawUrl)];
+  const target = urlCandidates.find((u) => u.trim()) ?? '';
+  if (!target) {
+    return playResult({ url: '', parse, flag, message: message || '蜘蛛没有返回播放地址' });
+  }
+
+  const parts = splitUrlHeaders(target);
+  const headers = { ...parts.headers, ...parseHeaders(map['header'] ?? map['headers']) };
+  const common = { parse, flag, headers, message };
+
+  if (/^magnet:/i.test(parts.url) || /^ed2k:\/\//i.test(parts.url)) {
+    return playResult({ ...common, url: '', externalLink: parts.url, message: message || '磁力/电驴链接，请使用系统播放器或 BT 引擎' });
+  }
+  if (parts.url.startsWith('video://')) {
+    return playResult({ ...common, url: parts.url, parse: 1, message: message || '该地址需要网页嗅探，内置播放器暂不支持' });
+  }
+  if (parts.url.startsWith('proxy://')) {
+    return playResult({ ...common, url: parts.url, message: message || '该源需要蜘蛛本地代理路由' });
+  }
+  if (parse !== 0 || isLikelyVideoPage(parts.url)) {
+    return playResult({ ...common, url: parts.url, parse: 1, message: message || '该线路需要网页解析' });
+  }
+  if (!isPlayableMediaUrl(parts.url)) {
+    return playResult({ ...common, url: '', message: message || '蜘蛛返回的地址不是可播放直链' });
+  }
+  return playResult({ ...common, url: parts.url });
+}
+
+export async function searchVods(keyword: string): Promise<Vod[]> {
+  return invoke<Vod[]>('search_vods', { keyword });
+}
+
+export async function importLive(text: string): Promise<number> {
+  return invoke<number>('import_live', { text });
+}
+
+/** 抓取远程直播订阅（.m3u/.txt 聚合列表）并解析成频道，对齐上游 live_service.fetch。 */
+export async function fetchLiveSubscription(url: string): Promise<LiveChannel[]> {
+  return invoke<LiveChannel[]>('fetch_live_subscription', { url });
+}
+
+export async function toggleFavorite(vod: Vod): Promise<boolean> {
+  return invoke<boolean>('toggle_favorite', { vod });
+}
+
+export async function recordHistory(vod: Vod, progress = 0): Promise<void> {
+  await invoke('record_history', { vod, progress });
+}
+
+export async function clearHistory(): Promise<void> {
+  await invoke('clear_history');
+}
+
+export async function recordSearch(keyword: string): Promise<void> {
+  await invoke('record_search', { keyword }).catch(() => {});
+}
+
+export async function clearSearchHistory(): Promise<void> {
+  await invoke('clear_search_history').catch(() => {});
+}
+
+export async function exportBackup(): Promise<string> {
+  return invoke<string>('export_backup');
+}
+
+export async function importBackup(json: string): Promise<number> {
+  return invoke<number>('import_backup', { json });
+}
+
+/** 导出最近 7 天的运行日志到可访问目录，返回目标路径。 */
+export async function exportLogs(): Promise<string> {
+  return invoke<string>('export_logs');
+}
+
+export interface PlaybackState {
+  timePos: number;
+  duration: number;
+  paused: boolean;
+  eofReached: boolean;
+  path: string;
+}
+
+export interface TrackInfo {
+  id: number;
+  kind: string;
+  title: string;
+  lang: string;
+  selected: boolean;
+  external: boolean;
+}
+
+export interface MpvHandle {
+  create(): Promise<void>;
+  loadFile(url: string, headers?: Record<string, string>): Promise<void>;
+  play(): Promise<void>;
+  pause(): Promise<void>;
+  seek(seconds: number): Promise<void>;
+  setRate(rate: number): Promise<void>;
+  setVolume(volume: number): Promise<void>;
+  /** 切换横竖屏：对齐上游 _applyAndroidOrientation。portrait=true 为竖屏。 */
+  setOrientation(portrait: boolean): Promise<void>;
+  destroy(): Promise<void>;
+  getState(): Promise<PlaybackState>;
+  getProperty(key: string): Promise<string>;
+  setProperty(key: string, value: string): Promise<void>;
+  tracks(): Promise<TrackInfo[]>;
+  selectTrack(key: string, id: number): Promise<void>;
+  addSubtitle(url: string, title?: string, lang?: string): Promise<void>;
+  screenshot(): Promise<string>;
+}
+
+/**
+ * Tauri 2 命令在 Rust 侧统一声明为 `payload: XxxRequest`，
+ * 因此前端必须把参数放进 `payload` 对象。缺少该键会得到
+ * `invalid args 'payload' for command 'create'`，表现为播放器初始化失败。
+ */
+const mpvEmpty = { payload: {} };
+
+export const mpv: MpvHandle = {
+  create: () => invoke('plugin:mpv|create', mpvEmpty),
+  loadFile: (url, headers) =>
+    invoke('plugin:mpv|load_file', { payload: { url, headers: headers ?? {} } }),
+  play: () => invoke('plugin:mpv|play', mpvEmpty),
+  pause: () => invoke('plugin:mpv|pause', mpvEmpty),
+  seek: (seconds) => invoke('plugin:mpv|seek', { payload: { seconds } }),
+  setRate: (rate) => invoke('plugin:mpv|set_rate', { payload: { rate } }),
+  setVolume: (volume) => invoke('plugin:mpv|set_volume', { payload: { volume } }),
+  setOrientation: (portrait) => invoke('plugin:mpv|set_orientation', { payload: { portrait } }),
+  destroy: () => invoke('plugin:mpv|destroy', mpvEmpty),
+  getState: () => invoke<PlaybackState>('plugin:mpv|get_state', mpvEmpty),
+  getProperty: (key) =>
+    invoke<{ value: string }>('plugin:mpv|get_property', { payload: { key } }).then((r) => r.value),
+  setProperty: (key, value) =>
+    invoke('plugin:mpv|set_property', { payload: { key, value } }),
+  tracks: () =>
+    invoke<{ tracks: TrackInfo[] }>('plugin:mpv|tracks', mpvEmpty).then((r) => r.tracks ?? []),
+  selectTrack: (key, id) =>
+    invoke('plugin:mpv|select_track', { payload: { key, value: String(id) } }),
+  addSubtitle: (url, title = '', lang = '') =>
+    invoke('plugin:mpv|add_subtitle', { payload: { url, title, lang } }),
+  screenshot: () =>
+    invoke<{ path: string }>('plugin:mpv|screenshot', mpvEmpty).then((r) => r.path),
+};
+
+// ---------- 阶段5：网盘 / WebDAV / BT ----------
+export interface NetdiskConfig { provider: string; qrEndpoint?: string; pollEndpoint?: string; userAgent?: string; }
+export interface QrSession { provider: string; qrUrl: string; qrDataUrl: string; state: string; expiresIn: number; loginKind?: string; tip?: string; }
+export interface NetdiskProvider { id: string; name: string; loginUrl: string; loginKind: string; direct: boolean; note: string; }
+export interface ShareFile { name: string; fid: string; size: number; isDir: boolean; downloadUrl: string; }
+export interface WebDavConfig { url: string; username?: string; password?: string; }
+export interface WebDavEntry { name: string; href: string; isDir: boolean; size: number; modified: string; }
+export interface WebDavAccount { name: string; url: string; username?: string; password?: string; }
+export interface BtInfo { isMagnet: boolean; infoHash?: string; displayName?: string; trackers: string[]; }
+export interface BtStream { url: string; proxy?: string; supportsRange: boolean; }
+
+export async function netdiskQr(config: NetdiskConfig): Promise<QrSession> {
+  return invoke<QrSession>('netdisk_qr', { config });
+}
+export async function netdiskPoll(config: NetdiskConfig, state: string): Promise<Record<string, unknown>> {
+  return invoke<Record<string, unknown>>('netdisk_poll', { config, state });
+}
+export async function netdiskProviders(): Promise<NetdiskProvider[]> {
+  return invoke<NetdiskProvider[]>('netdisk_providers');
+}
+export async function saveNetdisk(account: NetdiskAccount): Promise<void> {
+  return invoke<void>('save_netdisk', { account });
+}
+export async function netdiskResolve(provider: string, shareUrl: string, cookie: string): Promise<ShareFile[]> {
+  return invoke<ShareFile[]>('netdisk_resolve', { provider, shareUrl, cookie });
+}
+
+/** 对齐上游 drive_web_login_dialog::_WebLoginConfig，字段一一对应。 */
+interface DriveLoginConfig {
+  provider: string;
+  name: string;
+  loginUrl: string;
+  scope: string;
+  authCookies: string[];
+  cookieScopes: string[];
+  readyCookies: string[];
+  checkUrl: string;
+  checkReferer: string;
+  hint: string;
+  isolate: boolean;
+  loginSelectors: string[];
+  hideSelectors: string[];
+  extraCss: string;
+  useLocalStorageToken: boolean;
+}
+
+/** 1:1 复制上游 _webLoginConfigs（只补 checkUrl 用于读取会话后校验）。 */
+const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
+  quark: {
+    provider: 'quark', name: '夸克网盘',
+    loginUrl: 'https://pan.quark.cn/login', scope: 'https://pan.quark.cn',
+    authCookies: ['__puus', '__pus', '__puuk', '__pusd'],
+    cookieScopes: ['https://drive-pc.quark.cn'], readyCookies: [],
+    checkUrl: 'https://drive-pc.quark.cn/1/clouddrive/member?pr=ucpro&fr=pc&uc_param_str=&fetch_subscribe=true&_ch=home&fetch_identity=true',
+    checkReferer: 'https://pan.quark.cn/',
+    hint: '在下方官方网页中扫码登录，成功后自动读取 Cookie',
+    isolate: true,
+    loginSelectors: ['.first-screen .right', '.login-component', '#登录账号'],
+    hideSelectors: ['.feature-screen'], extraCss: '', useLocalStorageToken: false,
+  },
+  uc: {
+    provider: 'uc', name: 'UC 网盘',
+    loginUrl: 'https://drive.uc.cn/', scope: 'https://drive.uc.cn',
+    authCookies: ['PUVID', '__puus', '__pus', 'drive_uc'],
+    cookieScopes: ['https://pc-api.uc.cn', 'https://fast.uc.cn'], readyCookies: [],
+    checkUrl: 'https://pc-api.uc.cn/1/clouddrive/member?entry=ft&fr=pc&pr=UCBrowser&fetch_subscribe=true&_ch=home',
+    checkReferer: 'https://drive.uc.cn/',
+    hint: '页面顶部可切换「微信扫码 / UC扫码」两个二维码；TV 授权见右下角',
+    isolate: true,
+    loginSelectors: ['.login-component-modal'],
+    hideSelectors: ['.rights-list', '.modal-left', '.header-wrap'],
+    extraCss: 'html,body{overflow-x:hidden!important;background:#fff!important}' +
+      '.flex-wrap{margin:0!important;padding:14px 0 20px!important;min-height:100vh!important}' +
+      '.modal-wrap{width:100%!important;justify-content:center!important;align-items:flex-start!important}' +
+      '.login-component-modal{box-shadow:0 8px 28px rgba(5,12,26,.12)!important}',
+    useLocalStorageToken: false,
+  },
+  baidu: {
+    provider: 'baidu', name: '百度网盘',
+    loginUrl: 'https://passport.baidu.com/v2/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fhome',
+    scope: 'https://pan.baidu.com',
+    authCookies: ['BDUSS'], cookieScopes: [], readyCookies: ['STOKEN'],
+    checkUrl: 'https://pan.baidu.com/api/gettemplatevariable?fields=%5B%22bdstoken%22%2C%22uk%22%5D&channel=chunlei&web=1&app_id=250528&clienttype=0',
+    checkReferer: 'https://pan.baidu.com/',
+    hint: '使用百度 APP 扫码登录；页面会跳转到网盘并自动保存会话',
+    isolate: true,
+    loginSelectors: ['#TANGRAM__PSP_3__contentWrapper', '.login-wrapper', '.login-form'],
+    hideSelectors: ['#TANGRAM__PSP_3__footerWrapper', '.pass-footer', '.app-download'],
+    extraCss: '', useLocalStorageToken: false,
+  },
+  thunder: {
+    provider: 'thunder', name: '迅雷云盘',
+    loginUrl: 'https://pan.xunlei.com/', scope: 'https://pan.xunlei.com',
+    authCookies: ['sessionid', 'userid', 'loginday'],
+    cookieScopes: ['https://xunlei.com', 'https://xluser-ssl.xunlei.com'], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://pan.xunlei.com/',
+    hint: '在下方官方网页中扫码登录，成功后自动读取 Cookie',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: true,
+  },
+  guangya: {
+    provider: 'guangya', name: '光鸭云盘',
+    loginUrl: 'https://www.guangyapan.com/home/', scope: 'https://www.guangyapan.com',
+    authCookies: ['token', 'access_token', 'refresh_token'],
+    cookieScopes: ['https://app.guangyapan.com', 'https://api.guangyapan.com'], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.guangyapan.com/',
+    hint: '在下方官方网页中扫码登录，成功后自动读取 Cookie',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: true,
+  },
+};
+
+/**
+ * 封面图走本机 /img 中继，对齐上游 relayImageUrl：
+ * 图床校验 Referer/UA，WebView 直接 <img src> 会全是破图。
+ * 支持 TVBox 常见的 `url@Referer=xxx@User-Agent=xxx` 写法。
+ */
+export function relayImageUrl(raw: string | null | undefined): string {
+  let url = (raw ?? '').trim();
+  if (!url) return '';
+  let referer = '';
+  const parts = url.split('@');
+  if (parts.length > 1) {
+    url = parts[0].trim();
+    for (const p of parts.slice(1)) {
+      if (/^Referer=/i.test(p)) referer = p.slice(p.indexOf('=') + 1).trim();
+    }
+  }
+  if (!url.startsWith('http://') && !url.startsWith('https://')) {
+    // 相对路径无法在 WebView 解析成有效地址，直接放弃（调用方会显示文字占位）。
+    return '';
+  }
+  if (!referer) {
+    if (/doubanio\.com|douban\.com/i.test(url)) referer = 'https://movie.douban.com/';
+    else if (/themoviedb\.org|tmdb\.org/i.test(url)) referer = 'https://www.themoviedb.org/';
+  }
+  const enc = (s: string) => encodeURIComponent(s);
+  let out = `http://127.0.0.1:19977/img?u=${enc(url)}`;
+  if (referer) out += `&ref=${enc(referer)}`;
+  return out;
+}
+
+/** 从线路名/错误消息识别需要登录的网盘，对齐上游 drive_line_hint.dart。 */
+export function driveHint(text: string): string | null {
+  const value = (text || '').trim();
+  if (!value) return null;
+  if (/quark|夸克/i.test(value)) return 'quark';
+  if (/baidu|百度/i.test(value)) return 'baidu';
+  if (/(^|[^a-z])uc([^a-z]|$)|优视/i.test(value)) return 'uc';
+  if (/^b\s*站|bilibili|(^|[^a-z])bili([^a-z]|$)|哔哩/i.test(value)) return 'bili';
+  if (/(^|[^0-9])115([^0-9]|$)/.test(value)) return '115';
+  if (/xunlei|thunder|迅雷/i.test(value)) return 'thunder';
+  if (/guangya|光鸭|光雅/i.test(value)) return 'guangya';
+  return null;
+}
+
+/** 对齐上游 SafeArea：读取 Android 系统栏高度并写入 CSS 变量，避免页面内容顶到状态栏。 */
+export async function applySafeArea(): Promise<void> {
+  try {
+    const insets = await invoke<{ top: number; bottom: number }>('plugin:sniff|window_insets');
+    const top = Math.max(0, Number(insets?.top) || 0);
+    const bottom = Math.max(0, Number(insets?.bottom) || 0);
+    document.documentElement.style.setProperty('--safe-top', `${top}px`);
+    document.documentElement.style.setProperty('--safe-bottom-native', `${bottom}px`);
+  } catch {
+    // 桌面预览 / 插件不可用时保留 CSS env() 兜底。
+  }
+}
+
+/** 返回 true 表示已经具备凭据，可以继续播放。 */
+export async function promptDriveLogin(provider: string, message = ''): Promise<boolean> {
+  // 哔哩的 Cookie 只是可选增强，不能弹窗拦住播放。
+  if (provider === 'bili') return true;
+  const config = DRIVE_LOGINS[provider];
+  if (!config) return false;
+  let result: { ok: boolean; cookie: string; nickname: string; error: string } | undefined;
+  try {
+    result = await invoke<{ ok: boolean; cookie: string; nickname: string; error: string }>(
+      'plugin:sniff|drive_login',
+      { args: config },
+    );
+  } catch (e) {
+    // 权限被拒 / 插件未注册时不能让播放链路静默中断。
+    console.error('[drive-login] 调用失败', e);
+    return false;
+  }
+  if (!result?.ok || !result.cookie) {
+    console.warn('[drive-login] 未取得登录态', result?.error || '无 Cookie');
+    return false;
+  }
+  await saveNetdisk({
+    provider,
+    cookie: result.cookie,
+    nickname: result.nickname || provider,
+  });
+  return true;
+}
+export async function webdavList(config: WebDavConfig, path?: string): Promise<WebDavEntry[]> {
+  return invoke<WebDavEntry[]>('webdav_list', { config, path: path ?? null });
+}
+export async function parseMagnet(uri: string): Promise<BtInfo> {
+  return invoke<BtInfo>('parse_magnet', { uri });
+}
+export async function probeRange(url: string): Promise<BtStream> {
+  return invoke<BtStream>('probe_range', { url });
+}
+
+// ---------- 阶段6：蜘蛛运行时 / Syncplay / EPG ----------
+export interface RuntimeInfo { kind: string; name: string; available: boolean; path: string; note: string; }
+export interface ShellInfo { present: boolean; path: string; size: number; mainClass: string; }
+export interface SpiderConfig { kind: string; script: string; engine?: string; action: string; params: unknown; }
+export interface Programme { channel: string; title: string; start: string; stop: string; desc: string; category: string; }
+export interface SyncRoom { id: string; name: string; media: string; members: string[]; playing: boolean; position: number; updatedAt: number; }
+
+export async function spiderRuntimes(): Promise<RuntimeInfo[]> { return invoke<RuntimeInfo[]>('spider_runtimes'); }
+export async function spiderShellInfo(): Promise<ShellInfo> { return invoke<ShellInfo>('spider_shell_info'); }
+export async function spiderExecute(config: SpiderConfig): Promise<unknown> { return invoke<unknown>('spider_execute', { config }); }
+export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
+export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }
+export async function syncCreate(name: string, media: string, user: string): Promise<SyncRoom> { return invoke<SyncRoom>('sync_create', { name, media, user }); }
+export async function syncJoin(id: string, user: string): Promise<SyncRoom> { return invoke<SyncRoom>('sync_join', { id, user }); }
+export async function syncCommand(room: string, action: string, position = 0, user = ''): Promise<SyncRoom> {
+  return invoke<SyncRoom>('sync_command', { cmd: { room, action, position, user } });
+}
+export async function syncList(): Promise<SyncRoom[]> { return invoke<SyncRoom[]>('sync_list'); }
+export async function syncPosition(id: string): Promise<number | null> { return invoke<number | null>('sync_position', { id }); }
+
+// ---------- 二级页面：媒体库 / 下载 / 同步 ----------
+export interface MediaServer {
+  id: string; kind: string; name: string; baseUrl: string; apiKey?: string; userId?: string;
+}
+export interface MediaServerInfo { name: string; version: string; }
+export interface MediaLibrary { id: string; name: string; }
+export interface MediaItem {
+  id: string; name: string; subtitle?: string; kind?: string; seriesName?: string;
+  seasonNumber?: number; episodeNumber?: number; played?: boolean; positionMs?: number;
+  isSeries?: boolean; isPlayable?: boolean;
+}
+export interface DownloadRecord {
+  id: string; title: string; url: string; status: string; size?: number;
+  progress?: number; createdAt?: number;
+}
+export interface SyncSettings {
+  deviceName?: string; lanToken?: string; remotePath?: string; lastSyncAt?: number;
+}
+
+export async function mediaTest(server: MediaServer): Promise<MediaServerInfo> {
+  return invoke<MediaServerInfo>('media_server_test', { server });
+}
+export async function mediaLibraries(server: MediaServer): Promise<MediaLibrary[]> {
+  return invoke<MediaLibrary[]>('media_server_libraries', { server });
+}
+export async function mediaItems(server: MediaServer, parentId: string, search: string): Promise<MediaItem[]> {
+  return invoke<MediaItem[]>('media_server_items', { server, parentId, search });
+}
+export async function mediaEpisodes(server: MediaServer, seriesId: string): Promise<MediaItem[]> {
+  return invoke<MediaItem[]>('media_server_episodes', { server, seriesId });
+}
+export async function mediaImageUrl(server: MediaServer, itemId: string): Promise<string> {
+  return invoke<string>('media_server_image_url', { server, itemId });
+}
+export async function mediaStreamUrl(server: MediaServer, itemId: string): Promise<string> {
+  return invoke<string>('media_server_stream_url', { server, itemId });
+}
+export async function saveWebdav(account: WebDavAccount): Promise<void> {
+  return invoke<void>('save_webdav', { account });
+}

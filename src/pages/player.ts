@@ -1,0 +1,617 @@
+import { icons } from '../components/icons';
+import { mpv, openExternal, recordHistory, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+
+export interface PlayerContext {
+  title: string;
+  url: string;
+  vod?: Vod | null;
+  settings?: AppSettings;
+  /** 选集列表：名称 -> 播放直链 */
+  episodes?: Array<{ name: string; url: string }>;
+  /** 播放地址需要的请求头（部分站点鉴权必需） */
+  headers?: Record<string, string>;
+  onBack: () => void;
+  onPlayNext?: (index: number) => void;
+}
+
+function esc(s: string) {
+  return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/** 格式化时长（对齐上游 _fmt）：非法值/超大值一律归零，避免 mpv 属性偶发
+ *  未初始化内存值（实测 4.05E29、89128.96）显示成「123288:44:48」。 */
+function fmt(sec: number): string {
+  if (!isFinite(sec) || sec < 0 || sec > 1.0e9) sec = 0;
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
+  return `${h > 0 ? h + ':' : ''}${mm}:${String(s).padStart(2, '0')}`;
+}
+
+export function renderPlayer(ctx: PlayerContext): string {
+  const settings = ctx.settings ?? defaultSettings;
+  const episodes = ctx.episodes ?? [];
+  return `
+    <div class="player-page" id="page-player">
+      <div class="player-surface" id="player-surface">
+        <div class="player-surface__placeholder">正在初始化播放器…</div>
+      </div>
+      <canvas class="danmaku-canvas" id="danmaku-canvas" style="display:${settings.danmakuEnabled ? 'block' : 'none'}"></canvas>
+
+      <div class="player-top" id="player-top">
+        <button class="icon-btn" data-player-back>${icons.back}</button>
+        <div class="player-top__title">
+          <strong>《${esc(ctx.title)}》</strong>
+          <small>${esc(ctx.episodes?.[0]?.name ?? '第01集')} · 正在播放</small>
+        </div>
+        <span class="player-top__actions">
+          <button class="icon-btn" id="btn-pin" title="置顶">${icons.pin}</button>
+          <button class="icon-btn" id="btn-cast" title="投屏">${icons.cast}</button>
+          <button class="icon-btn" id="btn-episodes" title="播放列表">${icons.list}</button>
+        </span>
+      </div>
+
+      <div class="player-center" id="player-center">
+        <button class="player-round" id="btn-back10" title="上一集">${icons.prev}</button>
+        <button class="player-round player-round--main" id="btn-big-play">${icons.play}</button>
+        <button class="player-round" id="btn-forward10" title="下一集">${icons.next}</button>
+      </div>
+
+      <div class="player-controls" id="player-controls">
+        <div class="player-progress-row" id="player-progress-row">
+          <span class="player-time" id="player-time">0:00</span>
+          <div class="player-progress" id="player-progress">
+            <div class="player-progress__buffer" id="player-progress-buffer"></div>
+            <div class="player-progress__fill" id="player-progress-fill"></div>
+            <div class="player-progress__thumb" id="player-progress-thumb"></div>
+          </div>
+          <span class="player-time" id="player-time-total">0:00</span>
+        </div>
+        <div class="player-row">
+          <div class="player-row__left">
+            <button class="icon-btn" id="btn-prev" title="上一集">${icons.prev}</button>
+            <button class="icon-btn" id="btn-play">${icons.play}</button>
+            <button class="icon-btn" id="btn-next" title="下一集">${icons.next}</button>
+            <button class="icon-btn" id="btn-refresh" title="重新取流">${icons.refresh}</button>
+            <button class="icon-btn" id="btn-volume-toggle" title="音量">${icons.volume}</button>
+          </div>
+          <div class="player-row__right">
+            <button class="icon-btn player-text-btn" id="btn-danmaku" title="弹幕">${icons.danmaku}<span class="player-text-btn__label">弹幕</span></button>
+            <button class="icon-btn player-text-btn" id="btn-skip" title="跳过片头尾">${icons.next}<span class="player-text-btn__label">跳过</span></button>
+            <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情">${icons.details}<span class="player-text-btn__label">详情</span></button>
+            <button class="icon-btn player-text-btn" id="btn-settings" title="播放设置（画面比例 / 音轨 / 字幕）">${icons.tune}<span class="player-text-btn__label">设置</span></button>
+            <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
+            <button class="icon-btn player-text-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}<span class="player-text-btn__label">全屏</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="player-sheet" id="player-sheet" style="display:none"></div>
+      <div class="toast" id="player-toast" style="display:none"></div>
+      <div class="player-volume" id="player-volume" style="display:none">
+        <div class="player-volume__bar"><div class="player-volume__fill" id="player-volume-fill"></div></div>
+        <span id="player-volume-text">100%</span>
+      </div>
+    </div>`;
+}
+
+/** 极简弹幕：从右向左滚动的彩色文字层，不依赖外部弹幕服务。 */
+class DanmakuLayer {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D | null;
+  private items: Array<{ text: string; x: number; y: number; speed: number; color: string; size: number }> = [];
+  private raf = 0;
+  private scale = 1;
+  opacity = 1;
+
+  constructor(canvas: HTMLCanvasElement, scale = 1, opacity = 1) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.scale = scale;
+    this.opacity = opacity;
+    this.resize();
+  }
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.max(1, rect.width * dpr);
+    this.canvas.height = Math.max(1, rect.height * dpr);
+    if (this.ctx) this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  push(text: string) {
+    const rect = this.canvas.getBoundingClientRect();
+    const size = Math.max(18, 26 * this.scale);
+    this.items.push({
+      text,
+      x: rect.width,
+      y: 40 + Math.random() * Math.max(60, rect.height * 0.55),
+      speed: 90 + Math.random() * 70,
+      color: ['#ffffff', '#ffd76e', '#8be0ff', '#ff9ec7', '#a8d99b'][Math.floor(Math.random() * 5)],
+      size,
+    });
+    if (this.items.length > 80) this.items.shift();
+    if (!this.raf) this.loop();
+  }
+  clear() { this.items = []; }
+  private loop = () => {
+    const ctx = this.ctx;
+    if (!ctx) { this.raf = 0; return; }
+    const rect = this.canvas.getBoundingClientRect();
+    ctx.clearRect(0, 0, rect.width, rect.height);
+    ctx.globalAlpha = this.opacity;
+    ctx.font = '600 20px system-ui, sans-serif';
+    const alive: typeof this.items = [];
+    for (const it of this.items) {
+      it.x -= it.speed / 30;
+      ctx.font = `600 ${it.size}px system-ui, sans-serif`;
+      ctx.fillStyle = 'rgba(0,0,0,.45)';
+      ctx.fillText(it.text, it.x + 1, it.y + 1);
+      ctx.fillStyle = it.color;
+      ctx.fillText(it.text, it.x, it.y);
+      if (it.x + it.text.length * it.size * 0.6 > 0) alive.push(it);
+    }
+    this.items = alive;
+    if (this.items.length) this.raf = requestAnimationFrame(this.loop);
+    else this.raf = 0;
+  };
+  stop() { if (this.raf) cancelAnimationFrame(this.raf); this.raf = 0; this.clear(); }
+}
+
+export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
+  const { onBack } = ctx;
+  const s = ctx.settings ?? defaultSettings;
+  const episodes = ctx.episodes ?? [];
+  const page = root.querySelector<HTMLElement>('#page-player')!;
+  const surface = root.querySelector<HTMLElement>('#player-surface')!;
+  const playBtn = root.querySelector<HTMLButtonElement>('#btn-play')!;
+  const bigPlay = root.querySelector<HTMLButtonElement>('#btn-big-play')!;
+  const fill = root.querySelector<HTMLElement>('#player-progress-fill')!;
+  const thumb = root.querySelector<HTMLElement>('#player-progress-thumb')!;
+  const timeEl = root.querySelector<HTMLElement>('#player-time')!;
+  const totalEl = root.querySelector<HTMLElement>('#player-time-total')!;
+  const controls = root.querySelector<HTMLElement>('#player-controls')!;
+  const top = root.querySelector<HTMLElement>('#player-top')!;
+  const sheet = root.querySelector<HTMLElement>('#player-sheet')!;
+  const toastEl = root.querySelector<HTMLElement>('#player-toast')!;
+  const volumeBox = root.querySelector<HTMLElement>('#player-volume')!;
+  const volumeFill = root.querySelector<HTMLElement>('#player-volume-fill')!;
+  const volumeText = root.querySelector<HTMLElement>('#player-volume-text')!;
+  const canvas = root.querySelector<HTMLCanvasElement>('#danmaku-canvas')!;
+
+  let toastTimer = 0;
+  const toast = (msg: string) => {
+    toastEl.textContent = msg;
+    toastEl.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => (toastEl.style.display = 'none'), 1500);
+  };
+  const setLabel = (btn: HTMLElement | null, text: string) => {
+    const label = btn?.querySelector<HTMLElement>('.player-text-btn__label');
+    if (label) label.textContent = text;
+  };
+
+  let playing = false;
+  let duration = 0;
+  let lastPos = 0;
+  let controlsTimer = 0;
+  let started = false;
+  // 卡死看门狗：夸克 /chunk 流偶发 demuxer 读不出索引，time-pos 一直 0。
+  // 对齐上游「读不出索引→换源重取」，自动重新取流一次，且只重试一次避免死循环。
+  let watchdogStart = 0;
+  let watchdogRetried = false;
+  const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
+
+  const setPlayingIcon = () => {
+    const icon = playing ? icons.pause : icons.play;
+    playBtn.innerHTML = icon;
+    bigPlay.innerHTML = icon;
+  };
+
+  const showControls = () => {
+    controls.style.opacity = '1';
+    top.style.opacity = '1';
+    clearTimeout(controlsTimer);
+    controlsTimer = window.setTimeout(() => {
+      if (playing) { controls.style.opacity = '0'; top.style.opacity = '0'; }
+    }, 3500);
+  };
+  const hideControls = () => {
+    clearTimeout(controlsTimer);
+    controls.style.opacity = '0';
+    top.style.opacity = '0';
+  };
+
+  const togglePlay = async () => {
+    playing = !playing;
+    setPlayingIcon();
+    try { playing ? await mpv.play() : await mpv.pause(); } catch { /* 预览态 */ }
+    showControls();
+  };
+
+  playBtn.addEventListener('click', (e) => { e.stopPropagation(); void togglePlay(); });
+  bigPlay.addEventListener('click', (e) => { e.stopPropagation(); void togglePlay(); });
+  root.querySelectorAll<HTMLButtonElement>('[data-player-back]').forEach((btn) => {
+    btn.addEventListener('click', (e) => { e.stopPropagation(); onBack(); });
+  });
+  root.querySelector('#btn-pin')?.addEventListener('click', (e) => { e.stopPropagation(); toast('已置顶'); });
+  root.querySelector('#btn-cast')?.addEventListener('click', (e) => { e.stopPropagation(); toast('投屏功能由系统播放器提供'); });
+  // 顶栏已移除字幕按钮（功能并入下方「设置」面板），保留兼容：若存在则打开设置面板。
+  root.querySelector('#btn-subtitle')?.addEventListener('click', (e) => { e.stopPropagation(); openPlaybackSettings(); });
+  // 对齐上游 _showEpisodes：网格选集底部面板（120px 上限、44px 高），当前集高亮。
+  const showEpisodes = () => {
+    if (!episodes.length) { toast('暂无选集'); return; }
+    const grid = episodes
+      .map((ep, i) => `<button class="episode-cell${i === currentEpisode ? ' is-active' : ''}" data-ep="${i}" title="${esc(ep.name)}">${esc(ep.name || `第${i + 1}集`)}</button>`)
+      .join('');
+    sheet.innerHTML = `
+      <div class="player-sheet__head">选集 · 共 ${episodes.length} 集 <button data-sheet-close>✕</button></div>
+      <div class="episode-grid">${grid}</div>`;
+    sheet.style.display = 'block';
+    sheet.querySelectorAll<HTMLButtonElement>('[data-ep]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        currentEpisode = Number(btn.dataset.ep ?? 0);
+        sheet.style.display = 'none';
+        ctx.onPlayNext?.(currentEpisode);
+      });
+    });
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+  };
+  root.querySelector('#btn-episodes')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    showEpisodes();
+  });
+  let currentEpisode = 0;
+  const switchEpisode = (delta: number) => {
+    const target = currentEpisode + delta;
+    if (target < 0 || target >= episodes.length) { toast(delta < 0 ? '已经是第一集' : '已经是最后一集'); return; }
+    currentEpisode = target;
+    ctx.onPlayNext?.(target);
+  };
+  root.querySelector('#btn-back10')?.addEventListener('click', (e) => { e.stopPropagation(); switchEpisode(-1); });
+  root.querySelector('#btn-forward10')?.addEventListener('click', (e) => { e.stopPropagation(); switchEpisode(1); });
+  root.querySelector('#btn-prev')?.addEventListener('click', (e) => { e.stopPropagation(); switchEpisode(-1); });
+  root.querySelector('#btn-next')?.addEventListener('click', (e) => { e.stopPropagation(); switchEpisode(1); });
+  root.querySelectorAll<HTMLButtonElement>('[data-ep]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      currentEpisode = Number(btn.dataset.ep ?? 0);
+      ctx.onPlayNext?.(currentEpisode);
+    });
+  });
+  root.querySelector('#btn-refresh')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!ctx.url) { toast('暂无可播放内容'); return; }
+    mpv.loadFile(ctx.url, ctx.headers).then(() => toast('已重新取流')).catch(() => toast('重新取流失败'));
+  });
+  root.querySelector('#btn-volume-toggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    volumeBox.style.display = volumeBox.style.display === 'flex' ? 'none' : 'flex';
+  });
+  root.querySelector('#btn-detail')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    sheet.innerHTML = `
+      <div class="player-sheet__head">播放详情 <button data-sheet-close>✕</button></div>
+      <div class="setting-item"><span class="setting-item__label">片名</span><span class="setting-item__value">${esc(ctx.title)}</span></div>
+      <div class="setting-item"><span class="setting-item__label">当前集</span><span class="setting-item__value">${esc(episodes[currentEpisode]?.name ?? '正片')}</span></div>
+      <div class="setting-item"><span class="setting-item__label">时长</span><span class="setting-item__value">${fmt(duration)}</span></div>`;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+  });
+  root.querySelector('#btn-settings')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void openPlaybackSettings();
+  });
+  root.querySelector('#btn-skip')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toast('跳过片头尾：在播放设置中调整');
+  });
+
+  // 倍速
+  const rates = [1, 1.25, 1.5, 2, 0.75];
+  let rate = s.defaultRate;
+  const rateBtn = root.querySelector<HTMLButtonElement>('#btn-rate')!;
+  rateBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    rate = rates[(rates.indexOf(rate) + 1) % rates.length];
+    setLabel(rateBtn, `${rate.toFixed(2).replace(/0$/, '')}×`);
+    mpv.setRate(rate).catch(() => {});
+    toast(`倍速 ${rate}×`);
+  });
+
+  // 画面比例（对齐上游：比例选项收进「播放设置」面板，不再单独占一个底部按钮）
+  const aspects = ['默认', '16:9', '4:3', '填充', '裁剪'];
+  let aspect = s.aspectRatio;
+  const applyAspect = () => {
+    // libmpv 的 video-aspect-override 接受 "no"/"16:9"/"4:3"/"auto"；
+    // 之前传空串会触发 ErrorPropertyFormat，"no" 才是官方「自动/默认」取值。
+    const map: Record<string, string> = {
+      '默认': 'no', '16:9': '16:9', '4:3': '4:3', '填充': 'auto', '裁剪': 'auto',
+    };
+    mpv.setProperty('video-aspect-override', map[aspect] ?? 'no').catch(() => {});
+  };
+
+  // 弹幕开关
+  const dmBtn = root.querySelector<HTMLButtonElement>('#btn-danmaku')!;
+  let dmOn = s.danmakuEnabled;
+  const setDm = (on: boolean) => {
+    dmOn = on;
+    canvas.style.display = on ? 'block' : 'none';
+    setLabel(dmBtn, on ? '弹幕开' : '弹幕关');
+    if (!on) danmaku.clear();
+    else danmaku.push('弹幕已开启');
+  };
+  dmBtn.addEventListener('click', (e) => { e.stopPropagation(); setDm(!dmOn); });
+
+  // 播放设置面板：对齐上游 _showPlaybackSettings，把画面比例 / 音轨 / 字幕
+  // 合并进同一个入口，避免底部出现「字幕」「轨道」「比例」重复按钮。
+  const openPlaybackSettings = async () => {
+    let tracks: TrackInfo[] = [];
+    try { tracks = await mpv.tracks(); } catch { /* 预览态 */ }
+    const audio = tracks.filter((t) => t.kind === 'audio');
+    const sub = tracks.filter((t) => t.kind === 'sub');
+    const aspectRow = aspects
+      .map((a) => `<button class="setting-chip${a === aspect ? ' is-active' : ''}" data-aspect="${a}">${a}</button>`)
+      .join('');
+    sheet.innerHTML = `
+      <div class="player-sheet__head">播放设置 <button data-sheet-close>✕</button></div>
+      <div class="panel__title">画面比例</div>
+      <div class="setting-chips">${aspectRow}</div>
+      <div class="panel__title">音轨</div>
+      ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '音轨 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
+      <div class="panel__title">字幕</div>
+      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '字幕 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无字幕轨，可在设置中加载外挂字幕</div>'}
+      <div class="panel__title">播放方向</div>
+      <div class="setting-chips">
+        <button class="setting-chip" data-orient="landscape">横屏</button>
+        <button class="setting-chip" data-orient="portrait">竖屏看剧</button>
+      </div>
+    `;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+    sheet.querySelectorAll<HTMLElement>('[data-orient]').forEach((el) =>
+      el.addEventListener('click', () => {
+        sheet.style.display = 'none';
+        toggleOrientation(el.dataset.orient === 'portrait');
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-aspect]').forEach((el) =>
+      el.addEventListener('click', () => {
+        aspect = el.dataset.aspect ?? '默认';
+        applyAspect();
+        sheet.style.display = 'none';
+        toast(`画面比例 ${aspect}`);
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-aid]').forEach((el) =>
+      el.addEventListener('click', () => {
+        mpv.selectTrack('aid', Number(el.dataset.aid)).catch(() => {});
+        sheet.style.display = 'none'; toast('已切换音轨');
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-sid]').forEach((el) =>
+      el.addEventListener('click', () => {
+        mpv.selectTrack('sid', Number(el.dataset.sid)).catch(() => {});
+        sheet.style.display = 'none'; toast('已切换字幕');
+      }));
+  };
+
+  // 截图
+  root.querySelector('#btn-screenshot')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try { const p = await mpv.screenshot(); toast(p ? `已截图：${p.split('/').pop()}` : '已截图'); }
+    catch { toast('截图失败'); }
+  });
+
+  // 全屏按钮：对齐上游「竖屏全屏 / 横屏全屏」——点一下切换横竖屏。
+  // 用户明确要求此按钮用于竖屏播放（短剧）；Kotlin 层切换方向后会重新 setMediaSource
+  // 并 seek 回原进度，画面保持竖屏视频原始比例居中（keepaspect letterbox）。
+  const fsBtn = root.querySelector<HTMLButtonElement>('#btn-fullscreen')!;
+  let portrait = false;
+  fsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    portrait = !portrait;
+    setLabel(fsBtn, portrait ? '横屏' : '竖屏');
+    fsBtn.title = portrait ? '切横屏' : '切竖屏';
+    toggleOrientation(portrait);
+  });
+
+  // 方向切换（竖屏看剧）：上游 _applyAndroidOrientation 的入口，收进设置面板，
+  // 由用户明确选择，避免误触。切换后 Kotlin 层会重新加载并从原进度恢复。
+  const toggleOrientation = (portrait: boolean) => {
+    mpv.setOrientation(portrait)
+      .then(() => {
+        toast(portrait ? '已切竖屏播放' : '已切横屏播放');
+        window.setTimeout(() => danmaku.resize(), 500);
+      })
+      .catch((err) => toast(`方向切换失败：${String(err ?? '').slice(0, 80)}`));
+  };
+
+  // 进度条拖拽
+  const progress = root.querySelector<HTMLElement>('#player-progress')!;
+  let seeking = false;
+  const seekToRatio = (clientX: number) => {
+    if (!duration) return;
+    const rect = progress.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const target = ratio * duration;
+    mpv.seek(target - lastPos).catch(() => {});
+    lastPos = target;
+    fill.style.width = `${ratio * 100}%`;
+    thumb.style.left = `${ratio * 100}%`;
+    timeEl.textContent = fmt(target);
+    totalEl.textContent = fmt(duration);
+  };
+  progress.addEventListener('pointerdown', (e) => { seeking = true; seekToRatio(e.clientX); });
+  window.addEventListener('pointermove', (e) => { if (seeking) seekToRatio(e.clientX); });
+  window.addEventListener('pointerup', () => { seeking = false; });
+
+  // 手势对齐上游 player_page.dart：
+  //   - 右半屏上下滑动调音量，左半屏上下滑动调亮度（本包无系统亮度插件，仅提示）；
+  //   - 单击只切换播放/暂停，取消「点左右半屏快退/快进」（用户要求，改由进度条拖拽）；
+  //   - 避开上下系统栏手势区，滑动量按可用高度的 65% 换算（上游 _onVerticalDragUpdate）。
+  let touchStart: { x: number; y: number; t: number } | null = null;
+  let volume = 100;
+  const setVolume = (v: number) => {
+    volume = Math.min(100, Math.max(0, Math.round(v)));
+    mpv.setVolume(volume).catch(() => {});
+    volumeFill.style.width = `${volume}%`;
+    volumeText.textContent = `${volume}%`;
+    volumeBox.style.display = 'flex';
+    clearTimeout((volumeBox as unknown as { _t?: number })._t!);
+    (volumeBox as unknown as { _t?: number })._t = window.setTimeout(() => (volumeBox.style.display = 'none'), 1200);
+  };
+  const isVolumeZone = (clientX: number) => {
+    const rect = surface.getBoundingClientRect();
+    return clientX >= rect.left + rect.width / 2;
+  };
+  const inSafeDragZone = (clientY: number) => {
+    const rect = surface.getBoundingClientRect();
+    const guard = 48; // 上游 topGuard/bottomGuard：避开状态栏与系统导航栏手势区
+    return clientY >= rect.top + guard && clientY <= rect.bottom - guard;
+  };
+  surface.addEventListener('pointerdown', (e) => { touchStart = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  surface.addEventListener('pointerup', (e) => {
+    if (!touchStart) return;
+    const dx = e.clientX - touchStart.x;
+    const dy = e.clientY - touchStart.y;
+    const dt = Date.now() - touchStart.t;
+    const volZone = isVolumeZone(e.clientX);
+    touchStart = null;
+    if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && inSafeDragZone(e.clientY)) {
+      // 上游 delta = -dy / (usableHeight * 0.65)，再按 0..1 音量映射。
+      const rect = surface.getBoundingClientRect();
+      const usable = Math.max(1, rect.height - 96);
+      const delta = -dy / (usable * 0.65);
+      if (volZone) {
+        setVolume(volume + delta * 100);
+      } else {
+        // 无系统亮度插件：左半屏滑动给出提示，不改变 mpv 音量。
+        toast('左半屏为亮度区（本设备未启用）');
+      }
+    } else if (Math.abs(dx) < 30 && Math.abs(dy) < 30 && dt < 400) {
+      void togglePlay();
+    }
+    showControls();
+  });
+  surface.addEventListener('dblclick', () => void togglePlay());
+
+  // 直播识别：HLS 地址或超长 duration（上游 _detectLive 用 24h 哨兵），
+  // 直播无进度轴，隐藏进度条并显示「直播中」，避免拖动 seek 报错。
+  const progressRow = root.querySelector<HTMLElement>('#player-progress-row')!;
+  const looksLive = /\.m3u8(\?|$)/i.test(ctx.url) || /\/(live|live_|iptv)\//i.test(ctx.url);
+  const setLiveUI = (live: boolean) => {
+    if (live) {
+      progressRow.style.display = 'none';
+      timeEl.textContent = '直播中';
+      totalEl.textContent = '';
+    }
+  };
+  if (looksLive) setLiveUI(true);
+
+  // 进度轮询 + 进度记忆 + 自动连播 + 弹幕演示
+  const tick = async () => {
+    try {
+      const st = await mpv.getState();
+      duration = st.duration || 0;
+      if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
+      if (progressRow.style.display === 'none') return; // 直播不更新进度轴
+      if (st.timePos > 0) lastPos = st.timePos;
+      if (playing) {
+        playing = !st.paused;
+        setPlayingIcon();
+      }
+      const ratio = duration ? Math.min(1, lastPos / duration) : 0;
+      fill.style.width = `${ratio * 100}%`;
+      thumb.style.left = `${ratio * 100}%`;
+      timeEl.textContent = fmt(lastPos);
+      totalEl.textContent = fmt(duration);
+
+      // 卡死看门狗：起播后 8 秒内进度仍为 0、且未暂停（排除用户主动暂停），
+      // 判定 demuxer 未读出索引 → 自动重新取流一次。只重试一次，避免死循环。
+      if (started && !watchdogRetried && watchdogStart > 0 && !st.paused
+          && lastPos < 0.2 && Date.now() - watchdogStart > 8000) {
+        watchdogRetried = true;
+        toast('取流卡住，正在重新加载…');
+        void mpv.loadFile(ctx.url, ctx.headers).catch(() => {});
+        watchdogStart = Date.now();
+      }
+
+      // 进度记忆
+      if (s.progressMemory && ctx.vod && started && lastPos > 3) {
+        await recordHistory(ctx.vod, ratio);
+      }
+      // 自动连播
+      if (s.autoPlay && duration > 0 && st.eofReached) {
+        const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
+        if (ctx.onPlayNext && idx >= 0 && idx < (ctx.episodes?.length ?? 0) - 1) {
+          toast('自动播放下一集'); ctx.onPlayNext(idx + 1); return;
+        }
+      }
+    } catch { /* 预览态忽略 */ }
+  };
+  const poll = window.setInterval(() => void tick(), 1000);
+
+  // 弹幕演示条目（真实项目应从弹幕接口拉取；此处按进度推送少量示例）
+  const demoDanmaku = ['前方高能', '画质不错', '来了来了', '经典重现', '打卡打卡'];
+  let dmIndex = 0;
+  const dmTimer = window.setInterval(() => {
+    if (dmOn && playing) danmaku.push(demoDanmaku[dmIndex++ % demoDanmaku.length]);
+  }, 3000);
+
+  // 初始化 mpv
+  try {
+    await mpv.create();
+    surface.dataset.mpvReady = 'true';
+    page.dataset.ready = 'true';
+    // 播放器就绪后立即移除「正在初始化」占位层：mpv 的 SurfaceView 在 WebView 下层，
+    // 占位层若不隐藏会一直盖住画面，表现为「正在初始化播放器…」卡住。
+    const readyPlaceholder = surface.querySelector<HTMLElement>('.player-surface__placeholder');
+    if (readyPlaceholder) readyPlaceholder.style.display = 'none';
+    // mpv 的 SurfaceView 垫在 WebView 之下：body/.app/.page-host 三层必须全透明，
+    // 否则任意一层的不透明背景都会把视频整块盖住（只看到控制条、没有画面）。
+    // 直接写 inline style，不依赖 CSS :has()（旧版 Android WebView 不支持）。
+    document.body.style.background = 'transparent';
+    const appEl = document.querySelector<HTMLElement>('.app');
+    const hostEl = document.querySelector<HTMLElement>('#page-host');
+    if (appEl) appEl.style.background = 'transparent';
+    if (hostEl) hostEl.style.background = 'transparent';
+    const loadable = !!ctx.url && /^(https?:|file:)/i.test(ctx.url);
+    if (loadable) {
+      await mpv.loadFile(ctx.url, ctx.headers).catch(() => {});
+      started = true;
+      watchdogStart = Date.now();
+    }
+    // 默认即 mpv 原生比例，无需主动设置 video-aspect-override；
+    // 该属性在部分 libmpv 构建上对 "no" 会报 ErrorPropertyFormat 并触发 VideoReconfig。
+    // 仅在用户从设置面板明确选择非默认比例时才调用（见 openPlaybackSettings）。
+    await mpv.setRate(rate).catch(() => {});
+    await mpv.setVolume(100).catch(() => {});
+    setPlayingIcon();
+    showControls();
+    void tick();
+  } catch (e) {
+    // 展示真实错误，避免用“预览环境”掩盖原生播放器故障；同时提供系统播放器降级。
+    const detail = e instanceof Error ? e.message : String(e);
+    const placeholder = surface.querySelector<HTMLElement>('.player-surface__placeholder')!;
+    placeholder.innerHTML = `
+      <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;max-width:420px;text-align:center">
+        <div style="font-size:15px;font-weight:700">播放器初始化失败</div>
+        <div style="font-size:12px;opacity:.72;line-height:1.6;word-break:break-all">${esc(detail || '未知错误')}</div>
+        ${ctx.url
+          ? '<button class="btn-primary" id="btn-fallback-external" style="pointer-events:auto">使用系统播放器打开</button>'
+          : '<div style="font-size:12px;opacity:.6">暂无可用播放地址</div>'}
+      </div>`;
+    placeholder.style.pointerEvents = 'auto';
+    root.querySelector('#btn-fallback-external')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      void openExternal(ctx.url);
+    });
+  }
+
+  // 清理函数挂到 page，供 goBack 调用
+  (page as unknown as { _cleanup?: () => void })._cleanup = () => {
+    clearInterval(poll);
+    clearInterval(dmTimer);
+    danmaku.stop();
+    mpv.destroy().catch(() => {});
+  };
+}

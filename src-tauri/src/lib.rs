@@ -1,0 +1,81 @@
+mod commands;
+mod models;
+mod services;
+mod state;
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_mpv::init())
+        .plugin(tauri_plugin_spider::init())
+        .plugin(tauri_plugin_sniff::init())
+        .setup(|app| {
+            let dir = app.path().app_data_dir().expect("app data dir unavailable");
+            services::app_log::init(&dir.join("logs"));
+            log::info!("MisaTV-Rust 启动, 数据目录: {}", dir.display());
+            app.manage(state::StateStore::load(dir.join("state.json")));
+            app.manage(services::sync::SyncState::default());
+            services::relay::start();
+            // 封面图床普遍校验 Referer/UA，WebView 直接 <img src> 全是破图；
+            // 本机代理（与 /chunk 共用端口）带桌面 UA 抓图并落盘缓存（对齐上游 LocalRelay /img）。
+            services::chunk_proxy::set_img_cache_dir(dir.join("img-cache"));
+            // 壳的 /chunk 响应带重复 Content-Length，mpv demuxer 会判 ErrorUnknownFormat；
+            // 本机流式代理规范化响应头后交给 mpv（对齐上游 LocalRelay）。
+            services::chunk_proxy::start();
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_state,
+            commands::set_state,
+            commands::open_external,
+            commands::import_subscription,
+            commands::list_sites,
+            commands::fetch_home,
+            commands::fetch_home_cached,
+            commands::home_cache_age,
+            commands::fetch_detail,
+            commands::resolve_play,
+            commands::resolve_parse,
+            commands::search_vods,
+            commands::toggle_favorite,
+            commands::record_history,
+            commands::clear_history,
+            commands::record_search,
+            commands::clear_search_history,
+            commands::export_backup,
+            commands::import_backup,
+            commands::import_live,
+            commands::fetch_live_subscription,
+            commands::netdisk_qr,
+            commands::netdisk_poll,
+            commands::netdisk_providers,
+            commands::netdisk_resolve,
+            commands::save_netdisk,
+            commands::webdav_list,
+            commands::save_webdav,
+            commands::parse_magnet,
+            commands::probe_range,
+            commands::spider_runtimes,
+            commands::spider_execute,
+            commands::spider_shell_info,
+            commands::epg_fetch,
+            commands::epg_parse,
+            commands::sync_create,
+            commands::sync_join,
+            commands::sync_command,
+            commands::sync_list,
+            commands::sync_position,
+            commands::media_server_test,
+            commands::media_server_libraries,
+            commands::media_server_items,
+            commands::media_server_episodes,
+            commands::media_server_image_url,
+            commands::media_server_stream_url,
+            commands::export_logs,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running MisaTV-Rust");
+}
