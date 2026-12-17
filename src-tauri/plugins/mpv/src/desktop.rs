@@ -39,15 +39,16 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     // 随包 mpv.exe（bundle.resources）首次释放到可写数据目录。
     // 若已释放且大小一致则跳过，避免每次启动复制 123MB 拖慢启动。
     if let Ok(res_dir) = app.path().resource_dir() {
-        let bundled = res_dir.join("mpv.exe");
         let target = mpv_dir.join("mpv.exe");
-        if bundled.exists() {
-            let need_copy = match (std::fs::metadata(&bundled), std::fs::metadata(&target)) {
+        // Tauri 打包单文件时通常落到资源根；也兼容保留 resources/ 子目录的情况。
+        let candidates = [res_dir.join("mpv.exe"), res_dir.join("resources").join("mpv.exe")];
+        if let Some(bundled) = candidates.iter().find(|p| p.exists()) {
+            let need_copy = match (std::fs::metadata(bundled), std::fs::metadata(&target)) {
                 (Ok(a), Ok(b)) => a.len() != b.len(),
                 _ => true,
             };
             if need_copy {
-                if let Ok(bytes) = std::fs::read(&bundled) {
+                if let Ok(bytes) = std::fs::read(bundled) {
                     let _ = std::fs::write(&target, &bytes);
                 }
             }

@@ -14,8 +14,9 @@ serde_json = "1"
 thiserror = "2"
 log = "0.4"
 # 桌面端：mpv JSON IPC 命名管道客户端（Windows named pipe / Unix domain socket）。
-# 只在桌面平台编译，Android AAR 桥不依赖它。
-[target.'cfg(desktop)'.dependencies]
+# 注意：cfg(desktop) 是 Tauri build.rs 注入的 cfg，Cargo 依赖解析阶段不认；
+# 必须用 Cargo 原生支持的 cfg，Android 目标不编译它，Windows/macOS/Linux 桌面编译。
+[target.'cfg(not(target_os = "android"))'.dependencies]
 interprocess = "=2.2.2"
 
 [build-dependencies]
