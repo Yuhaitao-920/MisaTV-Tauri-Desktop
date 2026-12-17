@@ -10,7 +10,7 @@ use serde_json::Value;
 use tauri::{Manager, Runtime};
 use tauri_plugin_spider::{InvokeArgs, LoadSpiderArgs, SpiderExt, SyncDriveArgs};
 
-use crate::models::{SiteConfig, Vod, VodCategory, VodList};
+use crate::models::{SiteConfig, Vod, VodList};
 
 /// 蜘蛛 JAR 缓存目录：<app_data>/spider/jars
 fn jars_dir<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, String> {

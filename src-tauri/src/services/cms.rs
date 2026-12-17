@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::models::{ParseConfig, SiteConfig, Vod, VodList};
+use crate::models::{ParseConfig, SiteConfig, Vod, VodCategory, VodList};
 
 fn as_string(value: Option<&Value>) -> Option<String> {
     match value {
