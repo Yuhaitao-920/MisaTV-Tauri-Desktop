@@ -134,6 +134,26 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 校验：`tsc --noEmit` 退出 0；rustfmt 解析 models.rs/三个 spider 文件 0 错。
 - 仍待补（第二批，需后端新依赖）：全局快捷键「老板键」（需 `tauri-plugin-global-shortcut`）、设置页源审计导出（需后端健康检查 command）。
 
+## 交付校验（v2.3 分类/选集根因修复，2026-12-18）
+
+用户反馈两张截图：首页站点分类会消失、详情页没有集数显示；同时提供当天日志。日志显示 JVM 桥与加固壳均正常（`homeContent` 16 条、`categoryContent` 40 条、`detailContent` 成功），不是引擎崩溃。
+
+根因定位（不猜，直接调用本机 SpiderHost 复现）：
+- 分类：上游 `movie_parser.parseClasses` 同时接受 `class/classes` 的数组与对象形态；Tauri 后端只认数组，且切分类/翻页响应不带 `class` 时把已缓存分类清空。
+- 选集：Tauri `spider_runtime::call` 漏了上游 `_callServeHost` 强制要求的 `ext` 第一参数。SpiderPool 按 `(className, ext)` 复用实例，漏传后蜘蛛被错误地用影片 ID 初始化，详情返回 `{"vod_name":"404 Not Found"}`（191 字节）。补 `ext` 后同一影片返回 56,669 字节、3 条线路、完整 68 集。
+
+修复：
+- 新增 `services/vod_parse.rs`：对齐上游解析 `class/classes` 数组/对象形态，并把结构化 `vod_play_list` 归一化成 `$$$/#/$` 标准播放串。
+- `spider_runtime.rs`/`cms.rs`：首页、分类、搜索、详情、播放全部走同一套容错解析；所有蜘蛛方法按上游补 `ext` 第一参数；详情返回异常短/无播放字段时写受限原始采样日志，便于后续定位。
+- `main.ts`：分类按站点缓存；切分类、翻页、后台刷新时保留分类条，导入订阅后清空缓存。
+- `detail.ts`：按上游拆分 `$$$` 多线路、`#` 分集、第一个 `$` 分集名与地址；裸地址也显示为“第 N 集”。
+- 代码：commit `b781eacfd1` → `9b3baaf918` → `1c5ac97fcd`（含一次构建 import 修复），最终 run `50175812791` **success**。
+- 产物（artifact `17172374032` 327,818,416 B / `17173641012` 179,393,996 B）：
+  - NSIS `MisaTV-Rust_0.1.0_x64-setup.exe` **148,300,970 B** → SHA256 `7128aebeda6daa4a64cc79a9db726a753c4b14b32a1b98bc93ce436c2fdecadd`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,445,343 B** → SHA256 `7bdfa235d9d6e9e748a86c91288573e4650fea1bc0a567f36c11d5018fe55f6b`
+- 校验：`tsc --noEmit` 退出 0；rustfmt 解析 4 个 Rust 文件 0 错；Actions Windows/MSVC 完整编译通过。
+- 日志中的 `chmod` 找不到、封面代理偶发抓取失败、端口 9978 占用均不影响本次两项主问题，继续保留为次要告警。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
