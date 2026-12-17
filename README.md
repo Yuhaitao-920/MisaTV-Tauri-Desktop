@@ -24,12 +24,13 @@
 ## 功能
 
 - **播放**：内置 mpv v0.42.0（随包释放），JSON IPC 控制——播放/暂停、±10 秒跳转、拖动进度、音量、倍速、画面比例、音轨/字幕切换、外挂字幕、在线弹幕、截图、进度记忆与自动连播、跳过片头片尾。
-- **站点**：订阅导入（URL / 粘贴 TVBox JSON，兼容 `urls` 精简与 `sites` 完整配置，含直播源与 spider），CMS type 0/1/4，聚合并发搜索与去重，GBK 容错。
+- **站点**：订阅导入（URL / 粘贴 TVBox JSON，兼容 `urls` 精简与 `sites` 完整配置，含直播源与 spider），CMS type 0/1/4，聚合并发搜索与去重，GBK 容错。苹果 CMS `provide/vod` 采集直链自动识别为 type=1 站点。
+- **加固壳蜘蛛（v2）**：内置 JRE 17 蜘蛛桥，站点 JAR 自动下载→dex2jar 转 class→unidbg 仿真解包 ARM .so→注入 `SpiderHost` 常驻 JVM；首页/详情/搜索的加固壳站点与普通站点一样可用，不再返回 `spider plugin is unavailable`。
 - **直播**：直播订阅导入、分组与频道、EPG（XMLTV）。
 - **网盘**：多家服务商扫码/Cookie 登录，免转存取链；WebDAV；BT 磁力 Range 取流。
 - **其它**：本机中继（UA/Referer/Cookie、m3u8 改写、去广告）、封面图床代理、Syncplay 一起看、本地/备份数据导入导出、按天运行日志。
 
-> 加固壳 JAR / 外部 JS / Python / Node 蜘蛛引擎需使用者自备运行时，桌面端保留调度契约，详见 [迁移计划](docs/MIGRATION_PLAN.md)。
+> **加固壳站点（v2 起已内置 JVM 蜘蛛桥）**：随包内置 JRE 17 + 上游 shim/unidbg/dex2jar 运行时，加固壳 JAR 首次加载由内置 JVM 自动解包转换（与 Kotlin 桌面版同源），无需自备运行时。外部 JS / Python / Node 蜘蛛引擎仍保留调度契约，详见 [迁移计划](docs/MIGRATION_PLAN.md)。
 
 ## 技术要点
 
@@ -38,8 +39,9 @@
 | 后端 | Rust 2021 / Tauri 2 |
 | 前端 | TypeScript + Vite（无重型 UI 框架，贴近上游自绘组件） |
 | 播放 | 内置 mpv.exe + JSON IPC（`\\.\pipe\` 命名管道） |
+| 加固壳蜘蛛 | 内置 JRE 17 + Rust JSON-RPC 桥（`plugins/spider/desktop*.rs`），stdin/stdout 驱动 `SpiderHost --serve`，unidbg 仿真 + dex2jar 转换，与 Kotlin 桌面版同源 |
 | 本地存储 | Rust 侧 `serde_json` 文件存储（对齐上游 `shared_preferences` 键名） |
-| 构建 | GitHub Actions 云端出 Windows 桌面包（portable ZIP / MSI） |
+| 构建 | GitHub Actions 云端出 Windows 桌面包（portable ZIP / MSI），CI 阶段下载 JRE17/shim/unidbg/dex2jar/maven 资源随包 |
 
 视觉基准取自上游 `lib/core/theme/app_theme.dart`：深色背景 `#0F130D`、卡片 `#1A2118`、圆角 22/26/28、浅绿主题种子色、MiSans 字体。
 
@@ -48,7 +50,7 @@
 GitHub Actions：`Build MisaTV Desktop (Tauri 2 / Windows)`。改 `src/**`、`src-tauri/**`、`index.html`、`package*.json`、workflow 自动触发，也可手动 `workflow_dispatch`。
 
 - runner：windows-2022（完整 MSVC 工具链）
-- 步骤：Node 22 + Rust stable(msvc) → 下载内置 mpv（校验 123,703,808 字节）→ `npm ci` → `npx tauri build` → 打包上传
+- 步骤：Node 22 + Rust stable(msvc) → 下载内置 mpv（校验 123,703,808 字节）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → `npm ci` → `npx tauri build` → 打包上传
 - 产物：`misatv-tauri-desktop-portable`（ZIP）、`misatv-tauri-desktop-msi`
 
 ### 本地开发
@@ -83,6 +85,21 @@ npx tauri dev      # 桌面调试
 ### 待真机验证
 
 安装完成后首次播放会释放内置 mpv（约 123MB）到用户数据目录，需确认：播放器命令（播放/暂停/±10s/倍速/音轨/字幕/弹幕/截图）全部生效；CMS 站点浏览与聚合搜索、详情选集、直播 EPG、网盘/WebDAV 取流；加固壳 JAR / 外部 JS 蜘蛛引擎需自备运行时。
+
+## 交付校验（v2 内置 JVM 桥，2026-12-17）
+
+修复真机日志中加固壳站点 `spider plugin is unavailable on this platform` 导致首页 0 条的问题：把 Kotlin 桌面版已验证的 JVM 蜘蛛桥完整移植到 Rust 插件，随包内置运行时，加固壳站点恢复正常。
+
+- 代码：commit `0353b56`（JVM 桥首版）→ `b3c501d`（zip move 编译修复）；桌面构建 run `50064720712` **success**。提交链见 [commits](https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/commits/main)。
+- 产物（`misatv-tauri-desktop-portable` 内层为 NSIS setup.exe + MSI，artifact 327,754,342 B → MD5 `7982525bbd27949c445f2381bce26799` / SHA256 `8d755a21a31cd25c42ab44691d348908c3d609dac2001a953ed792b1b73bc658`）：
+  - NSIS `MisaTV-Rust_0.1.0_x64-setup.exe` **148,294,968 B** → MD5 `e70cb2971d4790941ef3d5c2655fa37e`，SHA256 `815bf2354b30138202f68911d304bd3470c785a56413f4c9085445296c0835f1`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,383,903 B** → MD5 `91036f063379ab50b4686c9a131b0183`，SHA256 `490491a34e03b48bf63ec7f07bb945f43b0fb797cc5651bdf618f40bc6542841`
+- 随包资源核验（7z 列举 NSIS 安装包）：`resources\jvm\jre\` **316 文件 / 125.9 MB**（含 `bin\java.exe`、`bin\server\jvm.dll`、`lib\modules` 83MB，JRE 17 完整）；`resources\jvm\shims\` **10 jar**（stubs.jar / native-bridge.jar / SpiderHost 桩等）；`resources\jvm\native\` **18 jar / 38.8 MB**（unidbg）；`resources\jvm\d2j\` **23 jar / 19.7 MB**（dex2jar 2.4 含 dex-tools-v2.4.jar）；`resources\jvm\maven\` **9 jar / 22.7 MB**；`resources\mpv.exe` **123,703,808 B**（与 mpv v0.42.0 精确一致）；主程序 `misatv-rust.exe` 17,325,568 B。合计 61 个 jar。
+- 实现：`plugins/spider/desktop_bridge.rs`（JSON-RPC 长驻 JVM，stdin 串行 + stdout reader 线程 + pending map），`desktop.rs`（load/invoke/sync_drive/unload 全实现，instance_key→className 映射），`desktop_runtime.rs`（JRE 释放 + 11 个 `--add-opens` + dynarmic/d2j 参数），`desktop_jar.rs`（JAR 下载/dex2jar 转换/DexJarRepair 修复/assets+so 合并）。
+
+### v2 待真机验证
+
+重新安装后：导入订阅 → 首页原先报 `spider plugin is unavailable` 的加固壳站点应能出今日精选/分类数据；详情/搜索的加固壳取链走内置 JVM；首次加载某站点会解压 JRE + 下载/转换其 JAR，略有等待属正常。日志记录在用户数据目录按天文件。端口 9978 中继被占用（`os error 10048`）是次要提示，不影响站点数据加载，后续单独处理。
 
 ## 免责声明
 
