@@ -7,6 +7,12 @@ pub use models::*;
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+mod desktop_bridge;
+#[cfg(desktop)]
+mod desktop_jar;
+#[cfg(desktop)]
+mod desktop_runtime;
 #[cfg(mobile)]
 mod mobile;
 

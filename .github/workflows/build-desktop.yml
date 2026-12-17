@@ -72,6 +72,10 @@ jobs:
           Write-Host "mpv.exe ready: $size bytes"
           if ($size -ne 123703808) { throw "mpv.exe size mismatch: $size (expected 123703808)" }
 
+      - name: Stage JVM spider runtime (JRE17 + shim/unidbg/dex2jar jars)
+        shell: pwsh
+        run: .\.github\workflows\stage-jvm.ps1
+
       - name: Install frontend dependencies
         run: npm ci
 
