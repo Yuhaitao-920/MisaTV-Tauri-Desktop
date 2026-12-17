@@ -10,20 +10,31 @@ export interface Episode {
   url: string;
 }
 
-/** 解析 TVBox play_url：支持 $$$ 分隔的多线路，每条线路内 # 分隔剧集、$ 分隔名称与地址。 */
+/**
+ * 解析 TVBox play_url：$$$ 分线路、# 分集、第一个 $ 分集名与地址。
+ * 对齐上游 MovieParser.parseEpisodes——不能按所有 '$' 切开，否则多线路和带
+ * $ 的地址会被截成空集；没有名字的裸地址也要按“第 N 集”显示。
+ */
 export function parseLines(vod: Vod | null): Array<{ name: string; episodes: Episode[] }> {
-  if (!vod?.playUrl) return [];
-  const fromParts = vod.playFrom ? vod.playFrom.split('$$$') : [];
-  const urlParts = vod.playUrl.split('$$$');
+  const raw = vod?.playUrl?.trim();
+  if (!raw) return [];
+  const fromParts = vod?.playFrom ? vod.playFrom.split('$$$') : [];
+  const urlParts = raw.split('$$$');
   return urlParts.map((block, i) => {
-    const episodes = block
-      .split('#')
-      .map((entry) => entry.trim())
-      .filter(Boolean)
-      .map((entry) => {
-        const parts = entry.split('$');
-        return { name: parts[0] || '播放', url: parts[1] ?? '' };
-      });
+    const episodes: Episode[] = [];
+    for (const entry of block.split('#')) {
+      const text = entry.trim();
+      if (!text) continue;
+      const dollar = text.indexOf('$');
+      if (dollar < 0) {
+        episodes.push({ name: `第${episodes.length + 1}集`, url: text });
+        continue;
+      }
+      const name = text.slice(0, dollar).trim();
+      const url = text.slice(dollar + 1).trim();
+      if (!url) continue;
+      episodes.push({ name: name || `第${episodes.length + 1}集`, url });
+    }
     return {
       name: (fromParts[i] || (urlParts.length > 1 ? `线路${i + 1}` : '默认')).trim(),
       episodes,

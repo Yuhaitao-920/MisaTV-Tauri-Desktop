@@ -39,7 +39,11 @@ async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<Path
         seed = seed.wrapping_mul(0x100000001b3);
     }
     let path = dir.join(format!("spider_{seed:016x}.jar"));
-    if path.exists() && std::fs::metadata(&path).map(|m| m.len() > 1024).unwrap_or(false) {
+    if path.exists()
+        && std::fs::metadata(&path)
+            .map(|m| m.len() > 1024)
+            .unwrap_or(false)
+    {
         return Ok(path);
     }
     let client = reqwest::Client::builder()
@@ -83,11 +87,14 @@ pub fn sync_drive_accounts<R: Runtime>(
             (a.provider.clone(), value)
         })
         .collect();
-    let res = app.spider().sync_drive(SyncDriveArgs {
-        cookies,
-        seed: seed.clone(),
-        cache_dir: cache_dir.to_string(),
-    }).map_err(|e| e.to_string())?;
+    let res = app
+        .spider()
+        .sync_drive(SyncDriveArgs {
+            cookies,
+            seed: seed.clone(),
+            cache_dir: cache_dir.to_string(),
+        })
+        .map_err(|e| e.to_string())?;
     if res.ok {
         Ok(())
     } else {
@@ -128,13 +135,16 @@ async fn load_site<R: Runtime>(
     let key = site.key.clone();
     let class_name = spider_class_name(&site.api);
     log::info!("蜘蛛站点 {} → 类名 {}", site.name, class_name);
-    let res = app.spider().load_spider(LoadSpiderArgs {
-        paths: vec![jar.to_string_lossy().into_owned()],
-        class_name,
-        ext: site.ext.clone(),
-        cache_dir,
-        instance_key: key.clone(),
-    }).map_err(|e| e.to_string())?;
+    let res = app
+        .spider()
+        .load_spider(LoadSpiderArgs {
+            paths: vec![jar.to_string_lossy().into_owned()],
+            class_name,
+            ext: site.ext.clone(),
+            cache_dir,
+            instance_key: key.clone(),
+        })
+        .map_err(|e| e.to_string())?;
     if res.ok {
         log::info!("蜘蛛 {} 加载成功: {}", site.name, jar.display());
         Ok(key)
@@ -150,12 +160,15 @@ async fn call<R: Runtime>(
     method: &str,
     args: Vec<String>,
 ) -> Result<String, String> {
-    let res = app.spider().invoke(InvokeArgs {
-        method: method.to_string(),
-        args,
-        class_name: String::new(),
-        instance_key: instance_key.to_string(),
-    }).map_err(|e| e.to_string())?;
+    let res = app
+        .spider()
+        .invoke(InvokeArgs {
+            method: method.to_string(),
+            args,
+            class_name: String::new(),
+            instance_key: instance_key.to_string(),
+        })
+        .map_err(|e| e.to_string())?;
     if res.ok {
         log::info!("蜘蛛调用 {} 成功, 返回 {} 字节", method, res.data.len());
         Ok(res.data)
@@ -183,10 +196,7 @@ mod tests {
             spider_class_name("csp_AiNewYiDong4KGuard"),
             "com.github.catvod.spider.AiNewYiDong4KGuard"
         );
-        assert_eq!(
-            spider_class_name("com.custom.Spider"),
-            "com.custom.Spider"
-        );
+        assert_eq!(spider_class_name("com.custom.Spider"), "com.custom.Spider");
         assert_eq!(
             spider_class_name("MySpider?a=1"),
             "com.github.catvod.spider.MySpider"
@@ -235,7 +245,13 @@ pub async fn search<R: Runtime>(
         return Err("该站点不是蜘蛛站点".to_string());
     }
     let key = load_site(app, site, spider_url).await?;
-    let data = call(app, &key, "searchContent", vec![keyword.to_string(), "1".to_string()]).await?;
+    let data = call(
+        app,
+        &key,
+        "searchContent",
+        vec![keyword.to_string(), "1".to_string()],
+    )
+    .await?;
     parse_vod_list(&data, &site.name, 1)
 }
 
@@ -248,6 +264,20 @@ pub async fn detail<R: Runtime>(
 ) -> Result<VodList, String> {
     let key = load_site(app, site, spider_url).await?;
     let data = call(app, &key, "detailContent", vec![id.to_string()]).await?;
+    // Some hardened sources return a minimal detail object without play fields.
+    // Keep a bounded raw sample in the log so the next feedback can identify
+    // whether the id is wrong or the source changed its response shape.
+    if data.len() < 600
+        || !(data.contains("vod_play") || data.contains("play_url") || data.contains("playList"))
+    {
+        let sample: String = data.chars().take(1200).collect();
+        log::warn!(
+            "detailContent 原始返回({}字节, id={}): {}",
+            data.len(),
+            id.chars().take(120).collect::<String>(),
+            sample
+        );
+    }
     parse_vod_list(&data, &site.name, 1)
 }
 
@@ -282,29 +312,16 @@ pub async fn play<R: Runtime>(
 
 /// 把蜘蛛返回的 JSON 解析为 VodList（兼容 list/class 结构）。
 fn parse_vod_list(text: &str, source: &str, page: i32) -> Result<VodList, String> {
-    let root: Value = serde_json::from_str(text.trim())
-        .map_err(|e| format!("蜘蛛返回不是 JSON: {e}"))?;
+    let root: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("蜘蛛返回不是 JSON: {e}"))?;
     let list = root
         .get("list")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(|v| map_vod(v, source)).collect())
         .unwrap_or_default();
-    let categories = root
-        .get("class")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|c| {
-                    Some(VodCategory {
-                        id: as_string(c.get("type_id")).or_else(|| as_string(c.get("typeId")))?,
-                        name: as_string(c.get("type_name"))
-                            .or_else(|| as_string(c.get("typeName")))
-                            .unwrap_or_default(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    // Upstream movie_parser.parseClasses: accept class/classes in array or object form.
+    // Hardened sources (e.g. csp_AiNewHuaJuanGuard) return class as an object map.
+    let categories = super::vod_parse::parse_categories(&root);
     let page_count = root
         .get("pagecount")
         .or_else(|| root.get("pageCount"))
@@ -334,6 +351,10 @@ fn map_vod(item: &Value, source: &str) -> Option<Vod> {
     if name.is_empty() {
         return None;
     }
+    // Structured `vod_play_list` has priority over legacy strings, matching
+    // the Android upstream parser. Normalize it once so the whole frontend can
+    // keep using the standard line string format.
+    let (play_from, play_url) = super::vod_parse::normalize_play_fields(item);
     Some(Vod {
         id,
         name,
@@ -342,10 +363,11 @@ fn map_vod(item: &Value, source: &str) -> Option<Vod> {
         year: as_string(item.get("vod_year")).or_else(|| as_string(item.get("vodYear"))),
         area: as_string(item.get("vod_area")).or_else(|| as_string(item.get("vodArea"))),
         actor: as_string(item.get("vod_actor")).or_else(|| as_string(item.get("vodActor"))),
-        director: as_string(item.get("vod_director")).or_else(|| as_string(item.get("vodDirector"))),
+        director: as_string(item.get("vod_director"))
+            .or_else(|| as_string(item.get("vodDirector"))),
         content: as_string(item.get("vod_content")).or_else(|| as_string(item.get("vodContent"))),
-        play_from: as_string(item.get("vod_play_from")).or_else(|| as_string(item.get("vodPlayFrom"))),
-        play_url: as_string(item.get("vod_play_url")).or_else(|| as_string(item.get("vodPlayUrl"))),
+        play_from,
+        play_url,
         type_id: as_string(item.get("type_id")).or_else(|| as_string(item.get("typeId"))),
         type_name: as_string(item.get("type_name")).or_else(|| as_string(item.get("typeName"))),
         source: Some(source.to_string()),

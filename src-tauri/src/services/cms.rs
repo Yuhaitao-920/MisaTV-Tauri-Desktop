@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::models::{ParseConfig, SiteConfig, Vod, VodCategory, VodList};
+use crate::models::{ParseConfig, SiteConfig, Vod, VodList};
 
 fn as_string(value: Option<&Value>) -> Option<String> {
     match value {
@@ -24,12 +24,15 @@ fn as_bool(value: Option<&Value>) -> bool {
 ///   2. `{ "sites": [ {key, name, type, api, ext, ...}, ... ] }` —— 完整 TVBox 配置（可含 spider 加固壳）
 /// api 中多地址用 + 分隔时取第一个；type=3 的 csp_xxxGuard 为蜘蛛类名，原样保留。
 pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
-    let root: Value = serde_json::from_str(text.trim()).map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
+    let root: Value =
+        serde_json::from_str(text.trim()).map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
 
     // 兼容 urls / sites 两种数组键；也允许根节点直接是数组
     let items: &[Value] = if let Some(arr) = root.as_array() {
         arr
-    } else if let Some(arr) = root.get("urls").and_then(Value::as_array)
+    } else if let Some(arr) = root
+        .get("urls")
+        .and_then(Value::as_array)
         .or_else(|| root.get("sites").and_then(Value::as_array))
     {
         arr
@@ -46,7 +49,12 @@ pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
             continue;
         }
         // 多 API 用 + 分隔取第一个；csp_ 蜘蛛类名不含 +，原样保留
-        let api = raw_api.split('+').next().unwrap_or(&raw_api).trim().to_string();
+        let api = raw_api
+            .split('+')
+            .next()
+            .unwrap_or(&raw_api)
+            .trim()
+            .to_string();
         if api.is_empty() {
             continue;
         }
@@ -87,15 +95,18 @@ pub fn parse_lives(text: &str) -> Vec<crate::models::LiveChannel> {
         Some(a) => a,
         None => return Vec::new(),
     };
-    lives.iter().filter_map(|item| {
-        let name = as_string(item.get("name"))?;
-        let url = as_string(item.get("url"))?;
-        Some(crate::models::LiveChannel {
-            name,
-            url,
-            group: Some(as_string(item.get("group")).unwrap_or_default()),
+    lives
+        .iter()
+        .filter_map(|item| {
+            let name = as_string(item.get("name"))?;
+            let url = as_string(item.get("url"))?;
+            Some(crate::models::LiveChannel {
+                name,
+                url,
+                group: Some(as_string(item.get("group")).unwrap_or_default()),
+            })
         })
-    }).collect()
+        .collect()
 }
 
 /// 订阅根部的 `parses[]`：VIP / 网页解析接口。
@@ -173,7 +184,10 @@ async fn fetch_text(url: &str) -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     let response = client
         .get(url)
-        .header("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36",
+        )
         .send()
         .await
         .map_err(|e| format!("请求失败: {e}"))?;
@@ -201,8 +215,8 @@ async fn fetch_list(url: &str, source: &str) -> Result<VodList, String> {
     let text = fetch_text(url).await?;
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        let root: Value = serde_json::from_str(trimmed)
-            .map_err(|e| format!("CMS 返回不是合法 JSON: {e}"))?;
+        let root: Value =
+            serde_json::from_str(trimmed).map_err(|e| format!("CMS 返回不是合法 JSON: {e}"))?;
         Ok(parse_list(&root, source))
     } else if trimmed.starts_with('<') {
         parse_xml_list(trimmed, source)
@@ -229,7 +243,9 @@ fn parse_xml_list(xml: &str, source: &str) -> Result<VodList, String> {
                 match name.as_str() {
                     "video" => cur = Some(serde_json::Map::new()),
                     "ty" => {
-                        let id = e.attributes().flatten()
+                        let id = e
+                            .attributes()
+                            .flatten()
                             .find(|a| a.key.as_ref() == b"id")
                             .map(|a| String::from_utf8_lossy(&a.value).into_owned())
                             .unwrap_or_default();
@@ -256,7 +272,9 @@ fn parse_xml_list(xml: &str, source: &str) -> Result<VodList, String> {
             Ok(Event::End(e)) if e.name().as_ref() == b"video" => {
                 if let Some(m) = cur.take() {
                     let v = Value::Object(m);
-                    if let Some(vod) = map_vod(&v, source) { list.push(vod); }
+                    if let Some(vod) = map_vod(&v, source) {
+                        list.push(vod);
+                    }
                 }
             }
             Ok(Event::Eof) => break,
@@ -265,13 +283,21 @@ fn parse_xml_list(xml: &str, source: &str) -> Result<VodList, String> {
         }
         buf.clear();
     }
-    let categories = categories.into_iter().filter_map(|c| {
-        Some(VodCategory {
-            id: as_string(c.get("type_id"))?,
-            name: as_string(c.get("type_name")).unwrap_or_default(),
+    let categories = categories
+        .into_iter()
+        .filter_map(|c| {
+            Some(VodCategory {
+                id: as_string(c.get("type_id"))?,
+                name: as_string(c.get("type_name")).unwrap_or_default(),
+            })
         })
-    }).collect();
-    Ok(VodList { list, categories, page: 1, page_count: 1 })
+        .collect();
+    Ok(VodList {
+        list,
+        categories,
+        page: 1,
+        page_count: 1,
+    })
 }
 
 fn map_vod(item: &Value, source: &str) -> Option<Vod> {
@@ -280,6 +306,7 @@ fn map_vod(item: &Value, source: &str) -> Option<Vod> {
     if name.is_empty() {
         return None;
     }
+    let (play_from, play_url) = super::vod_parse::normalize_play_fields(item);
     Some(Vod {
         id,
         name,
@@ -290,8 +317,8 @@ fn map_vod(item: &Value, source: &str) -> Option<Vod> {
         actor: as_string(item.get("vod_actor")),
         director: as_string(item.get("vod_director")),
         content: as_string(item.get("vod_content")),
-        play_from: as_string(item.get("vod_play_from")),
-        play_url: as_string(item.get("vod_play_url")),
+        play_from,
+        play_url,
         type_id: as_string(item.get("type_id")),
         type_name: as_string(item.get("type_name")),
         source: Some(source.to_string()),
@@ -305,26 +332,10 @@ fn parse_list(root: &Value, source: &str) -> VodList {
         .map(|arr| arr.iter().filter_map(|v| map_vod(v, source)).collect())
         .unwrap_or_default();
 
-    let categories = root
-        .get("class")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|c| {
-                    Some(VodCategory {
-                        id: as_string(c.get("type_id"))?,
-                        name: as_string(c.get("type_name")).unwrap_or_default(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let categories = super::vod_parse::parse_categories(root);
 
     let page = root.get("page").and_then(Value::as_i64).unwrap_or(1) as i32;
-    let page_count = root
-        .get("pagecount")
-        .and_then(Value::as_i64)
-        .unwrap_or(1) as i32;
+    let page_count = root.get("pagecount").and_then(Value::as_i64).unwrap_or(1) as i32;
 
     VodList {
         list,
@@ -347,8 +358,14 @@ fn guard_spider_error(site: &SiteConfig) -> Option<String> {
     }
 }
 
-pub async fn fetch_home(site: &SiteConfig, type_id: Option<&str>, page: i32) -> Result<VodList, String> {
-    if let Some(err) = guard_spider_error(site) { return Err(err); }
+pub async fn fetch_home(
+    site: &SiteConfig,
+    type_id: Option<&str>,
+    page: i32,
+) -> Result<VodList, String> {
+    if let Some(err) = guard_spider_error(site) {
+        return Err(err);
+    }
     let mut params = vec![
         ("ac".to_string(), "list".to_string()),
         ("pg".to_string(), page.to_string()),
@@ -366,7 +383,9 @@ pub async fn search(site: &SiteConfig, keyword: &str) -> Result<VodList, String>
     if !site.searchable {
         return Err("该站点不支持搜索".to_string());
     }
-    if let Some(err) = guard_spider_error(site) { return Err(err); }
+    if let Some(err) = guard_spider_error(site) {
+        return Err(err);
+    }
     let url = build_url(
         &site.api,
         &[

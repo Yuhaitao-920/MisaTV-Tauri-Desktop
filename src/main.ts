@@ -106,6 +106,22 @@ let currentEpisodes: Array<{ name: string; url: string }> = [];
 let listCache: Vod[] = [];
 /** 首页完整数据（未分类过滤），切换分类时本地即时过滤，避免重复联网。 */
 let homeAllList: VodList | null = null;
+/**
+ * 站点分类缓存：上游 homeContent 返回分类，但 categoryContent/翻页响应经常不带 class。
+ * 旧实现用响应里的空 categories 直接覆盖，导致分类条点几下就消失。
+ */
+const homeCategoryCache = new Map<string, VodCategory[]>();
+function homeCacheKey(siteKey: string | null): string {
+  return siteKey ?? '__all_sites__';
+}
+function rememberHomeCategories(siteKey: string | null, categories: VodCategory[] | undefined) {
+  if (!categories?.length) return;
+  homeCategoryCache.set(homeCacheKey(siteKey), categories);
+}
+function currentHomeCategories(list: VodList): VodCategory[] {
+  if (list.categories.length) return list.categories;
+  return homeCategoryCache.get(homeCacheKey(activeSiteKey)) ?? list.categories;
+}
 /** 当前首页选中的站点 key；null 表示全部站点聚合。对齐上游 activeSite。 */
 let activeSiteKey: string | null = (() => {
   try {
@@ -376,10 +392,13 @@ function render() {
 function paintHome(host: HTMLElement, list: VodList, loading = false, activeSiteName?: string) {
   listCache = list.list;
   const siteNames = availableSiteNames();
+  rememberHomeCategories(activeSiteKey, list.categories);
+  const categories = currentHomeCategories(list);
+  const displayList: VodList = { ...list, categories };
 
   if (viewMode === 'immersive') {
     host.innerHTML = renderImmersiveHome(
-      list, activeSiteName ?? '全部站点', activeCategoryId, list.categories, loading,
+      displayList, activeSiteName ?? '全部站点', activeCategoryId, categories, loading,
     );
     bindImmersive(host, {
       openDetail: (id, title) => {
@@ -392,7 +411,7 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
     return;
   }
 
-  host.innerHTML = renderHome(list.list, list.categories, siteNames, {
+  host.innerHTML = renderHome(displayList.list, categories, siteNames, {
     activeSiteName,
     activeCategoryId: activeCategoryId,
     loading,
@@ -515,7 +534,7 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
       const vod = listCache.find((v) => v.id === id) ?? { id, name: title };
       openDetail(id, title, vod);
     },
-    openImport: () => renderImportDialog(() => void renderTab()),
+    openImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
     onSiteManager: () =>
       renderSiteManager(
         activeSiteKey,
@@ -548,7 +567,7 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
               );
             });
         },
-        () => renderImportDialog(() => void renderTab()),
+        () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
       ),
     onCategory: (typeId: string) => {
       // 对齐上游 _loadCategory：切分类即对当前站点重新发 category 请求。
@@ -871,7 +890,7 @@ async function renderTab() {
         siteCount: siteConfigs.length,
         usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
         onFeature: (feature) => openFeatureFromSettings(feature),
-        onImport: () => renderImportDialog(() => void renderTab()),
+        onImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
         onViewMode: () => setViewMode(viewMode === 'phone' ? 'immersive' : 'phone'),
         onTheme: async () => {
           const current = store.state?.theme ?? 'dark';
@@ -973,7 +992,7 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
 
   // 蜘蛛站点的首页/搜索结果通常不带选集，异步补一次 detailContent。
   const key = siteKeyOf(currentVod.source);
-  if (key && !currentVod.playUrl) {
+  if (key && !parseEpisodes(currentVod).length) {
     void fetchDetail(key, currentVod.id, currentVod)
       .then((full) => {
         if (overlay !== 'detail' || currentVod?.id !== full.id) return;

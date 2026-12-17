@@ -15,4 +15,5 @@ pub mod relay;
 pub mod spider;
 pub mod spider_runtime;
 pub mod sync;
+pub mod vod_parse;
 pub mod webdav;
