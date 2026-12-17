@@ -101,6 +101,20 @@ npx tauri dev      # 桌面调试
 
 重新安装后：导入订阅 → 首页原先报 `spider plugin is unavailable` 的加固壳站点应能出今日精选/分类数据；详情/搜索的加固壳取链走内置 JVM；首次加载某站点会解压 JRE + 下载/转换其 JAR，略有等待属正常。日志记录在用户数据目录按天文件。端口 9978 中继被占用（`os error 10048`）是次要提示，不影响站点数据加载，后续单独处理。
 
+## 交付校验（v2.1 JVM 自愈，2026-12-17）
+
+v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换 → unidbg/dynarmic 解包 `wexguard_v8.so` → ping ok → 蜘蛛加载成功 → `homeContent` 返回 17,380 字节、首页 **16 条数据**（此前 0 条）。但日志随后暴露第二个问题：JVM 在首次成功后退出，桥不自愈，后续站点全部报 `写入 stdin 失败: 管道正在被关闭 (os error 232)`。
+
+- 修复（commit `1cb1b56e929b`，run `50073764798` **success**）：对照 Kotlin 桌面版补齐两处遗漏——
+  - `desktop_bridge.rs`：存活标志改为跨线程 `Arc<AtomicBool>`，stdout reader 检测进程退出时置 `false`（Kotlin `SpiderHostBridge.kt:120` 同等逻辑），`call` 写 stdin 失败（os 232）也置 `false` 并统一返回「JVM 进程已退出」。此前 Rust 版只唤醒等待者却没置 `false`，导致 `is_alive()` 永远为真、桥永不重建。
+  - `desktop.rs`：新增 `restart_engine()`（复用已准备 jar_list 重建、Mutex 串行化）+ `is_engine_dead_error()`，`invoke` 与 `load_spider` 的 `__warm__` 均在检测到引擎死亡后自愈重启并重试一次（对齐 Kotlin `AppState::restartEngineBlocking`/`invokeSpiderOnce`）。因 invoke 的 `args[0]` 固定是 ext，重启后无需重新 warm。
+- 产物（artifact `17126816583` 327,816,990 B）：
+  - NSIS `MisaTV-Rust_0.1.0_x64-setup.exe` **148,303,491 B** → MD5 `8f4fb8e6685fde87835846552bd9599f`，SHA256 `cc2f5f1107ee53fefe33e5cba53c41518c96ef85874e52a45810d282c66a366a`
+  - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,437,151 B** → MD5 `39ed2d84f789ab7a493fcbf49524194e`，SHA256 `47b11647461a04570a76d35819e3d6b0185dc7eaa613fae766bd91cfdf04ec44`
+- 随包资源复核：JRE 完整、`shims` 10 / `native` 18 / `d2j` 23 / `maven` 9 jar、`mpv.exe` 123,703,808 B、主程序 17,325,568 B，与 v2 一致。
+- 次要告警（不影响取数）：Windows 无 `chmod` 命令的 stderr 噪声、`GoProxyManager` 资源大小不匹配、`os error 10048` 端口占用；如真机持续异常再单独处理。
+
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
