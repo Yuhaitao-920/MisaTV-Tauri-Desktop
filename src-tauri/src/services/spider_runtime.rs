@@ -157,14 +157,22 @@ async fn load_site<R: Runtime>(
 async fn call<R: Runtime>(
     app: &impl Manager<R>,
     instance_key: &str,
+    ext: &str,
     method: &str,
     args: Vec<String>,
 ) -> Result<String, String> {
+    // Upstream JarSpiderService._callServeHost always calls `args: [ext, ...args]`.
+    // SpiderPool keys instances by (className, ext), so omitting ext here creates
+    // a fresh instance initialized with the episode id instead of the site ext —
+    // hardened spiders then resolve an empty base URL and return 404/empty lists.
+    let mut full_args = Vec::with_capacity(args.len() + 1);
+    full_args.push(ext.to_string());
+    full_args.extend(args);
     let res = app
         .spider()
         .invoke(InvokeArgs {
             method: method.to_string(),
-            args,
+            args: full_args,
             class_name: String::new(),
             instance_key: instance_key.to_string(),
         })
@@ -230,7 +238,7 @@ pub async fn fetch_home<R: Runtime>(
     } else {
         vec!["true".to_string()]
     };
-    let data = call(app, &key, method, args).await?;
+    let data = call(app, &key, &site.ext, method, args).await?;
     parse_vod_list(&data, &site.name, page)
 }
 
@@ -248,6 +256,7 @@ pub async fn search<R: Runtime>(
     let data = call(
         app,
         &key,
+        &site.ext,
         "searchContent",
         vec![keyword.to_string(), "1".to_string()],
     )
@@ -263,7 +272,7 @@ pub async fn detail<R: Runtime>(
     id: &str,
 ) -> Result<VodList, String> {
     let key = load_site(app, site, spider_url).await?;
-    let data = call(app, &key, "detailContent", vec![id.to_string()]).await?;
+    let data = call(app, &key, &site.ext, "detailContent", vec![id.to_string()]).await?;
     // Some hardened sources return a minimal detail object without play fields.
     // Keep a bounded raw sample in the log so the next feedback can identify
     // whether the id is wrong or the source changed its response shape.
@@ -295,6 +304,7 @@ pub async fn play<R: Runtime>(
     let data = call(
         app,
         &key,
+        &site.ext,
         "playerContent",
         vec![flag.to_string(), id.to_string(), vip_flags.join(",")],
     )
