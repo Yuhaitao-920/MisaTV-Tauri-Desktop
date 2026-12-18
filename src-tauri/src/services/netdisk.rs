@@ -447,11 +447,16 @@ async fn custom_poll(config: &NetdiskConfig, state: &str) -> Result<Value, Strin
 }
 
 // ---------------------------------------------------------------------------
-// 夸克 / UC 应用内真扫码（1:1 移植上游 alist_quark_uc_qr_login.go 的 CAS 流程）
+// 夸克 / UC 应用内真扫码（1:1 移植上游 alist_quark_uc_qr_login.go + 其单测协议）
 //
-// 流程：打开夸克首页取 CSRF(ctoken) → 申请 CAS 二维码 token → 本地生成二维码；
-// 轮询票据状态，确认后用一次性 service_ticket 换 __pus/__puus 登录 Cookie。
-// 会话保存在内存表（state = 随机 session id），带过期与轮询节流，不向前端泄露 token。
+// 流程：打开夸克首页取 host-only CSRF(ctoken) → uop.quark.cn 申请 CAS token →
+// 本地生成二维码；轮询票据，确认后用一次性 service_ticket 换 __pus/__puus Cookie。
+// 关键契约（上游单测钉死）：
+//   · 每个 CAS 请求带唯一 UUIDv4 request_id；
+//   · ctoken 只发 pan 域，绝不泄漏到 uop 域；.quark.cn 域 session cookie 才共享；
+//   · exchange 带 X-CSRF-Token: ctoken + session，换回 __puus；
+//   · 补发 __puus 时只带 auth cookie（不含 ctoken）。
+// 会话保存在内存表（state = session id），带过期与轮询节流，不向前端泄露 token。
 // 夸克与 UC 同属阿里 CAS 体系，共用本流程。
 // ---------------------------------------------------------------------------
 
@@ -474,8 +479,10 @@ const CAS_SAVE_WINDOW: Duration = Duration::from_secs(300);
 
 #[derive(Clone)]
 struct QuarkQrSession {
-    /// 只用一个 Cookie 请求头维护会话态（ctoken + 换票下发的 __pus 等）。
-    jar: reqwest::header::HeaderMap,
+    /// `.quark.cn` 域共享 Cookie（session、换票下发的 __pus/__puus 等），会发到所有子域。
+    shared: BTreeMap<String, String>,
+    /// pan.quark.cn 的 host-only CSRF Cookie，只发 pan 域；不进 shared。
+    ctoken: String,
     token: String,
     provider: String,
     expires_at: Instant,
@@ -490,10 +497,26 @@ fn cas_sessions() -> &'static Mutex<HashMap<String, QuarkQrSession>> {
     CAS_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// 不依赖 uuid crate 的会话/请求 ID（对端只要求唯一串，不校验 UUID 格式）。
-fn cas_id() -> String {
-    let n = CAS_SEQ.fetch_add(1, Ordering::Relaxed);
-    format!("{:032x}", (Instant::now().elapsed().as_nanos() as u128) ^ (n as u128 * 0x9E3779B97F4A7C15))
+/// 合法 UUIDv4（版本位=4，变体位=8/9/a/b），不依赖 uuid crate。
+fn cas_uuid_v4() -> String {
+    let n = CAS_SEQ.fetch_add(1, Ordering::Relaxed) as u128;
+    let t = Instant::now().elapsed().as_nanos() as u128;
+    let mut v = t ^ n.wrapping_mul(0x9E3779B97F4A7C15);
+    v ^= v >> 33;
+    v ^= v << 17;
+    v ^= v >> 29;
+    let mut b = v.to_le_bytes();
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+        b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]
+    )
+}
+
+fn cas_session_id() -> String {
+    format!("q{}", cas_uuid_v4())
 }
 
 /// 不跟随重定向的隔离 client（对齐上游 CheckRedirect: ErrUseLastResponse）。
@@ -508,61 +531,50 @@ fn cas_client(keep_alive: bool) -> Result<reqwest::blocking::Client, String> {
     b.build().map_err(|e| e.to_string())
 }
 
-/// Cookie 头 → name=value 映射。
-fn cas_cookie_pairs(jar: &reqwest::header::HeaderMap) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    for line in jar.get_all(COOKIE).iter().filter_map(|v| v.to_str().ok()) {
-        for seg in line.split(';') {
-            if let Some((k, v)) = seg.trim().split_once('=') {
-                out.insert(k.trim().to_string(), v.trim().to_string());
-            }
-        }
-    }
-    out
-}
-
-/// 把响应的 Set-Cookie 合并进 jar（同名覆盖；删除型 Cookie 移除）。
-fn cas_absorb(jar: &mut reqwest::header::HeaderMap, resp: &reqwest::blocking::Response) {
-    let mut pairs = cas_cookie_pairs(jar);
-    for v in resp.headers().get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
-        if let Some(pair) = v.split(';').next() {
-            if let Some((k, val)) = pair.trim().split_once('=') {
-                let lower = v.to_ascii_lowercase();
-                if val.trim().is_empty() || lower.contains("max-age=0") {
-                    pairs.remove(k.trim());
-                } else {
-                    pairs.insert(k.trim().to_string(), val.trim().to_string());
-                }
-            }
-        }
-    }
-    let joined = pairs
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("; ");
-    jar.remove(COOKIE);
-    if !joined.is_empty() {
-        if let Ok(v) = joined.parse() {
-            jar.insert(COOKIE, v);
-        }
-    }
-}
-
-/// 挑出夸克登录态 Cookie，按协议顺序拼成 Cookie 头（对齐 quarkQRAuthHeader）。
-fn cas_auth_header(jar: &reqwest::header::HeaderMap) -> String {
-    let pairs = cas_cookie_pairs(jar);
-    QUARK_AUTH_COOKIES
+fn cas_join(pairs: &BTreeMap<String, String>) -> String {
+    pairs
         .iter()
-        .filter_map(|k| pairs.get(*k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
+        .map(|(k, v)| format!("{k}={v}"))
         .collect::<Vec<_>>()
         .join("; ")
 }
 
+/// 吸收 Set-Cookie：只收 `.quark.cn` 域 Cookie 进 shared；返回本次看到的 host-only ctoken。
+fn cas_absorb(shared: &mut BTreeMap<String, String>, resp: &reqwest::blocking::Response) -> Option<String> {
+    let mut ctoken = None;
+    for v in resp.headers().get_all(SET_COOKIE).iter().filter_map(|v| v.to_str().ok()) {
+        let pair = match v.split(';').next() {
+            Some(p) => p.trim(),
+            None => continue,
+        };
+        let (k, val) = match pair.split_once('=') {
+            Some(kv) => kv,
+            None => continue,
+        };
+        let (k, val) = (k.trim(), val.trim());
+        let lower = v.to_ascii_lowercase();
+        let deleted = val.is_empty() || lower.contains("max-age=0");
+        let has_domain = lower.contains("domain=");
+        if k == "ctoken" && !has_domain {
+            ctoken = if deleted { None } else { Some(val.to_string()) };
+        } else if has_domain && lower.contains("quark.cn") {
+            if deleted {
+                shared.remove(k);
+            } else {
+                shared.insert(k.to_string(), val.to_string());
+            }
+        }
+    }
+    ctoken
+}
+
+/// 构造 CAS 浏览器请求：ua/origin/referer 固定；pan 域附带 ctoken，其它域只带 shared。
 fn cas_req(
     builder: reqwest::blocking::RequestBuilder,
     ua: &str,
-    jar: &reqwest::header::HeaderMap,
+    shared: &BTreeMap<String, String>,
+    ctoken: &str,
+    pan_domain: bool,
 ) -> reqwest::blocking::RequestBuilder {
     let builder = builder
         .header(USER_AGENT, ua)
@@ -570,11 +582,11 @@ fn cas_req(
         .header(REFERER, QUARK_CAS_HOME)
         .header("Accept-Language", "zh-CN,zh;q=0.9")
         .header("Accept", "application/json, text/plain, */*");
-    let cookie = cas_cookie_pairs(jar)
-        .into_iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect::<Vec<_>>()
-        .join("; ");
+    let mut pairs = shared.clone();
+    if pan_domain && !ctoken.is_empty() {
+        pairs.insert("ctoken".to_string(), ctoken.to_string());
+    }
+    let cookie = cas_join(&pairs);
     if cookie.is_empty() {
         builder
     } else {
@@ -582,40 +594,45 @@ fn cas_req(
     }
 }
 
-fn cas_ctoken(jar: &reqwest::header::HeaderMap) -> String {
-    cas_cookie_pairs(jar)
-        .get("ctoken")
-        .cloned()
-        .unwrap_or_default()
+/// 挑出登录态 Cookie，按协议顺序拼成 Cookie 头（对齐 quarkQRAuthHeader）。
+fn cas_auth_header(shared: &BTreeMap<String, String>, ctoken: &str) -> String {
+    let mut pairs = shared.clone();
+    if !ctoken.is_empty() {
+        pairs.insert("ctoken".to_string(), ctoken.to_string());
+    }
+    QUARK_AUTH_COOKIES
+        .iter()
+        .filter_map(|k| pairs.get(*k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// 申请夸克/UC CAS 二维码。
 fn quark_cas_start(provider: &str) -> Result<QrSession, String> {
     let client = cas_client(true)?;
-    let mut jar = reqwest::header::HeaderMap::new();
+    let mut shared: BTreeMap<String, String> = BTreeMap::new();
 
-    // 1) 打开首页取 ctoken。
-    let home = cas_req(client.get(QUARK_CAS_HOME), QUARK_CAS_UA, &jar)
+    // 1) 打开首页取 host-only ctoken（只发 pan 域）。
+    let home = cas_req(client.get(QUARK_CAS_HOME), QUARK_CAS_UA, &shared, "", true)
         .send()
         .map_err(|e| format!("打开夸克首页失败: {e}"))?;
-    cas_absorb(&mut jar, &home);
-    let ctoken = cas_ctoken(&jar);
+    let ctoken = cas_absorb(&mut shared, &home).unwrap_or_default();
 
-    // 2) 申请 CAS token。
+    // 2) 申请 CAS token（uop 域：不带 ctoken）。
     let query = format!(
         "client_id={QUARK_CAS_CLIENT_ID}&v=1.2&request_id={}",
-        cas_id()
+        cas_uuid_v4()
     );
-    let mut builder = cas_req(
+    let resp = cas_req(
         client.get(format!("{QUARK_CAS_TOKEN_URL}?{query}")),
         QUARK_CAS_UA,
-        &jar,
-    );
-    if !ctoken.is_empty() {
-        builder = builder.header("X-CSRF-Token", &ctoken);
-    }
-    let resp = builder.send().map_err(|e| format!("获取夸克二维码失败: {e}"))?;
-    cas_absorb(&mut jar, &resp);
+        &shared,
+        &ctoken,
+        false,
+    )
+    .send()
+    .map_err(|e| format!("获取夸克二维码失败: {e}"))?;
+    cas_absorb(&mut shared, &resp);
     let body: Value = resp.json().map_err(|e| format!("夸克二维码响应无效: {e}"))?;
     if body["status"].as_i64() != Some(2000000) {
         return Err(format!("夸克二维码申请失败（状态 {}）", body["status"]));
@@ -634,9 +651,10 @@ fn quark_cas_start(provider: &str) -> Result<QrSession, String> {
     );
     let scan_url = format!("{QUARK_CAS_SCAN_URL}?{scan_query}");
     let now = Instant::now();
-    let state = format!("q{}", cas_id());
+    let state = cas_session_id();
     let session = QuarkQrSession {
-        jar,
+        shared,
+        ctoken,
         token,
         provider: provider.to_string(),
         expires_at: now + CAS_DURATION,
@@ -663,18 +681,24 @@ fn quark_cas_start(provider: &str) -> Result<QrSession, String> {
 }
 
 /// 用一次性票据换取登录 Cookie；必要时补发 __puus。
-fn cas_exchange(client: &reqwest::blocking::Client, jar: &mut reqwest::header::HeaderMap, ticket: &str) -> Result<String, String> {
-    let ctoken = cas_ctoken(jar);
+fn cas_exchange(
+    client: &reqwest::blocking::Client,
+    shared: &mut BTreeMap<String, String>,
+    ctoken: &str,
+    ticket: &str,
+) -> Result<String, String> {
     let mut builder = cas_req(
         client.get(format!("{QUARK_CAS_EXCHANGE_URL}?st={ticket}&lw=scan")),
         QUARK_CAS_UA,
-        jar,
+        shared,
+        ctoken,
+        true,
     );
     if !ctoken.is_empty() {
-        builder = builder.header("X-CSRF-Token", &ctoken);
+        builder = builder.header("X-CSRF-Token", ctoken);
     }
     let resp = builder.send().map_err(|e| format!("换取登录凭证失败: {e}"))?;
-    cas_absorb(jar, &resp);
+    cas_absorb(shared, &resp);
     let body: Value = resp.json().unwrap_or(Value::Null);
     if body["success"].as_bool() != Some(true) {
         return if body["code"].as_str() == Some("AUTH_ERROR:50051") {
@@ -683,8 +707,9 @@ fn cas_exchange(client: &reqwest::blocking::Client, jar: &mut reqwest::header::H
             Err("夸克拒绝签发登录凭证，请刷新二维码".into())
         };
     }
-    let mut auth = cas_auth_header(jar);
-    // Web 票据可能只发 __pus：调固定接口补发 __puus（对齐 completeQuarkQRCookies）。
+    let mut auth = cas_auth_header(shared, ctoken);
+    // Web 票据可能只发 __pus：调固定接口补发 __puus（对齐 completeQuarkQRCookies：
+    // 只带 auth cookie，不带 ctoken，Referer=pan.quark.cn）。
     if !auth.contains("__puus") && auth.contains("__pus") {
         for (url, query, ua) in [
             (QUARK_CAS_CONFIG_URL, "pr=ucpro&fr=pc", QUARK_LIST_UA),
@@ -694,11 +719,14 @@ fn cas_exchange(client: &reqwest::blocking::Client, jar: &mut reqwest::header::H
                 QUARK_CAS_UA,
             ),
         ] {
-            let rb = cas_req(client.get(format!("{url}?{query}")), ua, jar)
+            let rb = client
+                .get(format!("{url}?{query}"))
+                .header(USER_AGENT, ua)
+                .header(REFERER, QUARK_CAS_HOME)
                 .header(COOKIE, &auth);
             if let Ok(r) = rb.send() {
-                cas_absorb(jar, &r);
-                auth = cas_auth_header(jar);
+                cas_absorb(shared, &r);
+                auth = cas_auth_header(shared, ctoken);
             }
             if auth.contains("__puus") {
                 break;
@@ -725,22 +753,17 @@ fn quark_cas_poll(state: &str) -> Result<Value, String> {
         let map = cas_sessions().lock().map_err(|_| "会话锁被占用".to_string())?;
         match map.get(state) {
             Some(s) => (
-                s.token.clone(),
-                s.jar.clone(),
-                s.provider.clone(),
-                s.next_poll,
-                s.expires_at,
-                s.cookie.clone(),
+                s.shared.clone(), s.ctoken.clone(), s.token.clone(), s.provider.clone(),
+                s.next_poll, s.expires_at, s.cookie.clone(),
             ),
             None => return Ok(json!({ "status": "EXPIRED", "tip": "二维码已失效，请刷新" })),
         }
     };
-    let (token, jar, provider, next_poll, expires_at, saved_cookie) = snapshot;
+    let (shared, ctoken, token, provider, next_poll, expires_at, saved_cookie) = snapshot;
     let now = Instant::now();
     if !saved_cookie.is_empty() && now < expires_at {
         return Ok(json!({
-            "status": "CONFIRMED",
-            "tip": "登录成功",
+            "status": "CONFIRMED", "tip": "登录成功",
             "account": quark_account(&provider, &saved_cookie),
         }));
     }
@@ -757,12 +780,15 @@ fn quark_cas_poll(state: &str) -> Result<Value, String> {
     let client = cas_client(true)?;
     let query = format!(
         "client_id={QUARK_CAS_CLIENT_ID}&v=1.2&request_id={}&token={token}",
-        cas_id()
+        cas_uuid_v4()
     );
+    // ticket 请求（uop 域）：带 shared session，不带 ctoken。
     let resp = cas_req(
         client.get(format!("{QUARK_CAS_TICKET_URL}?{query}")),
         QUARK_CAS_UA,
-        &jar,
+        &shared,
+        &ctoken,
+        false,
     )
     .send()
     .map_err(|e| format!("查询夸克登录状态失败: {e}"))?;
@@ -789,10 +815,9 @@ fn quark_cas_poll(state: &str) -> Result<Value, String> {
             if ticket.is_empty() {
                 return Err("夸克登录查询未返回票据，请刷新二维码".into());
             }
-            // 一次性票据：用独立连接换取 Cookie，防连接复用重放。
+            // 一次性票据：独立连接换取 Cookie，防连接复用重放。
             let exchange_client = cas_client(false)?;
-            let mut exchange_jar = jar.clone();
-            let cookie = cas_exchange(&exchange_client, &mut exchange_jar, ticket)?;
+            let cookie = cas_exchange(&exchange_client, &mut shared.clone(), &ctoken, ticket)?;
             if let Ok(mut map) = cas_sessions().lock() {
                 if let Some(s) = map.get_mut(state) {
                     s.cookie = cookie.clone();
@@ -800,8 +825,7 @@ fn quark_cas_poll(state: &str) -> Result<Value, String> {
                 }
             }
             Ok(json!({
-                "status": "CONFIRMED",
-                "tip": "登录成功",
+                "status": "CONFIRMED", "tip": "登录成功",
                 "account": quark_account(&provider, &cookie),
             }))
         }
@@ -830,6 +854,7 @@ pub async fn poll(config: &NetdiskConfig, state: &str) -> Result<Value, String> 
         _ => custom_poll(config, state).await,
     }
 }
+
 
 // ---------------------------------------------------------------------------
 // 免转存取链：夸克 / UC（只做直链，不转存、不建任务）
