@@ -43,15 +43,26 @@ static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 /// `recv_timeout` 等待——即使 mpv 永不响应，也必然在超时后返回并释放锁。
 const IPC_TIMEOUT: Duration = Duration::from_secs(4);
 
+#[cfg(windows)]
+type IpWriter = DuplexPipeStream<pipe_mode::Bytes>;
+#[cfg(not(windows))]
+type IpWriter = std::os::unix::net::UnixStream;
+
+/// 交给写线程的一项任务：写入一行 JSON，并把结果回送给 command()。
+struct WriteJob {
+    line: String,
+    ack: mpsc::Sender<std::io::Result<()>>,
+}
+
 /// 一条已建立的 mpv IPC 会话。
 pub struct MpvSession {
     #[allow(dead_code)]
     child: Child,
     pipe_name: String,
-    #[cfg(windows)]
-    writer: DuplexPipeStream<pipe_mode::Bytes>,
-    #[cfg(not(windows))]
-    writer: std::os::unix::net::UnixStream,
+    /// 写端在独立线程：command() 把整行交给它，并用 recv_timeout 等写结果。
+    /// 这样 write_all 即使因 mpv 不读管道而阻塞，command() 也会在 4s 内超时返回，
+    /// 不会再出现「读有超时、写无超时」的半吊子保护。
+    writer_tx: mpsc::Sender<WriteJob>,
     /// reader 线程把所有解析好的 JSON 消息推到这里；command 按 request_id 匹配。
     rx: Receiver<Value>,
 }
@@ -170,12 +181,22 @@ impl MpvSession {
         };
 
         // 写句柄与读句柄分离：原 stream 交给 reader 线程持续阻塞读，
-        // 克隆出的写句柄留给 command() 发送命令。这样 command 线程永远不会
-        // 卡在 read_line 上，可以用 recv_timeout 实现真正的硬超时。
-        #[cfg(windows)]
-        let writer: DuplexPipeStream<pipe_mode::Bytes> = stream.try_clone().map_err(Error::Io)?;
-        #[cfg(not(windows))]
-        let writer = stream.try_clone().map_err(Error::Io)?;
+        // 克隆出的写句柄交给独立的 writer 线程。command() 只与两条 channel 打交道，
+        // 读、写两侧都用 recv_timeout 硬超时——读写任何一侧阻塞都不会挂死调用线程。
+        let writer: IpWriter = stream.try_clone().map_err(Error::Io)?;
+        let (writer_tx, writer_rx) = mpsc::channel::<WriteJob>();
+        std::thread::spawn(move || {
+            let mut writer = writer;
+            while let Ok(job) = writer_rx.recv() {
+                let r = writer
+                    .write_all(job.line.as_bytes())
+                    .and_then(|_| writer.write_all(b"\n"))
+                    .and_then(|_| writer.flush());
+                if job.ack.send(r).is_err() {
+                    break; // command() 已超时放弃，写线程无意义，退出
+                }
+            }
+        });
 
         let (tx, rx) = mpsc::channel::<Value>();
         let reader_name = pipe_name.clone();
@@ -206,7 +227,7 @@ impl MpvSession {
         Ok(MpvSession {
             child,
             pipe_name,
-            writer,
+            writer_tx,
             rx,
         })
     }
@@ -234,9 +255,23 @@ impl MpvSession {
         let req = json!({ "command": params, "request_id": id });
 
         let line = serde_json::to_string(&req).map_err(|_| Error::Ipc("serialize".into()))?;
-        self.writer.write_all(line.as_bytes()).map_err(Error::Io)?;
-        self.writer.write_all(b"\n").map_err(Error::Io)?;
-        self.writer.flush().map_err(Error::Io)?;
+        // 写也走独立线程 + 硬超时：mpv 不读管道时 write_all 会永久阻塞，
+        // 旧代码只给读加超时，写仍卡死主线程 → create/loadFile 永不返回。
+        let (ack_tx, ack_rx) = mpsc::channel::<std::io::Result<()>>();
+        self.writer_tx
+            .send(WriteJob {
+                line: line.clone(),
+                ack: ack_tx,
+            })
+            .map_err(|_| Error::Ipc("writer thread gone".into()))?;
+        match ack_rx.recv_timeout(IPC_TIMEOUT) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(Error::Io(e)),
+            Err(_) => {
+                log::warn!("[Mpv] IPC 写超时 id={} cmd={} —— mpv 未读管道", id, line);
+                return Err(Error::Ipc("write timeout".into()));
+            }
+        }
 
         let deadline = Instant::now() + IPC_TIMEOUT;
         loop {

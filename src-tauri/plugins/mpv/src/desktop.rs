@@ -153,24 +153,30 @@ impl<R: Runtime> Mpv<R> {
         }
 
         *guard = Some(session);
-        // 【2026-12-19 黑屏根因】必须先释放 session 锁再调用 sync_video_rect()：
-        // 该函数内部会再次 self.session.lock()，而 std::sync::Mutex 不可重入。
-        // 旧代码在持有 guard 的情况下直接调用 → create() 100% 自死锁，Rust 日志
-        // 停在 `create: window-id=...`，Tauri command 永不返回，前端 loadFile 从未
-        // 执行，mpv 子窗口空白透出桌面（截图的“视频区透出文件管理器”）。
+        // 【2026-12-19 黑屏根因 ①】必须先释放 session 锁：sync_video_rect() 内部
+        // 会再次 self.session.lock()，而 std::sync::Mutex 不可重入，持锁调用必死锁。
         drop(guard);
-        log::info!("[Mpv] create: session 锁已释放，准备 syncVideoRect");
-        #[cfg(windows)]
-        let _ = self.sync_video_rect();
+        // 【黑屏根因 ②】create 里不再调用 sync_video_rect()：它内部还要再发一次
+        // IPC 查 window-id，而 IPC 写管道没有超时；mpv 刚启动时偶发不读管道会让
+        // create command 再次永久挂起（v2.19 现场：日志停在“准备 syncVideoRect”）。
+        // window-id 已在上面取到并缓存，窗口层级交给前端显式的 syncVideo 命令完成。
+        log::info!("[Mpv] create: session 锁已释放，窗口层级由前端 syncVideo 同步");
         Ok(())
     }
 
     /// 把 mpv 视频子窗口调整到主窗口客户区大小，并压到 WebView2 之下。
     /// 透明 WebView2 负责绘制控制栏，视频从下层透出，二者共用一个窗口。
+    ///
+    /// 【2026-12-19】不再在此发 IPC 查 window-id。原因：IPC 写管道无超时，mpv
+    /// 偶发不读管道时本函数会永久挂起（v2.19 黑屏第二根因）。改用 create() 时
+    /// 已缓存的 window-id；loadFile / 切集导致 VO 重建、子窗口 HWND 变化时，
+    /// 由 Windows 的 `IsWindow` 检测失效，前端下一次 syncVideo 前先调
+    /// `refresh_video_hwnd` 用一次带超时的 IPC 刷新（见下）。
     #[cfg(windows)]
     pub fn sync_video_rect(&self) -> Result<()> {
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            SetWindowPos, HWND_BOTTOM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+            IsWindow, SetWindowPos, HWND_BOTTOM, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOOWNERZORDER,
         };
 
         let window = self
@@ -179,36 +185,21 @@ impl<R: Runtime> Mpv<R> {
             .ok_or_else(|| Error::Ipc("main window not found".into()))?;
         let main_hwnd = window.hwnd().ok().map(|h| h.0 as isize).unwrap_or(0);
 
-        // 每次都向 mpv 重新取 window-id：loadFile / 切集时 VO 可能重建子窗口，
-        // 缓存旧 HWND 会把 SetWindowPos 打到已销毁的窗口上。
-        let fresh_id = {
-            let mut guard = self
-                .session
-                .lock()
-                .map_err(|_| Error::Ipc("lock poisoned".into()))?;
-            match guard.as_mut() {
-                Some(s) => s.get_property_i64("window-id").unwrap_or(0),
-                None => 0,
-            }
-        };
-        if fresh_id > 0 {
-            *self
-                .video_hwnd
-                .lock()
-                .map_err(|_| Error::Ipc("lock poisoned".into()))? = Some(fresh_id as isize);
-        }
-
         let hwnd = *self
             .video_hwnd
             .lock()
             .map_err(|_| Error::Ipc("lock poisoned".into()))?;
         log::info!(
-            "[Mpv] syncVideoRect fresh_id={} hwnd={:?} main_hwnd={}",
-            fresh_id,
+            "[Mpv] syncVideoRect hwnd={:?} main_hwnd={}（用缓存 window-id，不发 IPC）",
             hwnd,
             main_hwnd
         );
         let Some(hwnd) = hwnd else { return Ok(()) };
+        // 缓存的 HWND 若已随 VO 重建销毁，跳过，避免把 SetWindowPos 打到无效窗口。
+        if unsafe { IsWindow(hwnd as *mut std::ffi::c_void) } == 0 {
+            log::info!("[Mpv] syncVideoRect: 缓存 HWND 已失效，等待 refresh_video_hwnd 刷新");
+            return Ok(());
+        }
         // mpv 返回的若就是主窗口本身，绝不能把它压到桌面 z-order 最底层。
         if main_hwnd != 0 && hwnd == main_hwnd {
             log::info!("[Mpv] syncVideoRect: hwnd==main_hwnd，跳过 SetWindowPos（--wid 模式视频画在主窗口内）");
@@ -271,6 +262,16 @@ impl<R: Runtime> Mpv<R> {
             );
             s.command(json!(["loadfile", payload.url, "replace"]))?;
             log::info!("[Mpv] load_file: loadfile 命令返回");
+            // VO 在 loadfile 后可能重建子窗口、HWND 变化：刷新缓存 window-id。
+            // 此 IPC 走 command()（4s 超时），绝不会像 create 里的第二次 IPC 那样
+            // 无超时挂死；失败则保留 create 时的缓存，syncVideo 的 IsWindow 会兜底。
+            #[cfg(windows)]
+            if let Ok(id) = s.get_property_i64("window-id") {
+                if id > 0 {
+                    *self.video_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = Some(id as isize);
+                    log::info!("[Mpv] load_file: 刷新 window-id={}", id);
+                }
+            }
             Ok(())
         })
     }
