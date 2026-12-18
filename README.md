@@ -250,8 +250,14 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - 下载器通过 `runtime://download` 事件推进度；前端 `main.ts` 新增浮动进度条（`src/styles.css` 的 `.rtdl`），失败给出 toast 提示。
   - 旧包/自定义构建仍兼容：若 `resource_dir()` 存在随包 mpv.exe / jvm 资源，直接释放不下载；也保留 `MISATV_MPV`、PATH、常见安装目录回退。
   - CI `build-desktop.yml` 新增两步：`Pack runtime bundles`（压缩 jvm 目录成 `runtime-jvm.zip`）与 `Publish runtime assets to GitHub Release runtime-v1`（`gh release create/upload --clobber`，上传 mpv.exe + runtime-jvm.zip）。Release 单文件上限 2GiB，118MB mpv.exe 可直接上传。
-- **验收口径**：安装包从 313MB（便携 ZIP）/ 171MB（MSI）降到约 50MB；首次播放需联网下载约 118MB，首次加固壳站点需下载约 200MB（之后缓存在 `%APPDATA%\com.misatv.rust\`）。
-- **本地校验**：`cargo check --offline`（移除随包资源后本地编译链反而打通）= 0 错；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。云端 Windows/MSVC 完整编译与产物体积以提交后的 Actions run 为准，待回填。
+- **验收口径**：安装包从 313MB（便携 ZIP）/ 171MB（MSI）降到个位数 MB；首次播放需联网下载约 118MB，首次加固壳站点需下载约 121MB（之后缓存在 `%APPDATA%\com.misatv.rust\`）。
+- **本地校验**：`cargo check --offline`（移除随包资源后本地编译链反而打通）= 0 错；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
+- **云端校验**（commit `aaee02f`，桌面 run `50209133204` **success**）：
+  - 便携包 artifact `17188151539` `misatv-tauri-desktop-portable` **10,270,024 B**（9.79 MB）——较 v2.5 的 312.94MB 降 **96.9%**
+  - MSI artifact `17187138430` `misatv-tauri-desktop-msi` **6,005,172 B**（5.73 MB）——较 v2.5 的 171.26MB 降 **96.6%**
+  - Release [`runtime-v1`](https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/runtime-v1) 资产：`mpv.exe` **123,703,808 B**（与客户端校验常量精确一致）、`runtime-jvm.zip` **126,376,733 B**（解压得到 `jre/`、`shims/` 10 jar、`native/` 18 jar、`d2j/` 23 jar、`maven/` 9 jar，落盘布局与 `is_ready()` 检查一致）。
+  - `gh release create/upload --clobber` 首次运行已成功创建 release 并上传两个资产；客户端下载走 ghfast.top → gh-proxy.com → 直连，进度经 `runtime://download` 事件推送到浮动进度条。
+- **待真机验证**：首次播放触发 mpv 下载、首次加固壳站点触发 jvm 下载后能否正常播放/取链；下载失败时的镜像回退与进度条显示。后续如发现某镜像不可用，改 `fetch.rs` 的 `mirror_urls()` 顺序即可。
 
 ### 另一台电脑如何更新
 
