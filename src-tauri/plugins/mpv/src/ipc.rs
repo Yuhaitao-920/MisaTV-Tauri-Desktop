@@ -8,7 +8,10 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
     time::{Duration, Instant},
 };
 
@@ -17,12 +20,28 @@ use serde_json::{json, Value};
 use crate::{Error, Result};
 
 #[cfg(windows)]
-use interprocess::os::windows::named_pipe::{pipe_mode, DuplexPipeStream};
+use interprocess::{
+    os::windows::named_pipe::{pipe_mode, DuplexPipeStream},
+    TryClone,
+};
 
 static REQ_ID: AtomicU64 = AtomicU64::new(1);
 /// 每次新建 mpv 会话都换一条管道：旧会话被 kill 后命名管道可能短暂残留，
 /// 复用 `pid` 当管道名会让新 mpv 连到旧进程，画面黑屏且进度永远 0:00。
 static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// IPC 单条命令的硬超时。
+///
+/// 关键（2026-12-18 卡死复盘）：旧实现在**当前线程**用 `read_line()` 阻塞读，
+/// 循环顶部的 deadline 检查只有在读到一行后才会再次执行；mpv 加载失效
+/// `/chunk` 流卡住时不回任何字节，`read_line()` 永久阻塞，6 秒超时形同虚设。
+/// 更糟的是此时 `command()` 持有 `session` 的 Mutex，前端看门狗换源调用的
+/// `destroy()` 也要拿同一把锁 → 整个播放器死锁，只能强杀进程。
+///
+/// `interprocess` 2.2.2 的命名管道没有 `set_read_timeout`，因此改为：
+/// 读端在**独立线程**持续阻塞读并把 JSON 推入 channel，命令线程用
+/// `recv_timeout` 等待——即使 mpv 永不响应，也必然在超时后返回并释放锁。
+const IPC_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// 一条已建立的 mpv IPC 会话。
 pub struct MpvSession {
@@ -30,9 +49,11 @@ pub struct MpvSession {
     child: Child,
     pipe_name: String,
     #[cfg(windows)]
-    reader: BufReader<DuplexPipeStream<pipe_mode::Bytes>>,
+    writer: DuplexPipeStream<pipe_mode::Bytes>,
     #[cfg(not(windows))]
-    reader: BufReader<std::os::unix::net::UnixStream>,
+    writer: std::os::unix::net::UnixStream,
+    /// reader 线程把所有解析好的 JSON 消息推到这里；command 按 request_id 匹配。
+    rx: Receiver<Value>,
 }
 
 impl MpvSession {
@@ -93,14 +114,11 @@ impl MpvSession {
         }
 
         // 对齐 Kotlin 桌面版 DesktopPlayer.play()：mpv 输出不再静默丢弃。
-        // 卡死时（demuxer 读不出索引 / 取流被 reset）必须能从运行日志看到 mpv 的真实报错，
-        // 否则日志里只有 resolve_play 成功、没有任何播放器信息，无法定位。
-        // 用管道接住 stdout/stderr，各起一个守护线程把前 120 行写进运行日志；
-        // 行读完后循环自然结束，不阻塞 mpv 退出。
+        // 卡死时（demuxer 读不出索引 / 取流被 reset）必须能从运行日志看到 mpv 的真实报错。
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| Error::Io(e))?;
+        let mut child = cmd.spawn().map_err(Error::Io)?;
         if let Some(out) = child.stdout.take() {
             std::thread::spawn(move || {
                 let mut n = 0usize;
@@ -136,15 +154,9 @@ impl MpvSession {
 
         // 连接命名管道：mpv 启动到建管道有短暂延迟，轮询等待最多 8 秒。
         let deadline = Instant::now() + Duration::from_secs(8);
-        loop {
+        let stream = loop {
             match connect_pipe(&pipe_name) {
-                Ok(stream) => {
-                    return Ok(MpvSession {
-                        child,
-                        pipe_name,
-                        reader: BufReader::new(stream),
-                    })
-                }
+                Ok(s) => break s,
                 Err(_) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(120))
                 }
@@ -155,12 +167,52 @@ impl MpvSession {
                     return Err(e);
                 }
             }
-        }
+        };
+
+        // 写句柄与读句柄分离：原 stream 交给 reader 线程持续阻塞读，
+        // 克隆出的写句柄留给 command() 发送命令。这样 command 线程永远不会
+        // 卡在 read_line 上，可以用 recv_timeout 实现真正的硬超时。
+        #[cfg(windows)]
+        let writer: DuplexPipeStream<pipe_mode::Bytes> = stream.try_clone().map_err(Error::Io)?;
+        #[cfg(not(windows))]
+        let writer = stream.try_clone().map_err(Error::Io)?;
+
+        let (tx, rx) = mpsc::channel::<Value>();
+        let reader_name = pipe_name.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stream);
+            loop {
+                let mut buf = String::new();
+                match reader.read_line(&mut buf) {
+                    Ok(0) => {
+                        log::info!("[Mpv] IPC reader 结束(EOF) {}", reader_name);
+                        break;
+                    }
+                    Ok(_) => {
+                        if let Ok(v) = serde_json::from_str::<Value>(buf.trim()) {
+                            if tx.send(v).is_err() {
+                                break; // 接收端已丢弃会话
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("[Mpv] IPC reader 读错误 {}: {}", reader_name, e);
+                        break;
+                    }
+                }
+            }
+        });
+
+        Ok(MpvSession {
+            child,
+            pipe_name,
+            writer,
+            rx,
+        })
     }
 
     /// 同步终止 mpv：绝不能只发 `quit` 后把 Child 丢掉。
-    /// 卡死时 `quit` 这条 IPC 本身会等 6 秒超时，旧的 destroy/create 随后
-    /// 立即新建同管道名会话，就会连到尚未退出的旧 mpv —— 表现为黑屏 0:00。
+    /// 直接 kill + wait，不依赖 IPC，因此即使 mpv 卡在取流也能立即回收。
     pub fn terminate(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
@@ -174,44 +226,55 @@ impl MpvSession {
 
     /// 发送一条 JSON IPC 命令并返回 `data` 字段（若有）。
     /// `params` 是完整的 mpv 命令数组，如 `["loadfile", url, "replace"]`。
+    ///
+    /// 读端在独立线程，这里只用 `recv_timeout` 等待；超时立即返回 Err 并
+    /// 释放外层 session 锁，避免卡死时把 destroy/create 一起拖进死锁。
     pub fn command(&mut self, params: Value) -> Result<Option<Value>> {
         let id = REQ_ID.fetch_add(1, Ordering::Relaxed);
         let req = json!({ "command": params, "request_id": id });
 
         let line = serde_json::to_string(&req).map_err(|_| Error::Ipc("serialize".into()))?;
-        // 通过 reader 底层的可写句柄发送（BufReader 不实现 Write，用 get_mut）。
-        self.reader
-            .get_mut()
-            .write_all(line.as_bytes())
-            .map_err(Error::Io)?;
-        self.reader.get_mut().write_all(b"\n").map_err(Error::Io)?;
+        self.writer.write_all(line.as_bytes()).map_err(Error::Io)?;
+        self.writer.write_all(b"\n").map_err(Error::Io)?;
+        self.writer.flush().map_err(Error::Io)?;
 
-        // 读响应：跳过事件消息，按 request_id 匹配。
-        let deadline = Instant::now() + Duration::from_secs(6);
+        let deadline = Instant::now() + IPC_TIMEOUT;
         loop {
-            if Instant::now() > deadline {
+            let remain = deadline.saturating_duration_since(Instant::now());
+            if remain.is_zero() {
+                log::warn!(
+                    "[Mpv] IPC 命令超时 id={} cmd={} —— mpv 未响应，交由看门狗换源",
+                    id,
+                    line
+                );
                 return Err(Error::Ipc("timeout".into()));
             }
-            let mut buf = String::new();
-            let n = self.reader.read_line(&mut buf).map_err(|e| Error::Io(e))?;
-            if n == 0 {
-                return Err(Error::Ipc("eof".into()));
-            }
-            let v: Value = match serde_json::from_str(buf.trim()) {
-                Ok(v) => v,
-                Err(_) => continue, // 非 JSON 日志行，忽略
-            };
-            if v.get("error").and_then(|e| e.as_str()) == Some("event") {
-                continue;
-            }
-            if v.get("request_id").and_then(|x| x.as_u64()) == Some(id) {
-                let err = v.get("error").and_then(|e| e.as_str()).unwrap_or("success");
-                if err != "success" {
-                    return Err(Error::Ipc(err.to_string()));
+            match self.rx.recv_timeout(remain) {
+                Ok(v) => {
+                    if v.get("error").and_then(|e| e.as_str()) == Some("event") {
+                        continue;
+                    }
+                    if v.get("request_id").and_then(|x| x.as_u64()) == Some(id) {
+                        let err = v.get("error").and_then(|e| e.as_str()).unwrap_or("success");
+                        if err != "success" {
+                            return Err(Error::Ipc(err.to_string()));
+                        }
+                        return Ok(v.get("data").cloned());
+                    }
+                    // 其它 request_id 的响应（并发命令）——单会话串行调用时不应出现，忽略。
                 }
-                return Ok(v.get("data").cloned());
+                Err(RecvTimeoutError::Timeout) => {
+                    log::warn!(
+                        "[Mpv] IPC 命令超时 id={} cmd={} —— mpv 未响应，交由看门狗换源",
+                        id,
+                        line
+                    );
+                    return Err(Error::Ipc("timeout".into()));
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Error::Ipc("eof".into()));
+                }
             }
-            // 其它 request_id 的响应（并发命令）——单会话串行调用时不应出现，忽略。
         }
     }
 

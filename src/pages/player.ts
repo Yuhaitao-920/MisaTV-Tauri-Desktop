@@ -259,9 +259,17 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 卡死看门狗：夸克 /chunk 流偶发 demuxer 读不出索引，time-pos 一直 0。
   // 对齐上游「读不出索引→换源重取」：真正有效的是重新 resolve_play 拿一条新 chunk
   // 会话（见 main.ts 的 onReload），而不是把同一个失效地址 loadFile 回同一会话。
-  // 最多重取一次，避免死循环；watchdogFired 防止换源重渲染后旧定时器再次触发。
+  //
+  // 2026-12-18 复盘改进：
+  //  - 旧判据只看 `lastPos < 0.2`，若 mpv 读到一点索引把 time-pos 停在 0.3~几秒
+  //    就再不动（界面仍 0:00/0:00），看门狗误判「在播放」永不换源。改为「进度
+  //    停滞时长」判据：只要 time-pos 长时间没有任何推进就视为卡死。
+  //  - `lastProgressAt` 只在 time-pos 明确前进时刷新；暂停态由 tick 单独跳过。
+  //  - 允许有限次换源（最多 3 次），避免第一条新 chunk 又失效时彻底卡死。
   let watchdogStart = 0;
-  let watchdogRetried = false;
+  let lastProgressAt = 0;
+  let watchdogRetries = 0;
+  const WATCHDOG_MAX_RETRIES = 3;
   let watchdogFired = false;
   const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
 
@@ -583,7 +591,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       duration = st.duration || 0;
       if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
       if (progressRow.style.display === 'none') return; // 直播不更新进度轴
-      if (st.timePos > 0) lastPos = st.timePos;
+      // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
+      if (st.timePos > lastPos + 0.05) {
+        lastPos = st.timePos;
+        lastProgressAt = Date.now();
+      } else if (st.timePos > 0 && lastPos <= 0) {
+        // 首帧从 0 跳到某个小值也算前进（避免 0→0.3 被 +0.05 判定漏掉时误报）。
+        lastPos = st.timePos;
+        lastProgressAt = Date.now();
+      }
       if (playing) {
         playing = !st.paused;
         setPlayingIcon();
@@ -613,24 +629,39 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const poll = window.setInterval(() => void tick(), 1000);
 
   // 独立卡死看门狗：不调用任何 IPC，只看 tick 回填的进度缓存。
-  // 关键：mpv 卡死时 getState 内多条串行 IPC 命令会各等 6 秒超时，若把看门狗
-  // 写在 tick() 里就永远执行不到——这正是日志里只能靠手动重启恢复的原因。
-  // 起播后 8 秒进度仍为 0 → 换源重取（对齐上游「读不出索引→换源重取」）。
+  // 关键：mpv 卡死时 getState 内多条串行 IPC 命令旧版会阻塞 6 秒且持锁不释放，
+  // 若把看门狗写在 tick() 里就永远执行不到——这正是日志里只能靠手动重启的原因。
+  // Rust IPC 已改为读线程 + recv_timeout 真超时，不会再持锁死锁；这里再以
+  // 「进度停滞时长」为判据：起播宽限 8 秒后，只要 time-pos 连续 8 秒没有前进
+  // （无论停在 0 还是 0.x），就换源重取。
   const watchdogTimer = window.setInterval(() => {
-    if (watchdogRetried || watchdogFired || !started || watchdogStart <= 0) return;
-    if (lastPos >= 0.2 || Date.now() - watchdogStart < 8000) return;
-    watchdogRetried = true;
+    if (watchdogFired || !started || watchdogStart <= 0) return;
+    if (watchdogRetries >= WATCHDOG_MAX_RETRIES) return;
+    // 起播宽限期：给 demuxer 读索引的时间。
+    if (Date.now() - watchdogStart < 8000) return;
+    // 进度仍在推进 → 正常播放，重置停滞基准后返回。
+    if (Date.now() - lastProgressAt < 8000) return;
+
+    watchdogRetries += 1;
+    console.warn(`[Player] 取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES}，换源重取`, {
+      lastPos,
+      duration,
+    });
     if (ctx.onReload) {
+      // 换源会让上层重新渲染播放器，本实例即将销毁；置 fired 防止旧定时器再触发。
       watchdogFired = true;
       toast('取流卡住，正在换源重取…');
       ctx.onReload();
     } else {
-      // 无上层回调时的兜底：重建 mpv 会话再载入，仍然失败则交给用户。
+      // 无上层回调时的兜底：重建 mpv 会话再载入，重置基准允许再试。
       toast('取流卡住，正在重建播放器…');
       void mpv.destroy()
         .then(() => mpv.create())
         .then(() => mpv.loadFile(ctx.url, ctx.headers))
-        .then(() => { watchdogStart = Date.now(); watchdogRetried = false; })
+        .then(() => {
+          watchdogStart = Date.now();
+          lastProgressAt = Date.now();
+        })
         .catch(() => {});
     }
   }, 1000);
@@ -674,6 +705,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // resolve_play 成功后就再无任何记录，正是这个现象）。
       started = true;
       watchdogStart = Date.now();
+      lastProgressAt = watchdogStart;
       await mpv.loadFile(ctx.url, ctx.headers).catch((e) => {
         console.warn('[Player] loadFile 失败，交给看门狗换源重取', e);
       });
