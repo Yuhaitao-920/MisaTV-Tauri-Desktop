@@ -99,13 +99,26 @@
 
 ### 另一台电脑如何更新 / 迁移
 
-见本 README v2.4 节的「另一台电脑如何更新」：用新版安装包覆盖安装；应用数据不随包走，在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录 `spider_cache/`、`logs/`；完整迁移用设置页「备份导出/导入」，或关闭程序后复制整个 `com.misatv.rust` 目录。
+- **下载新版安装包**：打开 v2.11 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.11`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.11-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.11-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.11-portable.zip`（便携包，解压即用，不写注册表）。
+- 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
+- **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
+- 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
+
+### 另一台电脑首次接手开发
+
+1. 克隆仓库：`git clone https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop.git`，进入目录后**先读本 README 的『接续开发须知』**。
+2. 每次开工前对齐远端：`git fetch origin main` → `git merge --ff-only origin/main`，确认 `git rev-list --left-right --count HEAD...origin/main` 输出 `0 0` 再动手。**远端 main 是唯一真相源，绝不在旧版本上改、绝不强推覆盖。**
+3. 反馈问题沿用老习惯：发截图 + 简短中文描述 + 当天日志（`%APPDATA%\com.misatv.rust\logs\` 或设置页「运行日志查看」）。
+4. 新会话第一句：`继续 MisaTV-Tauri-Desktop 项目，仓库 https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop ，先读 README 的『接续开发须知』`。
 
 ### 仓库访问与提交（换电脑必读）
 
-- 仓库为**公开**，GitHub 连接器可直接读写；本机 `git clone/push` 若报 `SSL EOF` / `schannel: server closed abruptly`，属网络波动，用连接器或 Contents API 读写，提交前先读 sha、带 sha 覆盖以防冲突。
+- 仓库为**公开**，GitHub 连接器可直接读写；本机 `git clone/push` 若报 `SSL EOF` / `schannel: server closed abruptly` / `502`，属网络波动，用 GitHub API（Contents / Git Data API）读写，提交前先读 sha、带 sha 覆盖以防冲突。
+- 用 API 提交时注意：直接写工作区字节会把本机 CRLF 带进 blob，导致远端树与本地不一致；应取 Git 归一化后的内容（`git show HEAD:<path>`）提交。
 - 推送后回到本机仍需 `git fetch origin main` 对齐；远端 main 是唯一真相源，**绝不强推覆盖**。
-- 新会话第一句：`继续 MisaTV-Tauri-Desktop 项目，仓库 https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop ，先读 README 的『接续开发须知』`。随后按老习惯发截图 + 日志 + 简短描述即可。
 
 ---
 
@@ -118,7 +131,7 @@
 | 首页 | 站点切换、今日精选、分类、海报网格、分页、筛选 |
 | 搜索 | 关键词搜索、热词、跨站点/单站点聚合搜索 |
 | 直播 | 频道分组、频道列表、直播播放、EPG |
-| 追片 | 历史、收藏、搜索历史 |
+| 追剧 | 历史、收藏、搜索历史 |
 | 功能 | 内容过滤、网盘登录、媒体库、同步、下载、蜘蛛调试、弹幕 |
 | 设置 | 订阅导入、站点管理、播放器、外观、沉浸模式、日志、关于 |
 
