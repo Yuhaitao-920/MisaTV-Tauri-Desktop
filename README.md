@@ -25,7 +25,10 @@
 
 - Workflow：`.github/workflows/build-desktop.yml`（`Build MisaTV Desktop (Tauri 2 / Windows)`）。改 `src/**`、`src-tauri/**`、`index.html`、`package*.json`、workflow 自动触发，也可 `workflow_dispatch` 手动触发。
 - runner：`windows-2022`；步骤：Node 22 + Rust stable(msvc) → 下载 mpv（**严格校验 123,703,808 字节**）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → **打包 runtime 资产并发布到 Release `runtime-v1`** → `npm ci` → `npx tauri build` → 打包上传。安装包不再含 mpv/jvm（v2.6 起按需下载）。
-- 产物：portable ZIP / NSIS `*-setup.exe` / MSI（瘦包，约 50MB），见各版本「交付校验」节的哈希；发布页标签如 `v2.6`。运行时资产在独立 Release [`runtime-v1`](https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/runtime-v1)（`mpv.exe`、`runtime-jvm.zip`），由客户端首次使用时下载。
+- 产物（v2.7 起每次 CI 出两套）：
+  - **瘦包**：portable ZIP（~10MB）/ NSIS `*-setup.exe` / MSI（~6MB）——mpv/JRE 首次用时下载，见 Release `runtime-v1`。
+  - **全内置离线版 MSI**：artifact `misatv-tauri-desktop-msi-full`（~171MB）——mpv.exe + JVM 随包，装完即用、离线可播，无需下载。
+  - 两套共用同一次资源下载与前端构建，仅 bundle 阶段不同；见各版本「交付校验」节的体积/哈希。
 - 本地开发：`npm install`、`npm run dev`（dev 下播放器为原生插件、不可用）、`npx tauri dev`。
 
 ### 关键约束与避坑（换电脑/改代码前必读）
@@ -51,7 +54,8 @@
 | v2.3 | `b781eacfd1`→`1c5ac97fcd` | 分类/选集根因（ext 第一参数 + 解析容错） |
 | v2.4 | `cf3fd7c468` | 老板键 + 站点体检/源审计导出 |
 | v2.5 | `8af2bc8`→`4da9fbb` | 详情页播放网盘扫码登录（对齐上游 promptDriveLogin） |
-| v2.6 | 本次 | 瘦包改造：mpv/JRE 运行时从随包改为首次使用按需下载，安装包 313MB→约 50MB |
+| v2.6 | `aaee02f`→`e2d35c3` | 瘦包改造：mpv/JRE 运行时从随包改为首次使用按需下载，安装包 313MB→个位数 MB |
+| v2.7 | `8967402` 本次 | 追加全内置离线版 MSI（mpv + JVM 随包，装完即用），与瘦包同一 CI 双产物 |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -258,6 +262,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - Release [`runtime-v1`](https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/runtime-v1) 资产：`mpv.exe` **123,703,808 B**（与客户端校验常量精确一致）、`runtime-jvm.zip` **126,376,733 B**（解压得到 `jre/`、`shims/` 10 jar、`native/` 18 jar、`d2j/` 23 jar、`maven/` 9 jar，落盘布局与 `is_ready()` 检查一致）。
   - `gh release create/upload --clobber` 首次运行已成功创建 release 并上传两个资产；客户端下载走 ghfast.top → gh-proxy.com → 直连，进度经 `runtime://download` 事件推送到浮动进度条。
 - **待真机验证**：首次播放触发 mpv 下载、首次加固壳站点触发 jvm 下载后能否正常播放/取链；下载失败时的镜像回退与进度条显示。后续如发现某镜像不可用，改 `fetch.rs` 的 `mirror_urls()` 顺序即可。
+
+## 交付校验（v2.7 全内置离线版 MSI，2026-12-18）
+
+针对「一起打包个 msi」：v2.6 的瘦包首次播放/首次加固壳站点都要联网下载运行时，离线或网络受限时不好用。v2.7 在同一个 CI 里追加构建一个把 mpv.exe + JRE17 一起打进包的 MSI，装完即用、离线可播。
+
+- **改动**：仅改 `.github/workflows/build-desktop.yml`——在瘦包产物全部打包上传之后，新增一步 `npx tauri build --config '{"bundle":{"resources":["resources/mpv.exe","resources/jvm/"]}}'`，用 config 覆盖把随包资源重新打进 MSI，产物上传为独立 artifact `misatv-tauri-desktop-msi-full`。**Rust 代码零改动**：`mpv::init` 与 `spider::ensure_jvm` 本就内置「随包资源优先、缺失才下载」逻辑，检测到随包资源直接释放，不走下载器。
+- **云端校验**（commit `8967402`，桌面 run `50221649614` **success**，9m19s）：
+  - 全内置 MSI artifact `17194700749` `misatv-tauri-desktop-msi-full` **179,604,341 B**（171.3 MB）——与 v2.5 内置版 171.26MB 基本一致。
+  - 同次 CI 瘦包产物不受影响：MSI `17194190753` **6,005,168 B**（5.73 MB）、便携包 `17194105692` **10,271,461 B**（9.79 MB）。
+- **取舍**：全内置版安装即完整、离线可用，但体积 171MB；瘦包 6MB 但首次用某功能要联网下载。两者功能一致，按网络环境选。
+- **待真机验证**：全内置版安装后，mpv 播放与加固壳取链走随包资源释放路径（非下载路径），需实机确认首次启动释放正常。
 
 ### 另一台电脑如何更新
 
