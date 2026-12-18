@@ -22,6 +22,9 @@ use crate::{
 
 pub struct Mpv<R: Runtime> {
     session: Arc<Mutex<Option<MpvSession>>>,
+    /// mpv 自己的视频窗口 HWND（--wid 的子窗口），用于压到 WebView2 之下。
+    #[cfg(windows)]
+    video_hwnd: Arc<Mutex<Option<isize>>>,
     mpv_dir: PathBuf,
     /// 保存句柄以便首次播放时触发 mpv.exe 按需下载与进度事件。
     app: AppHandle<R>,
@@ -59,6 +62,8 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 
     Ok(Mpv {
         session: Arc::new(Mutex::new(None)),
+        #[cfg(windows)]
+        video_hwnd: Arc::new(Mutex::new(None)),
         mpv_dir,
         app: app.clone(),
         _marker: std::marker::PhantomData,
@@ -117,8 +122,100 @@ impl<R: Runtime> Mpv<R> {
             let _ = guard.as_mut().unwrap().command(json!(["quit"]));
             *guard = None;
         }
-        let session = MpvSession::start(&mpv, "", &Default::default())?;
+        // Windows：把 mpv 画面嵌进 Tauri 主窗口。主窗口 HWND 作为 --wid 传入，
+        // mpv 会创建自己的视频子窗口；随后 sync_video_rect() 把它压到 WebView2 之下。
+        #[cfg(windows)]
+        let wid = self
+            .app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as isize);
+        #[cfg(not(windows))]
+        let wid = None;
+
+        let mut session = MpvSession::start(&mpv, "", &Default::default(), wid)?;
+
+        #[cfg(windows)]
+        {
+            if let Ok(id) = session.get_property_i64("window-id") {
+                if id > 0 {
+                    *self.video_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = Some(id as isize);
+                }
+            }
+        }
+
         *guard = Some(session);
+        #[cfg(windows)]
+        let _ = self.sync_video_rect();
+        Ok(())
+    }
+
+    /// 把 mpv 视频子窗口调整到主窗口客户区大小，并压到 WebView2 之下。
+    /// 透明 WebView2 负责绘制控制栏，视频从下层透出，二者共用一个窗口。
+    #[cfg(windows)]
+    pub fn sync_video_rect(&self) -> Result<()> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_BOTTOM, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+        };
+
+        let window = self
+            .app
+            .get_webview_window("main")
+            .ok_or_else(|| Error::Ipc("main window not found".into()))?;
+        let main_hwnd = window.hwnd().ok().map(|h| h.0 as isize).unwrap_or(0);
+
+        // 每次都向 mpv 重新取 window-id：loadFile / 切集时 VO 可能重建子窗口，
+        // 缓存旧 HWND 会把 SetWindowPos 打到已销毁的窗口上。
+        let fresh_id = {
+            let mut guard = self
+                .session
+                .lock()
+                .map_err(|_| Error::Ipc("lock poisoned".into()))?;
+            match guard.as_mut() {
+                Some(s) => s.get_property_i64("window-id").unwrap_or(0),
+                None => 0,
+            }
+        };
+        if fresh_id > 0 {
+            *self
+                .video_hwnd
+                .lock()
+                .map_err(|_| Error::Ipc("lock poisoned".into()))? = Some(fresh_id as isize);
+        }
+
+        let hwnd = *self
+            .video_hwnd
+            .lock()
+            .map_err(|_| Error::Ipc("lock poisoned".into()))?;
+        let Some(hwnd) = hwnd else { return Ok(()) };
+        // mpv 返回的若就是主窗口本身，绝不能把它压到桌面 z-order 最底层。
+        if main_hwnd != 0 && hwnd == main_hwnd {
+            return Ok(());
+        }
+
+        let size = window
+            .inner_size()
+            .map_err(|e| Error::Ipc(e.to_string()))?;
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let w = (size.width as f64 * scale).round() as i32;
+        let h = (size.height as f64 * scale).round() as i32;
+
+        unsafe {
+            SetWindowPos(
+                hwnd as *mut std::ffi::c_void,
+                HWND_BOTTOM,
+                0,
+                0,
+                w,
+                h,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    pub fn sync_video_rect(&self) -> Result<()> {
         Ok(())
     }
 

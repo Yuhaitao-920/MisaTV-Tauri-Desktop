@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-sync-video"
+description = "Enables the sync_video command without any pre-configured scope."
+commands.allow = ["sync_video"]
+
+[[permission]]
+identifier = "deny-sync-video"
+description = "Denies the sync_video command without any pre-configured scope."
+commands.deny = ["sync_video"]

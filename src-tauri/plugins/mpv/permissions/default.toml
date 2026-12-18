@@ -7,6 +7,7 @@
 description = "允许前端使用全部 mpv 播放器命令"
 permissions = [
   "allow-create",
+  "allow-sync-video",
   "allow-load-file",
   "allow-play",
   "allow-pause",

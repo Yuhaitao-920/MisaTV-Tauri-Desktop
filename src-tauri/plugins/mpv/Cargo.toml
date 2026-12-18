@@ -21,5 +21,9 @@ interprocess = "=2.2.2"
 # 桌面端：mpv.exe 按需下载（包体不再内置 123MB 播放器）。
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
+[target.'cfg(windows)'.dependencies]
+# 把 mpv 子窗口压到 WebView2 之下，让 UI 与视频共用同一个 Tauri 窗口。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
 [build-dependencies]
 tauri-plugin = "2"

@@ -38,6 +38,7 @@ impl MpvSession {
         mpv_exe: &PathBuf,
         url: &str,
         headers: &std::collections::HashMap<String, String>,
+        wid: Option<isize>,
     ) -> Result<Self> {
         let pipe_name = format!(r"\\.\pipe\misatv_mpv_{}", std::process::id());
         let pipe_arg = format!("--input-ipc-server={}", pipe_name);
@@ -51,6 +52,12 @@ impl MpvSession {
             .arg("--idle=yes")
             .arg("--msg-level=all=warn")
             .arg(&pipe_arg);
+
+        // Windows 桌面端：把 mpv 画面嵌进 Tauri 主窗口（Win32 HWND），
+        // 再由 desktop.rs 把 mpv 子窗口压到 WebView2 之下，UI 与画面同窗显示。
+        if let Some(hwnd) = wid {
+            cmd.arg(format!("--wid={}", hwnd));
+        }
 
         if !headers.is_empty() {
             let hs = headers
@@ -163,6 +170,14 @@ impl MpvSession {
     pub fn get_property_bool(&mut self, key: &str) -> Result<bool> {
         let data = self.command(json!(["get_property", key]))?;
         Ok(data.and_then(|v| v.as_bool()).unwrap_or(false))
+    }
+
+    /// 读取整数属性（如 window-id / HWND），避免 f64 精度丢失。
+    pub fn get_property_i64(&mut self, key: &str) -> Result<i64> {
+        let data = self.command(json!(["get_property", key]))?;
+        Ok(data
+            .and_then(|v| v.as_i64().or_else(|| v.as_u64().map(|n| n as i64)))
+            .unwrap_or(0))
     }
 
     pub fn set_property(&mut self, key: &str, value: Value) -> Result<()> {

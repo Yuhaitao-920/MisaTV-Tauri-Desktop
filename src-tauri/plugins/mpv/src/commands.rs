@@ -12,6 +12,11 @@ pub(crate) fn create<R: Runtime>(app: AppHandle<R>, payload: Option<EmptyRequest
 }
 
 #[command]
+pub(crate) fn sync_video<R: Runtime>(app: AppHandle<R>) -> Result<()> {
+    app.mpv().sync_video_rect()
+}
+
+#[command]
 pub(crate) fn load_file<R: Runtime>(app: AppHandle<R>, payload: LoadFileRequest) -> Result<()> {
     app.mpv().load_file(payload)
 }

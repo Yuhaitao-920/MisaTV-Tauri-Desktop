@@ -20,7 +20,8 @@
         "resizable": true,
         "fullscreen": false,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
+        "noRedirectionBitmap": true,
         "backgroundColor": "#F8FAF6"
       }
     ],

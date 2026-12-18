@@ -610,6 +610,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   const poll = window.setInterval(() => void tick(), 1000);
 
+  // Windows：窗口尺寸变化后把 mpv 视频子窗口重新贴合主窗口客户区，
+  // 否则视频会停留在打开播放器时的旧尺寸，看起来像「分离」。
+  const onResize = () => { void mpv.syncVideo().catch(() => {}); };
+  window.addEventListener('resize', onResize);
+
   // 弹幕演示条目（真实项目应从弹幕接口拉取；此处按进度推送少量示例）
   const demoDanmaku = ['前方高能', '画质不错', '来了来了', '经典重现', '打卡打卡'];
   let dmIndex = 0;
@@ -620,6 +625,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 初始化 mpv
   try {
     await mpv.create();
+    // 立即把 mpv 视频窗口压到 WebView2 之下并铺满主窗口，避免弹出独立窗口。
+    await mpv.syncVideo().catch(() => {});
     surface.dataset.mpvReady = 'true';
     page.dataset.ready = 'true';
     // 播放器就绪后立即移除「正在初始化」占位层：mpv 的 SurfaceView 在 WebView 下层，
@@ -637,6 +644,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const loadable = !!ctx.url && /^(https?:|file:)/i.test(ctx.url);
     if (loadable) {
       await mpv.loadFile(ctx.url, ctx.headers).catch(() => {});
+      // 视频输出创建后 window-id 才可用，这里再同步一次窗口层级与尺寸。
+      await mpv.syncVideo().catch(() => {});
       started = true;
       watchdogStart = Date.now();
     }
@@ -671,6 +680,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   (page as unknown as { _cleanup?: () => void })._cleanup = () => {
     clearInterval(poll);
     clearInterval(dmTimer);
+    window.removeEventListener('resize', onResize);
     clearSleep();
     danmaku.stop();
     mpv.destroy().catch(() => {});

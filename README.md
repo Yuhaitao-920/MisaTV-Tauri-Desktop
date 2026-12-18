@@ -63,6 +63,7 @@
 | v2.8.4 | `4ed937a` | 最终根因：cookie 写入目录 `spider` → `spider_cache`（加固壳实际读取路径），扫完码仍报「没有配置夸克 Cookie」彻底解决 |
 | v2.9 | `b07058d` | 按截图 1:1 还原浅色桌面 UI：用户指定头像、自绘无边框标题栏、首页/详情/扫码弹窗/播放器控制栏 |
 | v2.10 | `e0b223e` | 其余页面继续对齐上游：功能页网盘卡片与免登录直链入口、底部导航「追剧」、设置页应用内运行日志查看 |
+| v2.11 | 待提交 | 修复桌面播放器画面与 UI 分离：mpv 通过 `--wid` 嵌入 Tauri 主窗口，视频子窗口压到透明 WebView2 之下，共用同一窗口 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -78,6 +79,17 @@
   - 便携包 artifact `17210377230` 内层 ZIP 10,851,955 B（`fe053786f97c23cb55116cd70a9f547e934c4d76a614d00a0f290a53fcd8dd54`），内含 MSI + NSIS EXE
 - **交付文件**：`MisaTV-Tauri-v2.10-全内置离线版-x64.msi` / `-瘦包-x64.msi` / `-便携包.zip`。
 - **待真机验证**：设置 → 网盘与数据 →「运行日志查看」能否显示当天日志；功能页「网盘免登录直链」是否直接打开分享取流页签。
+
+## 修复记录（v2.11 播放器画面与 UI 分离）
+
+用户截图显示：视频在左上角一个独立 mpv 窗口播放，主窗口只剩控制条，二者「分离」。根因是桌面 mpv 插件用 `Command::spawn` 启动了独立进程，从未传 `--wid`，而前端播放器页沿用了 Android libmpv「SurfaceView 在 WebView 之下」的透明层设计，桌面端没有对应实现。
+
+- **修复**：
+  - `MpvSession::start` 增加 `wid` 参数，Windows 上取 Tauri 主窗口 `WebviewWindow::hwnd()` 传入 `--wid`。
+  - `Mpv::sync_video_rect()` 每次向 mpv 重新查询 `window-id`（VO 重建会换 HWND），用 Win32 `SetWindowPos(HWND_BOTTOM)` 把 mpv 视频子窗口铺满客户区并压到 WebView2 之下；若 mpv 返回的是主窗口本身则跳过，避免把整个应用压到桌面最底层。
+  - 新增 `plugin:mpv|sync_video` 命令（含权限与 schema），播放器在 `create()`、`loadFile()` 后及窗口 `resize` 时调用。
+  - 主窗口改为 `transparent: true` + `noRedirectionBitmap: true`，透明 WebView2 只画控制栏，视频从下层透出，二者共用一个窗口。
+- **本地校验**：`npm run build` 与 `cargo check --offline` 均通过（仅历史 warning）。
 
 ### 另一台电脑如何更新 / 迁移
 

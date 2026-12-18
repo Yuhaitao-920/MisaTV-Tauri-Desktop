@@ -475,6 +475,18 @@
           "markdownDescription": "Denies the set_volume command without any pre-configured scope."
         },
         {
+          "description": "Enables the sync_video command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sync-video",
+          "markdownDescription": "Enables the sync_video command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sync_video command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sync-video",
+          "markdownDescription": "Denies the sync_video command without any pre-configured scope."
+        },
+        {
           "description": "Enables the tracks command without any pre-configured scope.",
           "type": "string",
           "const": "allow-tracks",
@@ -487,10 +499,10 @@
           "markdownDescription": "Denies the tracks command without any pre-configured scope."
         },
         {
-          "description": "允许前端使用全部 mpv 播放器命令\n#### This default permission set includes:\n\n- `allow-create`\n- `allow-load-file`\n- `allow-play`\n- `allow-pause`\n- `allow-seek`\n- `allow-set-rate`\n- `allow-set-volume`\n- `allow-set-orientation`\n- `allow-destroy`\n- `allow-get-state`\n- `allow-get-property`\n- `allow-set-property`\n- `allow-tracks`\n- `allow-select-track`\n- `allow-add-subtitle`\n- `allow-screenshot`",
+          "description": "允许前端使用全部 mpv 播放器命令\n#### This default permission set includes:\n\n- `allow-create`\n- `allow-sync-video`\n- `allow-load-file`\n- `allow-play`\n- `allow-pause`\n- `allow-seek`\n- `allow-set-rate`\n- `allow-set-volume`\n- `allow-set-orientation`\n- `allow-destroy`\n- `allow-get-state`\n- `allow-get-property`\n- `allow-set-property`\n- `allow-tracks`\n- `allow-select-track`\n- `allow-add-subtitle`\n- `allow-screenshot`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "允许前端使用全部 mpv 播放器命令\n#### This default permission set includes:\n\n- `allow-create`\n- `allow-load-file`\n- `allow-play`\n- `allow-pause`\n- `allow-seek`\n- `allow-set-rate`\n- `allow-set-volume`\n- `allow-set-orientation`\n- `allow-destroy`\n- `allow-get-state`\n- `allow-get-property`\n- `allow-set-property`\n- `allow-tracks`\n- `allow-select-track`\n- `allow-add-subtitle`\n- `allow-screenshot`"
+          "markdownDescription": "允许前端使用全部 mpv 播放器命令\n#### This default permission set includes:\n\n- `allow-create`\n- `allow-sync-video`\n- `allow-load-file`\n- `allow-play`\n- `allow-pause`\n- `allow-seek`\n- `allow-set-rate`\n- `allow-set-volume`\n- `allow-set-orientation`\n- `allow-destroy`\n- `allow-get-state`\n- `allow-get-property`\n- `allow-set-property`\n- `allow-tracks`\n- `allow-select-track`\n- `allow-add-subtitle`\n- `allow-screenshot`"
         }
       ]
     }

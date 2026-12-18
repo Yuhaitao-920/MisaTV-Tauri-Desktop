@@ -39,6 +39,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("mpv")
         .invoke_handler(tauri::generate_handler![
             commands::create,
+            commands::sync_video,
             commands::load_file,
             commands::play,
             commands::pause,
