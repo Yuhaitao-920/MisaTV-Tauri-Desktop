@@ -161,3 +161,35 @@ jobs:
           name: misatv-tauri-desktop-msi
           path: src-tauri/target/release/bundle/msi/*.msi
           if-no-files-found: warn
+
+      # ── 全内置离线版 MSI ──────────────────────────────────────────────────
+      # 与上面的瘦包共用同一次资源下载/前端构建；仅用 config 覆盖把 mpv.exe 与
+      # jvm/ 重新打进 bundle。客户端 mpv::init 与 spider::ensure_jvm 已内置
+      # 「随包资源优先」逻辑：检测到随包资源就直接释放，不再走按需下载。
+      # 结果：装完即用、离线可播，体积约 180MB（对照瘦包 ~6MB）。
+      - name: Build full offline MSI (bundles mpv + JVM runtime)
+        shell: bash
+        run: |
+          set -o pipefail
+          npx tauri build --config '{"bundle":{"resources":["resources/mpv.exe","resources/jvm/"]}}' 2>&1 | tee tauri-build-full.log
+
+      - name: Report full-build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -Ei "error\[|error:|failed|panicked|cannot find|unresolved" tauri-build-full.log | head -80 || true
+
+      - name: Upload full build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-desktop-full-build-log
+          path: tauri-build-full.log
+          if-no-files-found: ignore
+
+      - name: Upload full offline MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: misatv-tauri-desktop-msi-full
+          path: src-tauri/target/release/bundle/msi/*.msi
+          if-no-files-found: error
