@@ -294,6 +294,10 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - 前端 `DRIVE_LOGINS` 此前只有 12 家，**漏了 `aliyun` 与 `115`**——而 `promptDriveLogin` 对 aliyun 已判断走扫码，却因配置缺失直接返回 false，导致阿里云盘/115 登录框弹不出来。补齐后后端 `providers()` 的 15 家与前端配置一一对应（bili 走可选放行不需配置）；`driveHint` 补 `优汐→uc`、`阿里云盘→aliyun` 分类名识别。
 - **本地校验**：`cargo check --offline` = 0 错（仅历史 warning）；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
 - **云端校验**：最终 commit `ee0886d`，桌面 run 见版本表/交付说明；v2.8/v2.8.1 的多个中途 run 被后续 commit 的 concurrency 取消，属正常。仓库里 `Android APK` workflow 的失败是历史遗留（本仓库无安卓源码），与桌面版无关。
+- **产物**（桌面 run `50230771117` success，commit `ee0886d`，OLE 头 `d0cf11e0` 校验通过）：
+  - 全内置离线版 MSI `artifact 17197133167` → 内层 **180,707,487 B**（172MB），SHA256 `c080c8223e4f965a3aa312d3ad77915c17be0312a24e5b161f92a47d901c8048`。
+  - 瘦包 MSI `17197471459` → 6,266,880 B，SHA256 `6918461650d19cdbe58c6997476fe48ec756df9348401ae0535c4d9c3f464fde`。
+  - 便携包 `17197181934` → 10,333,078 B，SHA256 `fe0ce2f83b98a530d1502362fa9e0f51c963d10da25c4e604a9c8d3e07911c17`。
 - **待真机验证**：夸克/UC App 扫码 → 确认 → Cookie 落库 → 回到「夸克原画」线路重播应能出链；若扫码后仍报 auth，先在设置里查看运行日志确认 `sync_drive_accounts` 是否把 Cookie 写进壳。
 
 ### 另一台电脑如何更新
