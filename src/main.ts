@@ -1164,8 +1164,8 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
     // 对齐上游 _openEpisode：线路缺网盘凭据时直接弹扫码，成功后自动重试一次。
     const hint = driveHint(`${flag} ${play.message} ${resolveError}`);
     if (allowLogin && hint) {
-      // 对齐上游 _openEpisode：直接弹扫码窗口，不额外插 toast。
-      const ready = await promptDriveLogin(hint, play.message || resolveError);
+      // 取链已明确失败，强制弹扫码框（即使本地存过凭据——可能已失效）。
+      const ready = await promptDriveLogin(hint, play.message || resolveError, true);
       if (ready) {
         // 扫码重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
         // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。

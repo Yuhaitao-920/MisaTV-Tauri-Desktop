@@ -846,13 +846,14 @@ async function hasDriveAccount(provider: string): Promise<boolean> {
  * - 支持应用内二维码的（阿里云盘 / 自定义接口）：显示二维码 + 轮询。
  * 登录成功后凭据写入 AppState.netdisks，下一次取链 resolve_play 会自动同步给蜘蛛壳。
  */
-export async function promptDriveLogin(provider: string, message = ''): Promise<boolean> {
+export async function promptDriveLogin(provider: string, message = '', force = false): Promise<boolean> {
   // 哔哩的 Cookie 只是可选增强，没登录也能播低画质，不能弹窗拦住播放。
   if (provider === 'bili') return true;
   const config = DRIVE_LOGINS[provider];
   if (!config) return false;
-  // 已经登录过就不再打扰。
-  if (await hasDriveAccount(provider)) return true;
+  // 已经登录过就不再打扰；但播放失败（force）时必须重新弹框：
+  // 凭据会过期，"存过"不等于"能用"，否则会静默放行→重试→再失败，看不到登录框。
+  if (!force && await hasDriveAccount(provider)) return true;
   // 同一时刻只允许一个登录框，避免连点叠出多个。
   if (document.querySelector('[data-drive-login]')) return false;
 
