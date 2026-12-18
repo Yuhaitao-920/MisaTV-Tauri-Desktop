@@ -75,6 +75,7 @@
 | v2.19 | `4187c78450b` | 黑屏真根因：`create()` 持 session 锁时调用会再次加锁的 `sync_video_rect()`，不可重入 Mutex 自死锁 → create 永不返回、loadFile 从未执行；先释放锁再同步窗口 |
 | v2.20 | `9e6acd276f3` | create 第二处挂起修复：`sync_video_rect()` 内的第二次 IPC 写管道无超时；改为缓存 window-id + IsWindow，并把 IPC 写端改为独立线程 + 4s 硬超时 |
 | v2.21 | `0c938b0be9bc` | 深度诊断 + 修写线程确定性 bug：ack.send 失败即 break 导致整条写通道永久退出；writer/reader 全程打点、超时 try_wait 探针、loadfile 前心跳、mpv 自身 `--log-file` 落 logs/ 随导出带出 |
+| v2.22 | `f69c27948339` | **黑屏真根因根治**：v2.17~v2.21 把 IPC 读写拆成双线程且写端 `stream.try_clone()`（Windows DuplicateHandle），读写两句柄指向同一命名管道文件对象，reader 阻塞 read_line 独占句柄 → writer 的 WriteFile 被内核串行化永久阻塞；改为单 worker 线程持有同一句柄串行读写，`BufReader::get_mut()` 写，绝不 clone |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -329,12 +330,34 @@ v2.15 修了「旧管道复连」、v2.16 修了网盘，但用户提供的新�
 - **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.21
 - **请用户操作**：装此版复现一次黑屏，然后从设置页导出运行日志并发送。关键是新的 `mpv-diag-*.log`（mpv 内部日志）与 `[MpvDiag]` 打点——它们会一锤定音显示卡在 demux 取流、VO 初始化还是 IPC 读线程，作为按上游架构重构应用内播放前的最后定位依据。
 
+## 修复记录（v2.22 黑屏真根因：IPC 读写双句柄并发死锁，2026-12-19）
+
+用户装 v2.21 后发回**第一份 mpv 自身日志** `mpv-diag-9544-1.log`，这是连续 7 版以来第一次拿到 mpv 内部证据，终于锁定确定性根因。
+
+- **铁证**：mpv 自己的日志显示 IPC 客户端正常连接（0.100s `Client connected`）、第一条 `window-id` 正常响应，**但之后 72 秒里 mpv 从未收到 `loadfile`**（无任何 `Playing:`/demux 日志），最后 72.779s 收到 app 关闭时的 `quit` 才退出。同时 app 日志 `[MpvDiag] writer recv seq=2 id=2` 之后**再无 `writer write done seq=2`** —— 卡住的不是 mpv，是我们自己的 writer 线程卡在第二次 `write_all`。
+- **真根因**：`ipc.rs::start()` 里写句柄 `stream.try_clone()`，Windows 上 `DuplexPipeStream::try_clone()` 是 `DuplicateHandle`——两个句柄指向**同一个命名管道文件对象**。reader 线程在其上阻塞 `read_line()`（同步 ReadFile 独占文件对象），writer 线程对克隆句柄的 `WriteFile` 被 Windows 内核串行化而永久阻塞。表现：create 的 id=1 成功 → reader 进入阻塞读 → id=2(loadfile) 起写全部卡死 → mpv 停 idle 画面。
+- **为何 5 个本机实验全部证伪**：那些实验都是**单线程**读写同一管道，从未构造出「两线程 + 克隆句柄并发」这一触发条件。
+- **根治**：重写为**单个 IPC worker 线程持有同一句柄**，串行执行「写一整行 → 读到匹配 request_id 的响应」，写用 `BufReader::get_mut()` 暴露底层 stream，**绝不 clone**；`command()` 仍用 `recv_timeout(4s)` 硬超时，event 跳过、超时 `try_wait` 探针全部保留。彻底消除双句柄并发 I/O。
+- **改动文件**：`src-tauri/plugins/mpv/src/ipc.rs`（主体重写）、`README.md`。
+- **本地校验**：`rustfmt --edition 2021 --check src-tauri/plugins/mpv/src/ipc.rs` 通过；本地 `cargo build` 仍受缺 `dlltool.exe` 限制，以云端构建为准。
+
+### 交付校验（v2.22）
+
+- **代码提交**：`f69c279483395ff580043c1435f9996699a2e6c5`。
+- **云端构建**：Desktop run `50370732366` `completed success`。
+- **产物**（三个 artifact ZIP 均通过 `testzip()`）：
+  - 全内置 MSI `MisaTV-Tauri-v2.22-full-offline-x64.msi` 181,186,719 B，SHA256 `e6757c487d03a260334b090d56ff3dd7da575b0867cbcad932d2907435c7196c`，头 `d0cf11e0`
+  - 瘦包 MSI `MisaTV-Tauri-v2.22-thin-x64.msi` 6,758,400 B，SHA256 `208bee4098d35afbca67203c09670562c9a2ef8c3cf21ed30269364718acf0c6`，头 `d0cf11e0`
+  - 便携 ZIP `MisaTV-Tauri-v2.22-portable.zip` 11,065,108 B，SHA256 `661bd80e013684c771c61089afe86f1abd37151876a9163f4cb087ecbe97c498`，头 `504b0304`
+- **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.22
+- **待真机验证**：装 v2.22 后播放同一影片。日志应出现 `IPC worker 线程启动（单句柄串行读写）` → `worker write done seq=2 id=2` → `worker msg ... rid=2` → loadfile 返回 → 首帧状态；mpv 应从 idle 画面切到视频画面、进度正常走动。
+
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.20 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.20`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.20-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.20-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.20-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.22 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.22`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.22-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.22-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.22-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
