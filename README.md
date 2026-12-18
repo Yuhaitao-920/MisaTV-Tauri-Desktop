@@ -77,6 +77,7 @@
 | v2.21 | `0c938b0be9bc` | 深度诊断 + 修写线程确定性 bug：ack.send 失败即 break 导致整条写通道永久退出；writer/reader 全程打点、超时 try_wait 探针、loadfile 前心跳、mpv 自身 `--log-file` 落 logs/ 随导出带出 |
 | v2.22 | `f69c27948339` | **黑屏真根因根治**：v2.17~v2.21 把 IPC 读写拆成双线程且写端 `stream.try_clone()`（Windows DuplicateHandle），读写两句柄指向同一命名管道文件对象，reader 阻塞 read_line 独占句柄 → writer 的 WriteFile 被内核串行化永久阻塞；改为单 worker 线程持有同一句柄串行读写，`BufReader::get_mut()` 写，绝不 clone |
 | v2.23 | `4bd9e6c13728` | 控制栏全部失灵 + 全屏无效：IPC worker 把 mpv 命令级 error（`property unavailable`，查询未就绪属性的正常响应）当致命 → worker 退出 → 所有 mpv.* 按钮/getState 失效；改为仅真 IO 错误才退出。新增 `window_toggle_fullscreen` 命令，全屏按钮改调它（旧 `setOrientation` 桌面端空实现） |
+| v2.24 | `487f19303ea6` | 设置页「关于」版本号从上游遗留 `v1.5.1 · Flutter 轻量重构` 改为 `v2.24 · Tauri 2 桌面版`（三处硬编码统一为 `APP_VERSION` 常量）；修复「已登录还让扫码」：播放失败分支用 `force=true` 强制弹登录、且把线路名混进判定，导致夸克分享失效 HTTP 404 被误判为凭据过期。对齐上游 `detail_page.dart`——先查 `hasDriveAccount`，已登录直接放行并显示真实错误，只有本机没登录该网盘才弹扫码 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
