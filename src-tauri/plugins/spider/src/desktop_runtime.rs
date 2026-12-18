@@ -22,6 +22,54 @@ pub(crate) fn no_window(cmd: &mut Command) {
     let _ = cmd;
 }
 
+/// 清理上次运行遗留的 SpiderHost JVM（对齐上游 ProcessJob.adopt 的意图：
+/// 绝不让残留 java.exe 锁住缓存目录/占用 chunk 端口）。
+///
+/// 背景 JVM 用 CREATE_NO_WINDOW 启动，Windows 下不会随父进程退出：一旦应用被
+/// 强关或崩溃，旧 JVM 会残留，每个都占着一个 threadProxy/chunk 端口（19979+）。
+/// 累积后新 JVM 的 threadProxy 从低位 bind 就会报
+/// 「Java多线程启动失败: Address already in use: bind」，夸克原画线路全部失效。
+///
+/// 每次启动在加载任何 JAR、启动任何 JVM 之前同步清理「本应用数据目录下」的
+/// java.exe；按可执行文件路径前缀匹配，绝不误杀系统里其他 Java 程序。
+/// 即使清理失败也不致命（仅记日志），不影响本次启动。
+pub(crate) fn kill_stale_jvm(data_dir: &Path) {
+    #[cfg(windows)]
+    {
+        let prefix = data_dir
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('\'', "''")
+            .to_lowercase();
+        let mut ps = String::from(
+            "Get-CimInstance Win32_Process -Filter \"name='java.exe'\" | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.Replace('\\','/').ToLower().StartsWith('",
+        );
+        ps.push_str(&prefix);
+        ps.push_str("') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }");
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            &ps,
+        ]);
+        no_window(&mut cmd);
+        match cmd.output() {
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr);
+                if !err.trim().is_empty() {
+                    log::warn!("[JvmRuntime] 清理残留 JVM 警告: {}", err.trim());
+                }
+            }
+            Err(e) => log::warn!("[JvmRuntime] 清理残留 JVM 失败: {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = data_dir;
+}
+
 /// 10 个 shim jar（上游 assets/jvm/*.jar，随包 resources/jvm/shims/）。
 pub const SHIM_JARS: &[&str] = &[
     "stubs.jar",

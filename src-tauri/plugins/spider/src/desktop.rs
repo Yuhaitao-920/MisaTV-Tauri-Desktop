@@ -46,6 +46,10 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     _api: tauri::plugin::PluginApi<R, C>,
 ) -> Result<Spider<R>> {
     let data_dir = app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+    // 先清掉上次运行遗留的 SpiderHost JVM：它们不会被 Windows 随父进程回收，
+    // 各自占着 chunk/threadProxy 端口，累积后新 JVM 的 threadProxy bind 必失败
+    // （夸克原画线路报「Java多线程启动失败: Address already in use: bind」）。
+    crate::desktop_runtime::kill_stale_jvm(&data_dir);
     let paths = Paths::new(data_dir);
     // 首次释放随包运行时资源（shim/unidbg/dex2jar/maven），幂等。失败不致命，
     // 真正使用前 load_spider 会再尝试并给出明确错误。
