@@ -1126,3 +1126,30 @@ pub fn window_toggle_maximize(window: tauri::Window) {
 pub fn window_close(window: tauri::Window) {
     let _ = window.close();
 }
+
+// ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
+#[tauri::command]
+pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, String> {
+    use std::fs;
+
+    let dir = services::app_log::log_dir(&app).ok_or_else(|| "无法定位日志目录".to_string())?;
+    let mut files: Vec<std::path::PathBuf> = fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.extension().and_then(|s| s.to_str()) == Some("log")
+                && p.file_name()
+                    .and_then(|s| s.to_str())
+                    .map(|n| n.starts_with("misatv-"))
+                    .unwrap_or(false)
+        })
+        .collect();
+    files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    let latest = files.into_iter().next().ok_or_else(|| "暂无运行日志".to_string())?;
+    let content = fs::read_to_string(&latest).map_err(|e| e.to_string())?;
+    let lines: Vec<&str> = content.lines().collect();
+    let take = max_lines.clamp(50, 3000);
+    let start = lines.len().saturating_sub(take);
+    Ok(lines[start..].join("\n"))
+}

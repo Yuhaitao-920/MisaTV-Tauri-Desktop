@@ -124,6 +124,25 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
         </div>
       </section>
 
+      <section class="feat-card" data-feature="netdisk">
+        <div class="feat-card__head">
+          <span class="feat-card__icon">${icons.cloud}</span>
+          <span class="feat-card__title">网盘</span>
+          <span class="feat-card__trail">扫码登录 / 取流</span>
+        </div>
+        <div class="feat-card__divider"></div>
+        <div class="feat-card__body">
+          <div class="feat-row">
+            <span class="setting-item__label">扫码登录 / Cookie 导入<small>夸克、UC 等应用内扫码，登录态自动同步给加固壳</small></span>
+            <button class="btn-ghost feat-row__action" data-feature="netdisk">管理 ›</button>
+          </div>
+          <div class="feat-row">
+            <span class="setting-item__label">网盘免登录直链<small>粘贴分享链接，只解析直链，不转存到你的网盘</small></span>
+            <button class="btn-ghost feat-row__action" data-feature="netdisk-share">取流 ›</button>
+          </div>
+        </div>
+      </section>
+
       <section class="feat-card">
         <div class="feat-card__head">
           <span class="feat-card__icon">${icons.power}</span>
@@ -153,7 +172,7 @@ function dialog(title: string, body: string): HTMLDivElement {
   return el;
 }
 
-async function netdiskDialog(handlers: FeatureHandlers) {
+async function netdiskDialog(handlers: FeatureHandlers, initialTab: 'login' | 'cookie' | 'share' = 'login') {
   let providers: NetdiskProvider[] = [];
   try { providers = await netdiskProviders(); } catch { /* 预览环境忽略 */ }
   let accounts: NetdiskAccount[] = [];
@@ -219,6 +238,9 @@ async function netdiskDialog(handlers: FeatureHandlers) {
     });
   });
   el.querySelectorAll<HTMLElement>('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
+  if (initialTab !== 'login') {
+    el.querySelector<HTMLElement>(`.nd-tab[data-tab="${initialTab}"]`)?.click();
+  }
 
   // 已登录账户列表
   const list = el.querySelector<HTMLElement>('#nd-account-list')!;
@@ -564,8 +586,11 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
     el.addEventListener('click', (e) => {
       // 卡片内的开关不要触发整卡点击
       if ((e.target as HTMLElement).closest('.switch')) return;
+      // 卡片与其内部按钮共用 data-feature，阻止冒泡避免弹窗打开两次
+      e.stopPropagation();
       switch (el.dataset.feature) {
         case 'netdisk': void netdiskDialog(handlers); break;
+        case 'netdisk-share': void netdiskDialog(handlers, 'share'); break;
         case 'webdav': webdavDialog(handlers); break;
         case 'bt': btDialog(); break;
         case 'relay': relayDialog(); break;

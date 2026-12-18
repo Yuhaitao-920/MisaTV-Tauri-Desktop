@@ -502,6 +502,11 @@ export async function exportLogs(): Promise<string> {
   return invoke<string>('export_logs');
 }
 
+/** 应用内直接查看最近一份运行日志（倒序取末尾 maxLines 行）。 */
+export async function readLogs(maxLines = 800): Promise<string> {
+  return invoke<string>('read_logs', { maxLines });
+}
+
 export interface PlaybackState {
   timePos: number;
   duration: number;

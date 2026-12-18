@@ -101,6 +101,7 @@ pub fn run() {
             commands::media_server_image_url,
             commands::media_server_stream_url,
             commands::export_logs,
+            commands::read_logs,
             commands::window_minimize,
             commands::window_toggle_maximize,
             commands::window_close,

@@ -7,6 +7,7 @@ import {
   clearSearchHistory,
   exportBackup,
   exportLogs,
+  readLogs,
   fetchDetail,
   fetchHome,
   fetchHomeCached,
@@ -486,6 +487,55 @@ function renderBackupDialog(json: string) {
       showToast('请手动复制选中的文本');
     }
   });
+}
+
+/** 设置页「运行日志查看」：应用内直接看最近一份日志，支持刷新 / 复制 / 导出。 */
+function renderLogDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog dialog--wide log-viewer">
+      <h2>运行日志 <small>最近一份 · 末尾 800 行</small></h2>
+      <p>站点加载、网盘扫码与播放失败原因都会记录在这里。排错时可直接复制或导出全部日志。</p>
+      <pre class="log-viewer__body" id="log-viewer-body">正在读取…</pre>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>关闭</button>
+        <button class="btn-ghost" data-refresh>刷新</button>
+        <button class="btn-ghost" data-copy>复制</button>
+        <button class="btn-primary" data-export>导出全部</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const body = el.querySelector<HTMLElement>('#log-viewer-body')!;
+  const load = async () => {
+    body.textContent = '正在读取…';
+    try {
+      const text = await readLogs(800);
+      body.textContent = text || '（暂无日志内容）';
+      body.scrollTop = body.scrollHeight;
+    } catch (e) {
+      body.textContent = `读取失败：${String(e)}`;
+    }
+  };
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-refresh]')?.addEventListener('click', () => void load());
+  el.querySelector('[data-copy]')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(body.textContent ?? '');
+      showToast('日志已复制到剪贴板');
+    } catch {
+      showToast('复制失败，请手动选中文本');
+    }
+  });
+  el.querySelector('[data-export]')?.addEventListener('click', async () => {
+    try {
+      const path = await exportLogs();
+      showToast(`日志已导出：${path}`);
+    } catch (e) {
+      showToast(`导出日志失败：${String(e)}`);
+    }
+  });
+  void load();
 }
 
 function renderAboutDialog() {
@@ -1041,6 +1091,7 @@ async function renderTab() {
             showToast(`导出失败：${String(e)}`);
           }
         },
+        onLogView: () => renderLogDialog(),
         onLogExport: async () => {
           try {
             const path = await exportLogs();

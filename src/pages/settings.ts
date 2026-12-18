@@ -18,6 +18,7 @@ export interface SettingsHandlers {
   onBackupExport?: () => void;
   onBackupImport?: () => void;
   onLogExport?: () => void;
+  onLogView?: () => void;
   onSiteCheck?: () => void;
   onTombstone?: () => void;
   onAbout?: () => void;
@@ -152,6 +153,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       ${section('数据', 'download', '', `
         ${actionRow('backup-export', '备份导出')}
         ${actionRow('backup-import', '备份导入')}
+        ${actionRow('log-view', '运行日志查看', '最近日志')}
         ${actionRow('log-export', '导出运行日志', '按天保存 · 保留 7 天')}
       `, true)}
       ${section('下载与取流', 'speed', '', `
@@ -213,6 +215,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('view-mode', handlers.onViewMode);
   action('backup-export', handlers.onBackupExport);
   action('backup-import', handlers.onBackupImport);
+  action('log-view', handlers.onLogView);
   action('log-export', handlers.onLogExport);
   action('about', handlers.onAbout);
 

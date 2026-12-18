@@ -4,7 +4,7 @@ export const tabs = [
   { key: 'home', label: '首页', icon: 'home' },
   { key: 'search', label: '搜索', icon: 'search' },
   { key: 'live', label: '直播', icon: 'live' },
-  { key: 'library', label: '追片', icon: 'library' },
+  { key: 'library', label: '追剧', icon: 'library' },
   { key: 'features', label: '功能', icon: 'widgets' },
   { key: 'settings', label: '设置', icon: 'settings' },
 ] as const;
