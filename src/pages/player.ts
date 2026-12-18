@@ -1,5 +1,5 @@
 import { icons } from '../components/icons';
-import { mpv, openExternal, recordHistory, windowMinimize, windowClose, logFrontend, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+import { mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen, logFrontend, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
 const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
@@ -489,17 +489,23 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     catch { toast('截图失败'); }
   });
 
-  // 全屏按钮：对齐上游「竖屏全屏 / 横屏全屏」——点一下切换横竖屏。
-  // 用户明确要求此按钮用于竖屏播放（短剧）；Kotlin 层切换方向后会重新 setMediaSource
-  // 并 seek 回原进度，画面保持竖屏视频原始比例居中（keepaspect letterbox）。
+  // 全屏按钮：对齐上游桌面端的窗口级全屏。
+  // 旧实现调用 mpv.setOrientation（桌面端是空实现），点了没有任何效果；
+  // 改为 Tauri 主窗口 set_fullscreen。竖屏看剧入口仍保留在「播放设置」面板里
+  // （对齐上游 Android 的横/竖屏切换），两者互不冲突。
   const fsBtn = root.querySelector<HTMLButtonElement>('#btn-fullscreen')!;
-  let portrait = false;
+  let immersive = false;
   fsBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    portrait = !portrait;
-    setLabel(fsBtn, portrait ? '横屏' : '竖屏');
-    fsBtn.title = portrait ? '切横屏' : '切竖屏';
-    toggleOrientation(portrait);
+    immersive = !immersive;
+    setLabel(fsBtn, immersive ? '退出全屏' : '全屏');
+    fsBtn.title = immersive ? '退出全屏' : '全屏';
+    void windowToggleFullscreen()
+      .then(() => {
+        // 窗口进入/退出全屏后尺寸变化，重新把 mpv 子窗口贴合客户区。
+        window.setTimeout(() => void mpv.syncVideo().catch(() => {}), 250);
+      })
+      .catch(() => toast('全屏切换失败'));
   });
 
   // 方向切换（竖屏看剧）：上游 _applyAndroidOrientation 的入口，收进设置面板，

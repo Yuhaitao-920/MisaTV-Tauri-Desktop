@@ -1173,7 +1173,21 @@ pub fn window_minimize(window: tauri::Window) {
 #[tauri::command]
 pub fn window_toggle_maximize(window: tauri::Window) {
     let maximized = window.is_maximized().unwrap_or(false);
-    let _ = if maximized { window.unmaximize() } else { window.maximize() };
+    let _ = if maximized {
+        window.unmaximize()
+    } else {
+        window.maximize()
+    };
+}
+
+/// 播放器全屏：对齐上游桌面端的窗口级全屏（set_fullscreen）。
+/// mpv 画面是嵌入主窗口的子窗口，窗口进入全屏后会 resize，
+/// 前端 resize 监听会调用 syncVideo 重新贴合客户区。
+#[tauri::command]
+pub fn window_toggle_fullscreen(window: tauri::Window) {
+    let full = window.is_fullscreen().unwrap_or(false);
+    log::info!("[Window] toggle fullscreen: {} -> {}", full, !full);
+    let _ = window.set_fullscreen(!full);
 }
 
 #[tauri::command]
@@ -1216,7 +1230,10 @@ pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, Stri
         })
         .collect();
     files.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
-    let latest = files.into_iter().next().ok_or_else(|| "暂无运行日志".to_string())?;
+    let latest = files
+        .into_iter()
+        .next()
+        .ok_or_else(|| "暂无运行日志".to_string())?;
     let content = fs::read_to_string(&latest).map_err(|e| e.to_string())?;
     let lines: Vec<&str> = content.lines().collect();
     let take = max_lines.clamp(50, 3000);

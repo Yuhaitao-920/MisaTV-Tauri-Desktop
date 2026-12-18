@@ -241,11 +241,24 @@ impl MpvSession {
                 }
 
                 // 读响应：同一线程、同一句柄，跳过事件，匹配 request_id。
+                // 【v2.23 真根因修复】必须区分两类错误，绝不能一视同仁：
+                //  1) 致命 IO 错误（EOF / 读错误 / 写错误）：管道已坏，worker 必须退出，
+                //     否则后续每条命令都会堆积到 4s 超时，UI 彻底卡死。
+                //  2) 命令级 error（mpv 返回 error != success，如 "property unavailable"、
+                //     "property not found"）：这是查询尚未就绪属性的【正常】响应，例如刚
+                //     loadfile 时 time-pos/duration/eof-reached 都可能 unavailable。
+                //     这种只让本次 command 返回 Err（上层用 unwrap_or 兜底），worker 必须
+                //     继续存活。v2.22 把 result.is_err() 一律当致命 → worker 在首帧查询
+                //     `seq=5 err=property unavailable` 后立即退出 → 之后所有 mpv.* 控制
+                //     命令（播放/暂停/倍速/选轨/getState）全部 job_tx.send 失败，表现为
+                //     「控制栏按钮没效果」+「watchdog 误判卡死反复换源」。
+                let mut io_fatal = false;
                 let result: Result<Option<Value>> = loop {
                     let mut buf = String::new();
                     match io.read_line(&mut buf) {
                         Ok(0) => {
                             log::warn!("[MpvDiag] IPC EOF seq={} —— mpv 关闭管道", seq);
+                            io_fatal = true;
                             break Err(Error::Ipc("eof".into()));
                         }
                         Ok(_) => {
@@ -271,19 +284,21 @@ impl MpvSession {
                             break if err == "success" {
                                 Ok(v.get("data").cloned())
                             } else {
+                                // 命令级错误：仅本次失败，worker 继续服务后续命令。
                                 Err(Error::Ipc(err.to_string()))
                             };
                         }
                         Err(e) => {
                             log::warn!("[MpvDiag] IPC 读错误 seq={} {:?}", seq, e);
+                            io_fatal = true;
                             break Err(Error::Io(e));
                         }
                     }
                 };
 
-                let fatal = result.is_err();
                 let _ = job.ack.send(result);
-                if fatal {
+                // 只有真正的 IO 错误才终止 worker；命令级 error 后继续存活。
+                if io_fatal {
                     alive_flag.store(false, Ordering::Relaxed);
                     break;
                 }

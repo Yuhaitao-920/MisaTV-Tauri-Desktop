@@ -108,6 +108,7 @@ pub fn run() {
             commands::read_logs,
             commands::window_minimize,
             commands::window_toggle_maximize,
+            commands::window_toggle_fullscreen,
             commands::window_close,
             commands::window_start_drag,
             commands::log_frontend,
