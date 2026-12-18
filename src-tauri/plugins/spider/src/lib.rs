@@ -13,6 +13,8 @@ mod desktop_bridge;
 mod desktop_jar;
 #[cfg(desktop)]
 mod desktop_runtime;
+#[cfg(desktop)]
+mod fetch;
 #[cfg(mobile)]
 mod mobile;
 

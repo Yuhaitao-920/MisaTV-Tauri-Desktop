@@ -1,8 +1,9 @@
 //! 桌面端 mpv 插件实现。
 //!
-//! 对齐上游桌面版「应用内播放」体验：内置 mpv.exe + JSON IPC 控制，
-//! 前端 16 个命令契约与 Android 插件完全一致。mpv 首次使用时从随包资源释放，
-//! 之后复用；找不到内置 mpv 时回退到系统 PATH / 常见安装目录。
+//! 对齐上游桌面版「应用内播放」体验：mpv.exe + JSON IPC 控制，
+//! 前端 16 个命令契约与 Android 插件完全一致。安装包不再内置 123MB 播放器；
+//! 首次播放时按需下载到可写数据目录，之后复用；也兼容随包资源（旧包/自定义构建）
+//! 与系统 PATH / 常见安装目录 / MISATV_MPV 环境变量。
 
 use std::{
     path::PathBuf,
@@ -22,6 +23,8 @@ use crate::{
 pub struct Mpv<R: Runtime> {
     session: Arc<Mutex<Option<MpvSession>>>,
     mpv_dir: PathBuf,
+    /// 保存句柄以便首次播放时触发 mpv.exe 按需下载与进度事件。
+    app: AppHandle<R>,
     _marker: std::marker::PhantomData<fn() -> R>,
 }
 
@@ -36,11 +39,10 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     let mpv_dir = data_dir.join("mpv");
     let _ = std::fs::create_dir_all(&mpv_dir);
 
-    // 随包 mpv.exe（bundle.resources）首次释放到可写数据目录。
-    // 若已释放且大小一致则跳过，避免每次启动复制 123MB 拖慢启动。
+    // 兼容旧包/自定义构建：若随包仍带 mpv.exe（bundle.resources），首次启动时
+    // 释放到可写数据目录；新包不再内置，这部分自然跳过，改由 create 时按需下载。
     if let Ok(res_dir) = app.path().resource_dir() {
         let target = mpv_dir.join("mpv.exe");
-        // Tauri 打包单文件时通常落到资源根；也兼容保留 resources/ 子目录的情况。
         let candidates = [res_dir.join("mpv.exe"), res_dir.join("resources").join("mpv.exe")];
         if let Some(bundled) = candidates.iter().find(|p| p.exists()) {
             let need_copy = match (std::fs::metadata(bundled), std::fs::metadata(&target)) {
@@ -58,6 +60,7 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     Ok(Mpv {
         session: Arc::new(Mutex::new(None)),
         mpv_dir,
+        app: app.clone(),
         _marker: std::marker::PhantomData,
     })
 }
@@ -97,8 +100,14 @@ impl<R: Runtime> Mpv<R> {
     }
 
     pub fn create(&self, _: EmptyRequest) -> Result<()> {
+        // 新包不含播放器：数据目录无 mpv.exe 时按镜像回退下载。同步执行在
+        // Tauri 命令线程池中，不阻塞 UI；进度通过 runtime://download 事件推送。
+        if !self.locate_mpv().is_some() {
+            crate::fetch::ensure_mpv(&self.app, &self.mpv_dir)
+                .map_err(Error::Ipc)?;
+        }
         let mpv = self.locate_mpv().ok_or_else(|| {
-            Error::Ipc("未找到 mpv.exe：请确认随包资源完整，或设置 MISATV_MPV 环境变量".into())
+            Error::Ipc("未找到 mpv.exe：下载失败，请检查网络或设置 MISATV_MPV 环境变量".into())
         })?;
         let mut guard = self
             .session

@@ -24,20 +24,20 @@
 ### 构建与产物
 
 - Workflow：`.github/workflows/build-desktop.yml`（`Build MisaTV Desktop (Tauri 2 / Windows)`）。改 `src/**`、`src-tauri/**`、`index.html`、`package*.json`、workflow 自动触发，也可 `workflow_dispatch` 手动触发。
-- runner：`windows-2022`；步骤：Node 22 + Rust stable(msvc) → 下载内置 mpv（**严格校验 123,703,808 字节**）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → `npm ci` → `npx tauri build` → 打包上传。
-- 产物：portable ZIP / NSIS `*-setup.exe` / MSI，见各版本「交付校验」节的哈希；发布页标签如 `v2.4`。
+- runner：`windows-2022`；步骤：Node 22 + Rust stable(msvc) → 下载 mpv（**严格校验 123,703,808 字节**）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → **打包 runtime 资产并发布到 Release `runtime-v1`** → `npm ci` → `npx tauri build` → 打包上传。安装包不再含 mpv/jvm（v2.6 起按需下载）。
+- 产物：portable ZIP / NSIS `*-setup.exe` / MSI（瘦包，约 50MB），见各版本「交付校验」节的哈希；发布页标签如 `v2.6`。运行时资产在独立 Release [`runtime-v1`](https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/runtime-v1)（`mpv.exe`、`runtime-jvm.zip`），由客户端首次使用时下载。
 - 本地开发：`npm install`、`npm run dev`（dev 下播放器为原生插件、不可用）、`npx tauri dev`。
 
 ### 关键约束与避坑（换电脑/改代码前必读）
 
-- **内置 mpv 不入库**：`mpv.exe` 123,703,808 B 超过 GitHub 单文件 100MB 限制，由 CI 下载并校验字节数一致性；别往仓库塞大二进制。
-- **JRE 必须 17**（class 版本 61）。随包资源：`resources/jvm/jre/`（JRE17）、`shims/` 10 jar、`native/` 18 jar（unidbg）、`d2j/` 23 jar（dex2jar 2.4）、`maven/` 9 jar；加固壳站点靠它们，缺一个就退回 `spider plugin is unavailable`。
+- **大运行时不随包（v2.6 起）**：`mpv.exe`（118MB）与 JRE17 蜘蛛运行时（约 205MB）改由客户端**首次使用时按需下载**，安装包因此从 313MB 降到约 50MB。资源仍由 CI 下载并发布到 Release `runtime-v1`（`mpv.exe` 精确校验 123,703,808 字节；`runtime-jvm.zip` 内含 `jre/`、`shims/` 10 jar、`native/` 18 jar、`d2j/` 23 jar、`maven/` 9 jar）。客户端下载器：`plugins/mpv/src/fetch.rs`、`plugins/spider/src/fetch.rs`，镜像顺序 ghfast.top → gh-proxy.com → 直连，进度走 `runtime://download` 事件。**别往仓库塞大二进制**（GitHub 仓库单文件 100MB 限制）。
+- **按需下载落盘位置**：mpv → `%APPDATA%\com.misatv.rust\mpv\mpv.exe`；jvm → `%APPDATA%\com.misatv.rust\` 下的 `jre/`、`shims/`、`native/`、`d2j/`、`maven/`。已存在且完整则跳过；失败用 `.part` + 原子改名，不破坏已有文件。JRE 必须 17（class 版本 61），缺关键 jar 加固壳站点退回 `spider plugin is unavailable`。
 - **JVM 蜘蛛桥**：`plugins/spider/desktop_bridge.rs` 用 stdin 串行 + stdout reader 线程 + pending map；存活标志必须是跨线程 `Arc<AtomicBool>`，进程退出或写 stdin 失败（`os error 232`）要置 false 并自愈重启（`restart_engine()`），否则后续站点全报「管道已关闭」。对齐 Kotlin 桌面版 `SpiderHostBridge.kt` / `AppState.restartEngineBlocking`。
 - **蜘蛛方法第一参数必须是 `ext`**：对齐上游 `_callServeHost` 强制要求。SpiderPool 按 `(className, ext)` 复用实例，漏传会用影片 ID 初始化蜘蛛，详情返回 `{"vod_name":"404 Not Found"}`、无选集。首页/分类/搜索/详情/播放统一走 `spider_runtime.rs`。
 - **分类兼容对象与数组**：上游 `movie_parser.parseClasses` 同时接受 `class`/`classes` 的数组与对象形态；Tauri 后端 `services/vod_parse.rs` 已对齐，切分类/翻页响应不带 `class` 时不要清空已缓存分类（前端 `main.ts` 按站点缓存）。
 - **选集解析**：按上游拆 `$$$` 多线路、`#` 分集、第一个 `$` 分集名与地址；结构化 `vod_play_list` 归一化为标准播放串；裸地址也要显示为「第 N 集」（`detail.ts`）。
 - **隐藏 JVM 黑框**：`desktop_runtime.rs` 的 `no_window()` 用 Windows `creation_flags(0x08000000)`，覆盖 SpiderHost/dex2jar/DexJarRepair/版本探测；别去掉。
-- **Android job 冲突**：`tauri.conf.json` 的 `bundle.resources`（mpv.exe/jvm/）是 Windows 桌面专属，android.yml 构建前需剥离该段，否则 `resource path doesn't exist`。
+- **Android job 冲突（v2.6 起已消除）**：`tauri.conf.json` 已移除 `bundle.resources`（mpv.exe/jvm/ 改按需下载），android.yml 不再需要剥离该段。若以后重新加入随包资源，android.yml 构建前仍须剥离，否则 `resource path doesn't exist`。
 - **次要告警（暂不影响取数，别当主线 bug 折腾）**：Windows 无 `chmod` 的 stderr 噪声、`GoProxyManager` 资源大小不匹配、端口 9978 被占用（`os error 10048`）。真机持续异常再单独处理。
 
 ### 版本脉络（便于定位问题属于哪一版）
@@ -50,7 +50,8 @@
 | v2.2 | `b4da1bcd4c46`、`fa6648aba00c`、`6e41e86b27ef` | 隐藏黑框 + 页面功能第一批 + Android 构建修复 |
 | v2.3 | `b781eacfd1`→`1c5ac97fcd` | 分类/选集根因（ext 第一参数 + 解析容错） |
 | v2.4 | `cf3fd7c468` | 老板键 + 站点体检/源审计导出 |
-| v2.5 | 本次 | 详情页播放网盘扫码登录（对齐上游 promptDriveLogin） |
+| v2.5 | `8af2bc8`→`4da9fbb` | 详情页播放网盘扫码登录（对齐上游 promptDriveLogin） |
+| v2.6 | 本次 | 瘦包改造：mpv/JRE 运行时从随包改为首次使用按需下载，安装包 313MB→约 50MB |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -83,14 +84,14 @@
 
 ## 功能
 
-- **播放**：内置 mpv v0.42.0（随包释放），JSON IPC 控制——播放/暂停、±10 秒跳转、拖动进度、音量、倍速、画面比例、音轨/字幕切换、外挂字幕、在线弹幕、截图、进度记忆与自动连播、跳过片头片尾。
+- **播放**：mpv v0.42.0（v2.6 起首次播放时按需下载，之后复用），JSON IPC 控制——播放/暂停、±10 秒跳转、拖动进度、音量、倍速、画面比例、音轨/字幕切换、外挂字幕、在线弹幕、截图、进度记忆与自动连播、跳过片头片尾。
 - **站点**：订阅导入（URL / 粘贴 TVBox JSON，兼容 `urls` 精简与 `sites` 完整配置，含直播源与 spider），CMS type 0/1/4，聚合并发搜索与去重，GBK 容错。苹果 CMS `provide/vod` 采集直链自动识别为 type=1 站点。
 - **加固壳蜘蛛（v2）**：内置 JRE 17 蜘蛛桥，站点 JAR 自动下载→dex2jar 转 class→unidbg 仿真解包 ARM .so→注入 `SpiderHost` 常驻 JVM；首页/详情/搜索的加固壳站点与普通站点一样可用，不再返回 `spider plugin is unavailable`。
 - **直播**：直播订阅导入、分组与频道、EPG（XMLTV）。
 - **网盘**：多家服务商扫码/Cookie 登录，免转存取链；WebDAV；BT 磁力 Range 取流。
 - **其它**：本机中继（UA/Referer/Cookie、m3u8 改写、去广告）、封面图床代理、Syncplay 一起看、本地/备份数据导入导出、按天运行日志。
 
-> **加固壳站点（v2 起已内置 JVM 蜘蛛桥）**：随包内置 JRE 17 + 上游 shim/unidbg/dex2jar 运行时，加固壳 JAR 首次加载由内置 JVM 自动解包转换（与 Kotlin 桌面版同源），无需自备运行时。外部 JS / Python / Node 蜘蛛引擎仍保留调度契约，详见 [迁移计划](docs/MIGRATION_PLAN.md)。
+> **加固壳站点（v2 起已打通 JVM 蜘蛛桥）**：JRE 17 + 上游 shim/unidbg/dex2jar 运行时 v2.6 起改为首次加载加固壳站点时按需下载（之前是随包内置），加固壳 JAR 由内置 JVM 自动解包转换（与 Kotlin 桌面版同源），无需自备运行时。外部 JS / Python / Node 蜘蛛引擎仍保留调度契约，详见 [迁移计划](docs/MIGRATION_PLAN.md)。
 
 ## 技术要点
 
@@ -98,10 +99,10 @@
 | --- | --- |
 | 后端 | Rust 2021 / Tauri 2 |
 | 前端 | TypeScript + Vite（无重型 UI 框架，贴近上游自绘组件） |
-| 播放 | 内置 mpv.exe + JSON IPC（`\\.\pipe\` 命名管道） |
-| 加固壳蜘蛛 | 内置 JRE 17 + Rust JSON-RPC 桥（`plugins/spider/desktop*.rs`），stdin/stdout 驱动 `SpiderHost --serve`，unidbg 仿真 + dex2jar 转换，与 Kotlin 桌面版同源 |
+| 播放 | mpv.exe + JSON IPC（`\\.\pipe\` 命名管道），首次播放按需下载 |
+| 加固壳蜘蛛 | JRE 17 + Rust JSON-RPC 桥（`plugins/spider/desktop*.rs`），stdin/stdout 驱动 `SpiderHost --serve`，unidbg 仿真 + dex2jar 转换，与 Kotlin 桌面版同源；运行时首次使用按需下载 |
 | 本地存储 | Rust 侧 `serde_json` 文件存储（对齐上游 `shared_preferences` 键名） |
-| 构建 | GitHub Actions 云端出 Windows 桌面包（portable ZIP / MSI），CI 阶段下载 JRE17/shim/unidbg/dex2jar/maven 资源随包 |
+| 构建 | GitHub Actions 云端出 Windows 桌面瘦包（portable ZIP / MSI，约 50MB）；mpv/JRE 运行时发布到 Release `runtime-v1`，客户端首次使用按需下载 |
 
 视觉基准取自上游 `lib/core/theme/app_theme.dart`：深色背景 `#0F130D`、卡片 `#1A2118`、圆角 22/26/28、浅绿主题种子色、MiSans 字体。
 
@@ -110,8 +111,8 @@
 GitHub Actions：`Build MisaTV Desktop (Tauri 2 / Windows)`。改 `src/**`、`src-tauri/**`、`index.html`、`package*.json`、workflow 自动触发，也可手动 `workflow_dispatch`。
 
 - runner：windows-2022（完整 MSVC 工具链）
-- 步骤：Node 22 + Rust stable(msvc) → 下载内置 mpv（校验 123,703,808 字节）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → `npm ci` → `npx tauri build` → 打包上传
-- 产物：`misatv-tauri-desktop-portable`（ZIP）、`misatv-tauri-desktop-msi`
+- 步骤：Node 22 + Rust stable(msvc) → 下载 mpv（校验 123,703,808 字节）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → 发布 runtime 资产到 Release `runtime-v1` → `npm ci` → `npx tauri build` → 打包上传
+- 产物：`misatv-tauri-desktop-portable`（ZIP）、`misatv-tauri-desktop-msi`（均为瘦包，约 50MB；大运行时在 Release `runtime-v1`）
 
 ### 本地开发
 
@@ -238,6 +239,19 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 产物（run `50199355944`）：
   - 便携包 artifact `17184145435` `misatv-tauri-desktop-portable` **328,143,474 B**（312.94 MB）
   - MSI artifact `17182109720` `misatv-tauri-desktop-msi` **179,582,618 B**（171.26 MB）
+
+## 交付校验（v2.6 瘦包 / 运行时按需下载，2026-12-18）
+
+针对「包怎么那么大」：随包 mpv.exe（118MB）+ JRE17 蜘蛛运行时（约 205MB）合计占了解压体积的 ~71%，是包体大的根因。v2.6 把这两块从安装包剥离，改为首次使用时下载。
+
+- **改动**：
+  - `tauri.conf.json` 移除 `bundle.resources`（不再把 mpv.exe / jvm/ 打进 MSI）。
+  - 新增 `plugins/mpv/src/fetch.rs`、`plugins/spider/src/fetch.rs`：首次播放 / 首次加载加固壳站点时，从 Release `runtime-v1` 下载 `mpv.exe` / `runtime-jvm.zip`，镜像顺序 ghfast.top → gh-proxy.com → 直连；`.part` 临时文件 + 原子改名、大小/关键 jar 校验、串行化下载锁。
+  - 下载器通过 `runtime://download` 事件推进度；前端 `main.ts` 新增浮动进度条（`src/styles.css` 的 `.rtdl`），失败给出 toast 提示。
+  - 旧包/自定义构建仍兼容：若 `resource_dir()` 存在随包 mpv.exe / jvm 资源，直接释放不下载；也保留 `MISATV_MPV`、PATH、常见安装目录回退。
+  - CI `build-desktop.yml` 新增两步：`Pack runtime bundles`（压缩 jvm 目录成 `runtime-jvm.zip`）与 `Publish runtime assets to GitHub Release runtime-v1`（`gh release create/upload --clobber`，上传 mpv.exe + runtime-jvm.zip）。Release 单文件上限 2GiB，118MB mpv.exe 可直接上传。
+- **验收口径**：安装包从 313MB（便携 ZIP）/ 171MB（MSI）降到约 50MB；首次播放需联网下载约 118MB，首次加固壳站点需下载约 200MB（之后缓存在 `%APPDATA%\com.misatv.rust\`）。
+- **本地校验**：`cargo check --offline`（移除随包资源后本地编译链反而打通）= 0 错；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。云端 Windows/MSVC 完整编译与产物体积以提交后的 Actions run 为准，待回填。
 
 ### 另一台电脑如何更新
 

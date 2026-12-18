@@ -76,6 +76,36 @@ jobs:
         shell: pwsh
         run: .\.github\workflows\stage-jvm.ps1
 
+      - name: Pack runtime bundles (on-demand download for thin installer)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # 客户端首次使用时按需下载这两个包；不进 MSI，安装包因此大幅变小。
+          # mpv.exe 单文件直接作为 asset；jvm 目录打成 zip（内含 jre/shims/native/d2j/maven）。
+          Compress-Archive -Path 'src-tauri\resources\jvm\*' -DestinationPath 'runtime-jvm.zip' -CompressionLevel Optimal -Force
+          Write-Host ("runtime-jvm.zip: " + (Get-Item 'runtime-jvm.zip').Length + " bytes")
+          Write-Host ("mpv.exe: " + (Get-Item 'src-tauri\resources\mpv.exe').Length + " bytes")
+
+      - name: Publish runtime assets to GitHub Release runtime-v1
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = 'runtime-v1'
+          # release 不存在则创建；随后上传/覆盖两个 asset。客户端按固定 URL 下载。
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "Runtime assets v1" `
+              --notes "mpv.exe + JVM spider runtime, downloaded on first use by the thin desktop installer." `
+              'src-tauri\resources\mpv.exe' 'runtime-jvm.zip' --repo ${{ github.repository }}
+          } else {
+            gh release upload $tag 'src-tauri\resources\mpv.exe' 'runtime-jvm.zip' `
+              --clobber --repo ${{ github.repository }}
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+          gh release view $tag --repo ${{ github.repository }} | Select-Object -First 20
+
       - name: Install frontend dependencies
         run: npm ci
 

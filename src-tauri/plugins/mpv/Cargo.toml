@@ -18,6 +18,8 @@ log = "0.4"
 # 必须用 Cargo 原生支持的 cfg，Android 目标不编译它，Windows/macOS/Linux 桌面编译。
 [target.'cfg(not(target_os = "android"))'.dependencies]
 interprocess = "=2.2.2"
+# 桌面端：mpv.exe 按需下载（包体不再内置 123MB 播放器）。
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 
 [build-dependencies]
 tauri-plugin = "2"

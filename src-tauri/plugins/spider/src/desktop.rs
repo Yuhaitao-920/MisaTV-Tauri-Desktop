@@ -30,6 +30,8 @@ struct State {
 pub struct Spider<R: Runtime> {
     paths: Paths,
     state: Mutex<State>,
+    /// 保存句柄以便首次加载蜘蛛时触发 jvm 运行时按需下载与进度事件。
+    app: AppHandle<R>,
     _marker: std::marker::PhantomData<fn() -> R>,
 }
 
@@ -50,6 +52,7 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
             instances: HashMap::new(),
             jar_list: String::new(),
         }),
+        app: app.clone(),
         _marker: std::marker::PhantomData,
     })
 }
@@ -59,6 +62,9 @@ impl<R: Runtime> Spider<R> {
     fn ensure_runtime(&self) -> Result<()> {
         let mut st = self.state.lock().map_err(|_| Error::Other("state lock poisoned".into()))?;
         if st.java.is_some() { return Ok(()); }
+        // 新包不再内置 jvm 运行时：数据目录缺失时按镜像回退下载并解压。
+        // 同步执行在 Tauri 命令线程池中，进度经 runtime://download 事件推送。
+        crate::fetch::ensure_jvm(&self.app, &self.paths).map_err(Error::Other)?;
         let java = desktop_runtime::find_java_plain(&self.paths).map_err(Error::Other)?;
         let classpath = desktop_runtime::build_class_path(&self.paths);
         let d2j_cp = desktop_runtime::d2j_class_path(&self.paths);

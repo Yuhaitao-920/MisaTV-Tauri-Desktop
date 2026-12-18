@@ -274,6 +274,12 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// 供 fetch 模块复用：把随包 jvm 资源目录整体释放到数据目录。
+#[cfg(desktop)]
+pub(crate) fn copy_dir_recursive_pub(src: &Path, dst: &Path) -> Result<(), String> {
+    copy_dir_recursive(src, dst)
+}
+
 /// SpiderHost classpath：所有 shim（排除 shell-shim）+ native(unidbg) + maven。
 /// ★ 绝不能把 shell-shim.jar 放进 classpath：它是纯 Java 影子 DexNative，
 ///   没有 -Dtvbox.shellShimClasses 时 getSpider 恒 null → Guard.init 首个调用 NPE。

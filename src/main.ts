@@ -1,4 +1,5 @@
 import './styles.css';
+import { listen } from '@tauri-apps/api/event';
 import {
   acceptEula,
   applySafeArea,
@@ -1322,6 +1323,61 @@ window.addEventListener('popstate', () => {
   }
 });
 
+/** 监听 Rust 首次下载播放器/加固壳运行时的进度，显示浮动进度条。 */
+async function bindRuntimeDownloadProgress() {
+  const label: Record<string, string> = { mpv: '播放器组件', jvm: '加固壳运行时' };
+  let box: HTMLElement | null = null;
+  let fill: HTMLElement | null = null;
+  let pctEl: HTMLElement | null = null;
+  let hideTimer = 0;
+
+  const ensureBox = () => {
+    if (box) return;
+    box = document.createElement('div');
+    box.className = 'rtdl';
+    box.innerHTML =
+      '<div class="rtdl__row"><span class="rtdl__label">正在准备组件…</span><span class="rtdl__pct">0%</span></div>' +
+      '<div class="rtdl__track"><div class="rtdl__fill"></div></div>';
+    document.body.appendChild(box);
+    fill = box.querySelector<HTMLElement>('.rtdl__fill');
+    pctEl = box.querySelector<HTMLElement>('.rtdl__pct');
+  };
+  const hide = (delay = 1200) => {
+    window.clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => {
+      box?.remove();
+      box = null; fill = null; pctEl = null;
+    }, delay);
+  };
+
+  try {
+    await listen<{ component: string; phase: string; percent: number; message: string }>(
+      'runtime://download',
+      (e) => {
+        const p = e.payload;
+        if (p.phase === 'error') {
+          ensureBox();
+          if (box) (box.querySelector('.rtdl__label') as HTMLElement).textContent =
+            `${label[p.component] ?? '组件'}下载失败`;
+          if (pctEl) pctEl.textContent = '!';
+          if (fill) fill.style.width = '100%';
+          hide(4000);
+          showToast(p.message || '下载失败，请检查网络后重试');
+          return;
+        }
+        ensureBox();
+        window.clearTimeout(hideTimer);
+        const title = p.phase === 'done' ? '组件已就绪' : `正在下载${label[p.component] ?? '组件'}`;
+        if (box) (box.querySelector('.rtdl__label') as HTMLElement).textContent = title;
+        if (fill) fill.style.width = `${Math.max(0, Math.min(100, p.percent ?? 0))}%`;
+        if (pctEl) pctEl.textContent = p.phase === 'done' ? '完成' : `${p.percent ?? 0}%`;
+        if (p.phase === 'done') hide(1500);
+      },
+    );
+  } catch { /* 非 Tauri 环境忽略 */ }
+}
+
 await store.init();
 await applySafeArea();
 render();
+void bindRuntimeDownloadProgress();

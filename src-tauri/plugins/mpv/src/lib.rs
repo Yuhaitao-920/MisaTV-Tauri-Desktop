@@ -7,6 +7,8 @@ pub use models::*;
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+mod fetch;
 #[cfg(not(target_os = "android"))]
 mod ipc;
 #[cfg(mobile)]
