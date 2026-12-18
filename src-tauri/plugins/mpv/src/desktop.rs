@@ -153,6 +153,13 @@ impl<R: Runtime> Mpv<R> {
         }
 
         *guard = Some(session);
+        // 【2026-12-19 黑屏根因】必须先释放 session 锁再调用 sync_video_rect()：
+        // 该函数内部会再次 self.session.lock()，而 std::sync::Mutex 不可重入。
+        // 旧代码在持有 guard 的情况下直接调用 → create() 100% 自死锁，Rust 日志
+        // 停在 `create: window-id=...`，Tauri command 永不返回，前端 loadFile 从未
+        // 执行，mpv 子窗口空白透出桌面（截图的“视频区透出文件管理器”）。
+        drop(guard);
+        log::info!("[Mpv] create: session 锁已释放，准备 syncVideoRect");
         #[cfg(windows)]
         let _ = self.sync_video_rect();
         Ok(())
