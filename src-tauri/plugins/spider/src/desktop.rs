@@ -4,7 +4,9 @@
 //! unidbg 解包加固壳 → JSON-RPC 调 home/search/detail/play。随包资源（JRE17 +
 //! shim/native/d2j/maven jar）由 CI 下载打包，首次使用释放到可写数据目录。
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,6 +27,10 @@ struct State {
     instances: HashMap<String, String>,
     /// 当前 --serve 的 jar 列表（分号分隔）
     jar_list: String,
+    /// 上次注入到加固壳的网盘凭据指纹。凭据变化时须重建 JVM：
+    /// 加固壳在蜘蛛 init() 时把 Cookie 读进静态字段并缓存"未登录/已登录"，
+    /// 长驻 JVM 不重启就不会重读磁盘上刚扫码写入的新 Cookie。
+    cred_fingerprint: String,
 }
 
 pub struct Spider<R: Runtime> {
@@ -51,6 +57,7 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
             bridge: Arc::new(Bridge::new(PathBuf::new(), String::new(), Vec::new())),
             instances: HashMap::new(),
             jar_list: String::new(),
+            cred_fingerprint: String::new(),
         }),
         app: app.clone(),
         _marker: std::marker::PhantomData,
@@ -249,7 +256,47 @@ impl<R: Runtime> Spider<R> {
         let data_dir = self.paths.root.clone();
         let tmp_dir = std::env::temp_dir();
         crate::drive_sync::sync_all(&cache, &data_dir, &tmp_dir, &payload.cookies, &payload.seed);
+
+        // 凭据变化后必须重建 JVM：加固壳（wex/aowu 等）在蜘蛛 init(ext) 时把 Cookie
+        // 读进静态字段并缓存"未登录"判定，长驻 JVM 不重启就不会重读刚写入的新 Cookie，
+        // 于是扫码成功后 playerContent 仍回「还没有配置夸克 Cookie」。
+        // 上游用一次性 JVM（每次取链新建进程）天然规避；桌面版是常驻桥，这里显式重建。
+        // 指纹只在真正变化时触发，正常播放不会重启，避免拖慢取流。
+        let fingerprint = Self::credential_fingerprint(&payload.cookies, &payload.seed);
+        {
+            let mut st = match self.state.lock() { Ok(s) => s, Err(_) => return Ok(SpiderResult {
+                ok: true, data: String::new(), error: String::new(), proxy_port: 0, debug: String::new(),
+            }) };
+            let prev = st.cred_fingerprint.clone();
+            // 首次调用且无任何凭据：仅记录基线，不重启（此时 JVM 多半还没起来）。
+            let no_creds = payload.cookies.is_empty() && payload.seed.is_empty();
+            let changed = !prev.is_empty() && prev != fingerprint;
+            st.cred_fingerprint = fingerprint;
+            if changed && !no_creds {
+                // 关掉旧 JVM 并清空已缓存的蜘蛛实例；下一次 load_spider/play 会走
+                // ensure_started 重建 JVM、重新 __warm__/init，从而读到新 Cookie。
+                st.bridge.shutdown();
+                st.instances.clear();
+                log::info!("[Spider] 网盘凭据已变化，重启解析引擎以重新读取 Cookie");
+            }
+        }
+
         Ok(SpiderResult { ok: true, data: String::new(), error: String::new(), proxy_port: 0, debug: String::new() })
+    }
+
+    /// 由 cookies + seed 计算稳定指纹（BTreeMap 排序，避免 HashMap 迭代顺序抖动）。
+    fn credential_fingerprint(
+        cookies: &HashMap<String, String>,
+        seed: &HashMap<String, String>,
+    ) -> String {
+        let mut sorted: Vec<(&String, &String)> = cookies.iter().chain(seed.iter()).collect();
+        sorted.sort_by(|a, b| a.0.cmp(b.0).then_with(|| a.1.cmp(b.1)));
+        let mut hasher = DefaultHasher::new();
+        for (k, v) in sorted {
+            k.hash(&mut hasher);
+            v.hash(&mut hasher);
+        }
+        format!("{:016x}:{}", hasher.finish(), cookies.len() + seed.len())
     }
 
     pub fn unload(&self) -> Result<SpiderResult> {
