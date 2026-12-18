@@ -16,6 +16,7 @@ import {
   importBackup,
   importLive,
   importSubscription,
+  mpv,
   normalizeSpiderPlay,
   openExternal,
   recordHistory,
@@ -109,6 +110,9 @@ let currentTitle = '';
 let currentVod: Vod | null = null;
 let currentPlayUrl = '';
 let currentPlayHeaders: Record<string, string> = {};
+/** 进入播放器前的原始选集地址：看门狗换源重取时必须用它重新 resolve_play，
+ *  currentPlayUrl 是已解析出的 /chunk 代理地址，不能当成源地址再解析。 */
+let currentPlaySourceUrl = '';
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 当前页面影片列表，供打开详情时取回完整 Vod（含 source）。 */
 let listCache: Vod[] = [];
@@ -881,7 +885,19 @@ async function renderTab() {
   }
 
   if (overlay === 'player') {
-    host.innerHTML = renderPlayer({
+    // 看门狗换源重取：重新解析一条全新的 chunk 会话再进播放器。
+    // 必须先停掉当前播放器的轮询/mpv 会话，避免两个 chunk 会话互相 reset。
+    const onReload = () => {
+      const old = host.querySelector<HTMLElement>('#page-player') as
+        | (HTMLElement & { _cleanup?: () => void }) | null;
+      old?._cleanup?.();
+      void mpv.destroy().catch(() => {});
+      const src = currentPlaySourceUrl || currentPlayUrl;
+      // 换源要绕过 enterPlayer 的 url 去重锁（源地址未变，锁可能仍在），
+      // 直接走 doEnterPlayer 重新 resolve_play 拿新的 chunk id。
+      void doEnterPlayer(currentTitle, src, false);
+    };
+    const playerCtx = {
       title: currentTitle,
       url: currentPlayUrl,
       vod: currentVod,
@@ -889,19 +905,12 @@ async function renderTab() {
       episodes: currentEpisodes,
       headers: currentPlayHeaders,
       onBack: () => goBack(),
-      onPlayNext: (idx) => playEpisode(idx),
-    });
+      onPlayNext: (idx: number) => playEpisode(idx),
+      onReload,
+    };
+    host.innerHTML = renderPlayer(playerCtx);
     navSlot.innerHTML = '';
-    await bindPlayer(host, {
-      title: currentTitle,
-      url: currentPlayUrl,
-      vod: currentVod,
-      settings: store.state?.settings,
-      episodes: currentEpisodes,
-      headers: currentPlayHeaders,
-      onBack: () => goBack(),
-      onPlayNext: (idx) => playEpisode(idx),
-    });
+    await bindPlayer(host, playerCtx);
     return;
   }
 
@@ -1217,6 +1226,7 @@ async function enterPlayer(title: string, url: string, allowLogin = true) {
 
 async function doEnterPlayer(title: string, url: string, allowLogin = true) {
   currentTitle = title;
+  currentPlaySourceUrl = url;
   // 不要把选集里的原始 ID（例如夸克分享 token）当成播放地址。
   // 只有经过蜘蛛/解析确认的可播放 URL 才允许进入播放器。
   currentPlayUrl = '';

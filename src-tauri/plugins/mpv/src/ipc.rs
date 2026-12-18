@@ -84,10 +84,47 @@ impl MpvSession {
             cmd.arg(url);
         }
 
+        // 对齐 Kotlin 桌面版 DesktopPlayer.play()：mpv 输出不再静默丢弃。
+        // 卡死时（demuxer 读不出索引 / 取流被 reset）必须能从运行日志看到 mpv 的真实报错，
+        // 否则日志里只有 resolve_play 成功、没有任何播放器信息，无法定位。
+        // 用管道接住 stdout/stderr，各起一个守护线程把前 120 行写进运行日志；
+        // 行读完后循环自然结束，不阻塞 mpv 退出。
         cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let child = cmd.spawn().map_err(|e| Error::Io(e))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| Error::Io(e))?;
+        if let Some(out) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut n = 0usize;
+                for line in std::io::BufReader::new(out).lines() {
+                    match line {
+                        Ok(l) => {
+                            if n < 120 {
+                                log::warn!("[MpvOut] {}", l.chars().take(300).collect::<String>());
+                                n += 1;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+        if let Some(err) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let mut n = 0usize;
+                for line in std::io::BufReader::new(err).lines() {
+                    match line {
+                        Ok(l) => {
+                            if n < 120 {
+                                log::warn!("[MpvErr] {}", l.chars().take(300).collect::<String>());
+                                n += 1;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
 
         // 连接命名管道：mpv 启动到建管道有短暂延迟，轮询等待最多 8 秒。
         let deadline = Instant::now() + Duration::from_secs(8);

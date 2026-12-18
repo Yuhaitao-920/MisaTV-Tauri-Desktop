@@ -12,6 +12,12 @@ export interface PlayerContext {
   headers?: Record<string, string>;
   onBack: () => void;
   onPlayNext?: (index: number) => void;
+  /**
+   * 卡死换源重取：重新走 resolve_play 拿一条全新的 chunk 会话再进播放器。
+   * 对齐上游「读不出索引→换源重取」——同一 chunk id 会话 reset 后 loadFile 同一
+   * 地址无效（日志里 /raw 反复 206 + Connection reset by peer，进度一直 0）。
+   */
+  onReload?: () => void;
 }
 
 function esc(s: string) {
@@ -251,9 +257,12 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let controlsTimer = 0;
   let started = false;
   // 卡死看门狗：夸克 /chunk 流偶发 demuxer 读不出索引，time-pos 一直 0。
-  // 对齐上游「读不出索引→换源重取」，自动重新取流一次，且只重试一次避免死循环。
+  // 对齐上游「读不出索引→换源重取」：真正有效的是重新 resolve_play 拿一条新 chunk
+  // 会话（见 main.ts 的 onReload），而不是把同一个失效地址 loadFile 回同一会话。
+  // 最多重取一次，避免死循环；watchdogFired 防止换源重渲染后旧定时器再次触发。
   let watchdogStart = 0;
   let watchdogRetried = false;
+  let watchdogFired = false;
   const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
 
   const setPlayingIcon = () => {
@@ -585,15 +594,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       timeEl.textContent = fmt(lastPos);
       totalEl.textContent = fmt(duration);
 
-      // 卡死看门狗：起播后 8 秒内进度仍为 0、且未暂停（排除用户主动暂停），
-      // 判定 demuxer 未读出索引 → 自动重新取流一次。只重试一次，避免死循环。
-      if (started && !watchdogRetried && watchdogStart > 0 && !st.paused
-          && lastPos < 0.2 && Date.now() - watchdogStart > 8000) {
-        watchdogRetried = true;
-        toast('取流卡住，正在重新加载…');
-        void mpv.loadFile(ctx.url, ctx.headers).catch(() => {});
-        watchdogStart = Date.now();
-      }
+      // 卡死检测已移到独立看门狗定时器（见 watchdogTimer）：
+      // 这里只更新 lastPos/playing 缓存，不再依赖 getState 成功后才能判断卡死。
 
       // 进度记忆（无痕模式不写观看历史/断点，对齐上游 incognito）
       if (s.progressMemory && !s.incognito && ctx.vod && started && lastPos > 3) {
@@ -609,6 +611,29 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     } catch { /* 预览态忽略 */ }
   };
   const poll = window.setInterval(() => void tick(), 1000);
+
+  // 独立卡死看门狗：不调用任何 IPC，只看 tick 回填的进度缓存。
+  // 关键：mpv 卡死时 getState 内多条串行 IPC 命令会各等 6 秒超时，若把看门狗
+  // 写在 tick() 里就永远执行不到——这正是日志里只能靠手动重启恢复的原因。
+  // 起播后 8 秒进度仍为 0 → 换源重取（对齐上游「读不出索引→换源重取」）。
+  const watchdogTimer = window.setInterval(() => {
+    if (watchdogRetried || watchdogFired || !started || watchdogStart <= 0) return;
+    if (lastPos >= 0.2 || Date.now() - watchdogStart < 8000) return;
+    watchdogRetried = true;
+    if (ctx.onReload) {
+      watchdogFired = true;
+      toast('取流卡住，正在换源重取…');
+      ctx.onReload();
+    } else {
+      // 无上层回调时的兜底：重建 mpv 会话再载入，仍然失败则交给用户。
+      toast('取流卡住，正在重建播放器…');
+      void mpv.destroy()
+        .then(() => mpv.create())
+        .then(() => mpv.loadFile(ctx.url, ctx.headers))
+        .then(() => { watchdogStart = Date.now(); watchdogRetried = false; })
+        .catch(() => {});
+    }
+  }, 1000);
 
   // Windows：窗口尺寸变化后把 mpv 视频子窗口重新贴合主窗口客户区，
   // 否则视频会停留在打开播放器时的旧尺寸，看起来像「分离」。
@@ -679,6 +704,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 清理函数挂到 page，供 goBack 调用
   (page as unknown as { _cleanup?: () => void })._cleanup = () => {
     clearInterval(poll);
+    clearInterval(watchdogTimer);
     clearInterval(dmTimer);
     window.removeEventListener('resize', onResize);
     clearSleep();
