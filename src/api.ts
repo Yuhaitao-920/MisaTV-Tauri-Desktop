@@ -997,7 +997,7 @@ function driveCookieMissingHint(provider: string): string {
 }
 
 /** 该网盘是否已有可用凭据（对齐上游 app.hasDriveAccount），避免重复登录。 */
-async function hasDriveAccount(provider: string): Promise<boolean> {
+export async function hasDriveAccount(provider: string): Promise<boolean> {
   try {
     const state = await getState();
     return (state.netdisks ?? []).some(

@@ -24,6 +24,7 @@ import {
   resolveParse,
   resolvePlay,
   driveHint,
+  hasDriveAccount,
   promptDriveLogin,
   windowMinimize,
   windowToggleMaximize,
@@ -1313,13 +1314,13 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
   }
 
   if (!play.url) {
-    // 对齐上游 _openEpisode：线路缺网盘凭据时直接弹扫码，成功后自动重试一次。
+    // 对齐上游 detail_page.dart：只有本机确实没登录该网盘时才弹登录框。
+    // 已登录就绝不弹——否则分享失效（HTTP 404）会被误当成凭据过期，反复要求扫码。
     const hint = driveHint(`${flag} ${play.message} ${resolveError}`);
-    if (allowLogin && hint) {
-      // 取链已明确失败，强制弹扫码框（即使本地存过凭据——可能已失效）。
-      const ready = await promptDriveLogin(hint, play.message || resolveError, true);
+    if (allowLogin && hint && !(await hasDriveAccount(hint))) {
+      const ready = await promptDriveLogin(hint, play.message || resolveError);
       if (ready) {
-        // 扫码重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
+        // 登录成功后重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
         // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。
         await doEnterPlayer(title, url, false);
         return;
