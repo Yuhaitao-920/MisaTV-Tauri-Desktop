@@ -626,7 +626,7 @@ const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
     cookieScopes: ['https://drive-pc.quark.cn'], readyCookies: [],
     checkUrl: 'https://drive-pc.quark.cn/1/clouddrive/member?pr=ucpro&fr=pc&uc_param_str=&fetch_subscribe=true&_ch=home&fetch_identity=true',
     checkReferer: 'https://pan.quark.cn/',
-    hint: '在下方官方网页中扫码登录，成功后自动读取 Cookie',
+    hint: '推荐「应用内扫码」：用夸克 App 扫码即可自动登录；也可打开网页导入 Cookie',
     isolate: true,
     loginSelectors: ['.first-screen .right', '.login-component', '#登录账号'],
     hideSelectors: ['.feature-screen'], extraCss: '', useLocalStorageToken: false,
@@ -638,7 +638,7 @@ const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
     cookieScopes: ['https://pc-api.uc.cn', 'https://fast.uc.cn'], readyCookies: [],
     checkUrl: 'https://pc-api.uc.cn/1/clouddrive/member?entry=ft&fr=pc&pr=UCBrowser&fetch_subscribe=true&_ch=home',
     checkReferer: 'https://drive.uc.cn/',
-    hint: '页面顶部可切换「微信扫码 / UC扫码」两个二维码；TV 授权见右下角',
+    hint: '推荐「应用内扫码」：用 UC 浏览器 App 扫码即可自动登录；也可打开网页导入 Cookie',
     isolate: true,
     loginSelectors: ['.login-component-modal'],
     hideSelectors: ['.rights-list', '.modal-left', '.header-wrap'],
@@ -678,6 +678,63 @@ const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
     checkUrl: '', checkReferer: 'https://www.guangyapan.com/',
     hint: '在下方官方网页中扫码登录，成功后自动读取 Cookie',
     isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: true,
+  },
+  // wex/PanConfig 配置中心支持的网盘：本机不内置扫码，统一走浏览器登录 + Cookie 导入。
+  pan189: {
+    provider: 'pan189', name: '天翼云盘',
+    loginUrl: 'https://cloud.189.cn/', scope: 'https://cloud.189.cn',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://cloud.189.cn/',
+    hint: '在天翼云盘网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  pan123: {
+    provider: 'pan123', name: '123 云盘',
+    loginUrl: 'https://www.123pan.com/', scope: 'https://www.123pan.com',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.123pan.com/',
+    hint: '在 123 云盘网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  pan139: {
+    provider: 'pan139', name: '移动云盘',
+    loginUrl: 'https://yun.139.com/', scope: 'https://yun.139.com',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://yun.139.com/',
+    hint: '在移动云盘网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  pan1me: {
+    provider: 'pan1me', name: '一号盘',
+    loginUrl: 'https://www.1me.com/', scope: 'https://www.1me.com',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.1me.com/',
+    hint: '在一号盘网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  panlian: {
+    provider: 'panlian', name: '盘链',
+    loginUrl: 'https://www.panlink.cn/', scope: 'https://www.panlink.cn',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.panlink.cn/',
+    hint: '在盘链网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  guanying: {
+    provider: 'guanying', name: '挂载直链',
+    loginUrl: '', scope: '',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: '',
+    hint: '直链挂载通常无需登录，可直接播放；如需鉴权请粘贴 Cookie',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  woniu: {
+    provider: 'woniu', name: '蜗牛 4K',
+    loginUrl: 'https://www.woniu4k.com/', scope: 'https://www.woniu4k.com',
+    authCookies: [], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.woniu4k.com/',
+    hint: '在蜗牛 4K 网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
   },
 };
 
@@ -722,6 +779,14 @@ export function driveHint(text: string): string | null {
   if (/(^|[^0-9])115([^0-9]|$)/.test(value)) return '115';
   if (/xunlei|thunder|迅雷/i.test(value)) return 'thunder';
   if (/guangya|光鸭|光雅/i.test(value)) return 'guangya';
+  // wex/PanConfig 配置中心网盘（对齐上游 driveProviderOfClassName）。
+  if (/天翼|pan189|189云/i.test(value)) return 'pan189';
+  if (/(^|[^0-9])123([^0-9]|$)|123云|123盘/i.test(value)) return 'pan123';
+  if (/移动云|和彩云|139|pan139/i.test(value)) return 'pan139';
+  if (/一号盘|pan1me/i.test(value)) return 'pan1me';
+  if (/盘链|panlian/i.test(value)) return 'panlian';
+  if (/挂载|直链|guanying/i.test(value)) return 'guanying';
+  if (/蜗牛|woniu/i.test(value)) return 'woniu';
   return null;
 }
 
@@ -785,7 +850,8 @@ export async function promptDriveLogin(provider: string, message = ''): Promise<
       resolve(ok);
     };
 
-    const canQr = provider === 'aliyun' || provider === 'custom';
+    // 应用内真扫码：夸克/UC（CAS）、阿里云盘、自定义接口。默认展示扫码 tab。
+    const canQr = provider === 'aliyun' || provider === 'quark' || provider === 'uc' || provider === 'custom';
     const el = document.createElement('div');
     el.className = 'overlay';
     el.setAttribute('data-drive-login', '1');
@@ -796,10 +862,10 @@ export async function promptDriveLogin(provider: string, message = ''): Promise<
           ${message ? escHtml(message) + '<br>' : ''}${escHtml(config.hint || '扫码登录成功后即可继续播放')}
         </p>
         <div class="nd-tabs">
-          <button class="nd-tab is-active" data-dl-tab="cookie">网页登录 · Cookie</button>
-          ${canQr ? '<button class="nd-tab" data-dl-tab="qr">应用内扫码</button>' : ''}
+          ${canQr ? '<button class="nd-tab is-active" data-dl-tab="qr">应用内扫码（推荐）</button>' : ''}
+          <button class="nd-tab${canQr ? '' : ' is-active'}" data-dl-tab="cookie">网页登录 · Cookie</button>
         </div>
-        <div class="nd-pane" data-dl-pane="cookie">
+        <div class="nd-pane" data-dl-pane="cookie"${canQr ? ' style="display:none"' : ''}>
           <button class="btn-ghost" data-dl-open style="width:100%;margin:10px 0">打开 ${escHtml(config.name)} 官方登录页</button>
           <div class="setting-item"><span class="setting-item__label">登录后复制 Cookie，粘贴到下方</span></div>
           <textarea class="dialog-input" rows="4" id="dl-cookie" placeholder="key=value; key2=value2"></textarea>
@@ -810,7 +876,7 @@ export async function promptDriveLogin(provider: string, message = ''): Promise<
           </div>
         </div>
         ${canQr ? `
-        <div class="nd-pane" data-dl-pane="qr" style="display:none">
+        <div class="nd-pane" data-dl-pane="qr">
           ${provider === 'custom' ? `
             <input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
             <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />
@@ -870,15 +936,18 @@ export async function promptDriveLogin(provider: string, message = ''): Promise<
           try {
             const st = await netdiskPoll(cfg, session.state);
             if (st.tip) tip.textContent = String(st.tip);
-            const status = String(st.status || '');
+            const status = String(st.status || '').toUpperCase();
+            // SCANED/WAITING 是等待扫码的中间态，只更新提示继续轮询。
             if (status === 'EXPIRED' || status === 'CANCELED') {
-              window.clearInterval(pollTimer); tip.textContent = String(st.tip || '二维码已失效');
+              window.clearInterval(pollTimer); tip.textContent = String(st.tip || '二维码已失效，请重新获取');
+              return;
             }
-            if (status === 'CONFIRMED' || status === 'confirmed' || status === 'scanned') {
+            if (status === 'CONFIRMED') {
               window.clearInterval(pollTimer);
               const account = st.account as NetdiskAccount | undefined;
               if (account) {
                 await saveNetdisk(account);
+                tip.textContent = '登录成功，正在继续播放…';
                 done(true);
               } else {
                 // 自定义接口：回调里已自行保存，回到 Cookie 页继续。
