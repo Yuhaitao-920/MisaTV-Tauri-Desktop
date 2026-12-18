@@ -57,7 +57,7 @@
 | v2.6 | `aaee02f`→`e2d35c3` | 瘦包改造：mpv/JRE 运行时从随包改为首次使用按需下载，安装包 313MB→个位数 MB |
 | v2.7 | `8967402` | 追加全内置离线版 MSI（mpv + JVM 随包，装完即用），与瘦包同一 CI 双产物 |
 | v2.8 | `556f41e` | 网盘登录对齐上游：夸克/UC CAS 应用内真扫码 + 补齐 15 家服务商；前端轮询只认 CONFIRMED |
-| v2.8.1 | `a5f9831` 本次 | CAS 协议严格按上游单测校正：UUIDv4 request_id、ctoken 域隔离、__puus 补发只带 auth cookie |
+| v2.8.1 | `a5f9831`→`ee0886d` | CAS 协议严格按上游单测校正：UUIDv4 request_id、ctoken 域隔离、__puus 补发只带 auth cookie；补齐 aliyun/115 登录配置 |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -289,7 +289,11 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - `ctoken` 隔离为 `pan.quark.cn` host-only，存到 `QuarkQrSession.ctoken`，只发 pan 域；`.quark.cn` 域 Cookie 存 `shared`，才发所有子域；`uop.quark.cn` 请求绝不携带 ctoken（上游单测钉死「host-scoped CSRF cookie leaked from pan to uop」）；
   - exchange 带 `X-CSRF-Token: ctoken`；`__puus` 补发探测只带 auth cookie（`__pus` 等），不带 ctoken（对齐「directory probe must validate the issued cookie by itself」）。
 - **本地校验**：`cargo check --offline` = 0 错（仅历史 warning）；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
-- **云端校验**：桌面 run `50229930891`（commit `a5f9831`）结果见下方交付说明；v2.8 初版 run `50229293527` 被新 commit 的 concurrency 取消，属正常。仓库里 `Android APK` workflow 的失败是历史遗留（本仓库无安卓源码），与桌面版无关。
+- **v2.8.1 追加两处修复**：
+  - 上游补发单测里 `drive-pc.quark.cn` 探测接口下发的 `__puus=…; Path=/` **没有 Domain 属性**，旧吸收规则会丢弃它，导致 Web 票据只发 `__pus` 时补发 `__puus` 失败。改为：登录态 6 个 Cookie 无论有无 Domain 都吸收；`ctoken` 仍严格 host-only 隔离；`cas_auth_header` 只输出登录态 Cookie（移除无效的 ctoken 参数）。
+  - 前端 `DRIVE_LOGINS` 此前只有 12 家，**漏了 `aliyun` 与 `115`**——而 `promptDriveLogin` 对 aliyun 已判断走扫码，却因配置缺失直接返回 false，导致阿里云盘/115 登录框弹不出来。补齐后后端 `providers()` 的 15 家与前端配置一一对应（bili 走可选放行不需配置）；`driveHint` 补 `优汐→uc`、`阿里云盘→aliyun` 分类名识别。
+- **本地校验**：`cargo check --offline` = 0 错（仅历史 warning）；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
+- **云端校验**：最终 commit `ee0886d`，桌面 run 见版本表/交付说明；v2.8/v2.8.1 的多个中途 run 被后续 commit 的 concurrency 取消，属正常。仓库里 `Android APK` workflow 的失败是历史遗留（本仓库无安卓源码），与桌面版无关。
 - **待真机验证**：夸克/UC App 扫码 → 确认 → Cookie 落库 → 回到「夸克原画」线路重播应能出链；若扫码后仍报 auth，先在设置里查看运行日志确认 `sync_drive_accounts` 是否把 Cookie 写进壳。
 
 ### 另一台电脑如何更新
