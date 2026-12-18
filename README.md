@@ -67,6 +67,7 @@
 | v2.12 | `a9a7059` | 修复播放卡死：mpv 输出进运行日志；看门狗脱离被 IPC 阻塞的 tick；卡住时重新 `resolve_play` 获取新 chunk 会话 |
 | v2.13 | `ab7459a` | 修复扫码登录后仍报「还没有配置夸克 Cookie」：凭据写入后重建长驻 JVM，让加固壳重新读取新 Cookie |
 | v2.14 | `dd18df0`→`0f6c04c` | 设置页四分页按上游 1:1 还原：内容订阅 / 播放与外观 / 网盘与数据 / 安全与关于，补齐 Kazumi 规则、源审计、源健康、界面与首页、播放行为、缓冲与缓存、画面与播放器、下载与网盘、隐私与快捷键、关于卡片 |
+| v2.15 | `7fe779c7438f` | 播放卡死根因修复（唯一命名管道 + kill/wait + 看门狗前置）+ 网盘账户页按上游 1:1 + 全局标题栏拖拽 + 底部导航常驻 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -156,12 +157,35 @@
 - **云端校验**：与 v2.13 同为 run `50302101105` success（设置页代码与扫码修复在同一批次构建），产物哈希见上方 v2.13 校验节。
 - **待真机验证**：四个分页的 section 文案、摘要、图标、胶囊选中态与截图一致；各开关点击后重启保持。
 
+## 修复记录（v2.15 播放卡死 / 网盘页 / 全局拖拽 / 常驻导航，2026-12-18）
+
+用户反馈「播放卡死」，并附当天日志：日志里 `resolve_play` 已成功返回 `/chunk` 代理地址，但之后没有任何 `[MpvOut]` / `[MpvErr]`，进度始终不动。随后又要求「以后都按上游把网盘页对齐，所有页面顶部可以拖拽，底部导航栏像上游一样常驻，加载慢修复」。
+
+- **播放卡死根因**：
+  - 看门狗武装时机错误：`started/watchdogStart` 在 `mpv.loadFile()` 成功后才设置；chunk 流卡住时 `loadFile` 的 IPC 超时被 catch 吞掉，看门狗永远不会触发。
+  - 旧 mpv 会话只发 IPC `quit`，没有同步等待进程退出；快速销毁/重建时可能复连残留命名管道或留下孤儿进程。
+- **修复**：
+  - `src/pages/player.ts`：看门狗在 `loadFile()` 之前武装，`loadFile` 失败只记 warning，8 秒后由看门狗重新 `resolve_play` 换源重取。
+  - `src-tauri/plugins/mpv/src/ipc.rs`：每次会话使用唯一命名管道（`SESSION_SEQ`）；新增 `terminate()`（kill + wait）与 `Drop`，IPC 连接失败也主动清理子进程。
+  - `src-tauri/plugins/mpv/src/desktop.rs`：`create()` / `destroy()` 都走同步 `terminate()`，确认旧 mpv 与旧管道释放后再启动新会话。
+- **网盘账户页 1:1**：对照上游 `settings_page.dart::_openDriveAccounts`、`common_tiles.dart::_DriveAccountRow`、`drive_login_types.dart` 重写 `src/pages/features.ts` 的网盘弹窗：15 家服务商顺序与名称、登录状态点、`扫码登录` / `粘贴 Cookie` / `TV 扫码` / `手动 Cookie` / `退出` 按钮齐全；新增 `delete_netdisk` command，退出时同时清空蜘蛛壳 Cookie 通道，避免旧 Cookie 残留。
+- **所有页面顶部拖拽**：新增 `window_start_drag` Tauri command；`src/main.ts` 用 pointerdown 事件委托覆盖首页、搜索、直播、追剧、功能、设置、详情、播放器及所有二/三/四级页面标题区，排除按钮/输入框避免抢点击。全局标题栏已有 `data-tauri-drag-region`，不重复绑定。
+- **底部导航常驻**：`renderTab()` 开头先 `syncNav()`，导航 DOM 只创建一次，后续只切换 `is-active` 与 indicator；不再等首页网络数据、不再每次重建导航，修复切 Tab 时底部栏延迟出现/闪现消失。
+- **本地校验**：`npx tsc --noEmit` = 0 错；`npm run build` 通过；Rust 改动用 `rustfmt --edition 2021 --check` 检查。按 README 约定，本地 `cargo check` 受 `dlltool.exe` 缺失限制，以云端真实构建为准。
+- **云端校验**（远端 commit `7fe779c7438ffcd504a0ea387310ab099c00bb3b`，CI run `50313777872` **success**）：
+  - artifact `17235103138` `misatv-tauri-desktop-msi-full`：artifact zip 180,046,341 B（SHA256 `8a3b44831ab19fa53af09ae7e041845540b0b0fefb260a6ebb0bf5df5d0cd76d`），内层全内置 MSI 181,096,607 B（SHA256 `9576da245f1aec8ae3092e8c3f60e7125448b57b9ed9ad40a2263892927d9794`），MSI 头 `d0cf11e0`
+  - artifact `17235255481` `misatv-tauri-desktop-msi`：artifact zip 6,445,351 B（SHA256 `a67bd833b34049c9e72a0c60a9e32034e2668c2f22e4e8911d31d0892eb8214e`），内层瘦包 MSI 6,668,288 B（SHA256 `49220dfdc0b36fc8231b278a7713518f4a5a237463bd0e1a875dd76849b8a667`），MSI 头 `d0cf11e0`
+  - artifact `17232943895` `misatv-tauri-desktop-portable`：artifact zip 10,907,750 B（SHA256 `228b7746e5ebb0c807e89d2dfc19cbd84ae65578bc9e425d6952c50af4e4b057`），内层便携 ZIP 10,904,303 B（SHA256 `a6c3b5adf89a578f7491806a1302c143b7eb70e8826842ee588f530c7a4aaa1b`），内含瘦包 MSI + NSIS EXE
+  - 三个 artifact ZIP 均通过 `testzip()` 完整性检查。
+- **交付文件**：`MisaTV-Tauri-v2.15-full-offline-x64.msi` / `MisaTV-Tauri-v2.15-thin-x64.msi` / `MisaTV-Tauri-v2.15-portable.zip`；Release：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15 （文件名为 ASCII，中文标签见下载页）。
+- **待真机验证**：曾卡死的影片应在 8 秒内自动换源重取；网盘账户弹窗与上游截图一致且退出后重新取链不再带旧 Cookie；详情页/播放器/二三级页面顶部均可拖拽；切换 Tab 时底部导航栏立即常驻显示。
+
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.14 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.14`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.14-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.14-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.14-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.15 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.15-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.15-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.15-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
@@ -417,7 +441,7 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.4 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.4`，下载 `MisaTV-Tauri-Desktop-v2.4-setup.exe`（推荐）或 `MisaTV-Tauri-Desktop-v2.4.msi`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.15 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15`，下载 `MisaTV-Tauri-v2.15-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.15-thin-x64.msi` 或 `MisaTV-Tauri-v2.15-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
