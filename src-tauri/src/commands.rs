@@ -602,11 +602,15 @@ pub async fn resolve_play<R: tauri::Runtime>(
         }
         // 对齐上游 drive_ext：每次取链前把本机网盘凭据同步给蜘蛛壳，
         // 否则扫码成功后重试仍会拿到「还没有配置 Cookie」。
+        // 关键：加固壳（AiWex 系）在 <dataDir>/spider_cache 下运行，并通过
+        // -Dtvbox.spiderCacheDir 从该目录的 files/TV/.quarkcookie 读取 Cookie。
+        // 这里必须写 spider_cache，写成 spider 会让壳永远读不到、即使扫码成功也报
+        // 「还没有配置夸克 Cookie」。与 plugins/spider Paths::new 保持一致。
         let cache_dir = app
             .path()
             .app_data_dir()
             .map_err(|e| e.to_string())?
-            .join("spider")
+            .join("spider_cache")
             .to_string_lossy()
             .into_owned();
         if let Err(e) = services::spider_runtime::sync_drive_accounts(
