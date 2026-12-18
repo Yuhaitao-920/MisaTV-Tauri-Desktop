@@ -70,6 +70,7 @@
 | v2.15 | `7fe779c7438f` | 播放卡死根因修复（唯一命名管道 + kill/wait + 看门狗前置）+ 网盘账户页按上游 1:1 + 全局标题栏拖拽 + 底部导航常驻 |
 | v2.16 | `3ac191351857` | 网盘账户页二次对齐上游：14 家顺序、Cookie/Token 清洗与校验、UC TV 真授权并同步 Wex token |
 | v2.17 | `e3c37a410f6d` | 播放卡死真根因修复：mpv IPC 假超时死锁（读线程 + recv_timeout 真超时）+ 看门狗改进度停滞判据 |
+| v2.18 | `a2712a6e0751` | 黑屏诊断版：看门狗去掉 started 门槛 + create 20s 超时自愈 + 前端/窗口节点日志落盘（定位 create 卡住 vs loadFile 未生效 vs 窗口层级） |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -225,12 +226,36 @@ v2.15 修了「旧管道复连」、v2.16 修了网盘，但用户提供的新�
 - **交付文件**：`MisaTV-Tauri-v2.17-full-offline-x64.msi` / `MisaTV-Tauri-v2.17-thin-x64.msi` / `MisaTV-Tauri-v2.17-portable.zip`；Release：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.17
 - **待真机验证**：曾卡死的沧元图等片能否在进度停滞 8 秒后自动换源续播；日志里会出现 `[Mpv] IPC 命令超时` 或换源 toast；正常播放不应被误判卡死。
 
+## 修复记录（v2.18 播放黑屏诊断版，2026-12-19）
+
+用户提供 12-19 日志 + 截图：装 v2.17 后沧元图仍黑屏，播放器区域**透出桌面**（能看到桌面窗口，底部控制条 0:00/0:00）。日志里 `resolve_play` 成功、唯一命名管道会话 `misatv_mpv_10600_1` 建成，但**无任何 `[Mpv] IPC 命令超时`**、也只有 **1 条 `resolve_play`（无换源）**。
+
+- **诊断结论**：这排除了 v2.17 针对的取流死锁（若卡在 IPC 必打超时日志；若进度停滞看门狗 16s 内必换源产生第 2 条 `resolve_play`）。问题在看门狗链路本身没跑起来。
+- **推断根因**：`player.ts` 的 `started` 在 `await mpv.create()` 成功后才置位，而看门狗第一行 `if (!started) return`。若 `create()` 卡在 mpv.exe 下载/命名管道连接阶段（此阶段不发 IPC 命令 → 无超时日志），`started` 永远 false → 看门狗永不换源 → 界面停 0:00、视频窗口无帧透出桌面。
+- **修复**：
+  - 看门狗去掉 `!started` 门槛，改用进入播放器的绝对时间 `bootAt` 计时；起播宽限 10s 后进度停滞 8s 即换源，最多 3 次。
+  - `create()` 加 20s `Promise.race` 超时保护，超时直接 `onReload` 重建会话。
+  - 新增 `log_frontend` command + 前端 `logFrontend()`：把 create/loadFile/syncVideo/首帧 `getState`、watchdog 每 5s 状态快照写进运行日志（此前前端 console 不落盘，无法诊断）。
+  - Rust `desktop.rs` 记录 mpv exe 路径、wid、`window-id`、`hwnd`、`main_hwnd`、`loadFile` url 等窗口层级信息。
+- **改动文件**：`src/pages/player.ts`、`src/api.ts`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src-tauri/plugins/mpv/src/desktop.rs`。
+
+### 交付校验（v2.18）
+
+- **代码提交**：`a2712a6e0751`（https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/commit/a2712a6e0751）。
+- **云端构建**：Desktop run `50351878512` `completed success`（https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/actions/runs/50351878512）。本地 `tsc --noEmit`、`npm run build`、`rustfmt --edition 2021 --check` 通过。
+- **产物**（三个 artifact ZIP 均通过 `testzip()`）：
+  - 全内置 MSI `MisaTV-Tauri-v2.18-full-offline-x64.msi` 181,133,471 B，SHA256 `40da01069c163fd2cb174900eabb264f074e464006a301d2ce012f76028eaad6`，头 `d0cf11e0`
+  - 瘦包 MSI `MisaTV-Tauri-v2.18-thin-x64.msi` 6,746,112 B，SHA256 `0dd05346ed242e61f1f754da2b012dabc48805023c6a5f1e0df6b4df0a9c799c`，头 `d0cf11e0`
+  - 便携 ZIP `MisaTV-Tauri-v2.18-portable.zip` 11,034,150 B，SHA256 `333ed7996e84d26386a3de0294c85474167238e6a6c6d474f6f3b1c9cc78a729`，头 `504b0304`
+- **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.18
+- **下一步**：请装此版复现黑屏一次并发最新日志。日志会明确显示卡在 create 还是 loadFile、`window-id` 是否等于主窗口、首帧 duration/time-pos，从而一锤定音定位；若 `create 超时 20s` 触发自愈换源后能播，则根因即为 create 卡住。
+
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.17 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.17`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.17-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.17-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.17-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.18 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.18`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.18-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.18-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.18-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
@@ -486,7 +511,7 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.17 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.17`，下载 `MisaTV-Tauri-v2.17-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.17-thin-x64.msi` 或 `MisaTV-Tauri-v2.17-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.18 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.18`，下载 `MisaTV-Tauri-v2.18-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.18-thin-x64.msi` 或 `MisaTV-Tauri-v2.18-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
