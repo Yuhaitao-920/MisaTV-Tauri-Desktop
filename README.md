@@ -58,6 +58,7 @@
 | v2.7 | `8967402` | 追加全内置离线版 MSI（mpv + JVM 随包，装完即用），与瘦包同一 CI 双产物 |
 | v2.8 | `556f41e` | 网盘登录对齐上游：夸克/UC CAS 应用内真扫码 + 补齐 15 家服务商；前端轮询只认 CONFIRMED |
 | v2.8.1 | `a5f9831`→`ee0886d` | CAS 协议严格按上游单测校正：UUIDv4 request_id、ctoken 域隔离、__puus 补发只带 auth cookie；补齐 aliyun/115 登录配置 |
+| v2.8.2 | `ea103bb` | 根因修复：网盘 Cookie 按上游多通道注入加固壳（files/TV/.quarkcookie 等），扫码成功后不再报「还没有配置夸克 Cookie」 |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -294,11 +295,10 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - 前端 `DRIVE_LOGINS` 此前只有 12 家，**漏了 `aliyun` 与 `115`**——而 `promptDriveLogin` 对 aliyun 已判断走扫码，却因配置缺失直接返回 false，导致阿里云盘/115 登录框弹不出来。补齐后后端 `providers()` 的 15 家与前端配置一一对应（bili 走可选放行不需配置）；`driveHint` 补 `优汐→uc`、`阿里云盘→aliyun` 分类名识别。
 - **本地校验**：`cargo check --offline` = 0 错（仅历史 warning）；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
 - **云端校验**：最终 commit `ee0886d`，桌面 run 见版本表/交付说明；v2.8/v2.8.1 的多个中途 run 被后续 commit 的 concurrency 取消，属正常。仓库里 `Android APK` workflow 的失败是历史遗留（本仓库无安卓源码），与桌面版无关。
-- **产物**（桌面 run `50230771117` success，commit `ee0886d`，OLE 头 `d0cf11e0` 校验通过）：
-  - 全内置离线版 MSI `artifact 17197133167` → 内层 **180,707,487 B**（172MB），SHA256 `c080c8223e4f965a3aa312d3ad77915c17be0312a24e5b161f92a47d901c8048`。
-  - 瘦包 MSI `17197471459` → 6,266,880 B，SHA256 `6918461650d19cdbe58c6997476fe48ec756df9348401ae0535c4d9c3f464fde`。
-  - 便携包 `17197181934` → 10,333,078 B，SHA256 `fe0ce2f83b98a530d1502362fa9e0f51c963d10da25c4e604a9c8d3e07911c17`。
-- **待真机验证**：夸克/UC App 扫码 → 确认 → Cookie 落库 → 回到「夸克原画」线路重播应能出链；若扫码后仍报 auth，先在设置里查看运行日志确认 `sync_drive_accounts` 是否把 Cookie 写进壳。
+- **真机日志暴露真正根因（v2.8.2 修复）**：用户二次发来的日志里，13:49 后连续 4 次点播都返回 `playerContent 115 字节` + `msg=[quark](auth) 还没有配置夸克 Cookie`。这句错误**与上游 `spider_env.dart` 文件头注释一字不差**——「桌面端不替它们写文件就会 playerContent 直接回『还没有配置夸克 Cookie』」。说明瓶颈不在 CAS 扫码，而在**扫码成功后凭据送不到加固壳**：桌面 `plugins/spider/src/desktop.rs::sync_drive` 旧实现只写 `<cache>/cookies.json` + 格式错误的 `seed.txt`（key=value），加固壳根本不读。
+- **v2.8.2（`ea103bb`）**：新增 `plugins/spider/src/drive_sync.rs`，1:1 移植上游 `spider_env.sync()` 的全部凭据通道：① `<cache>/files/TV/.quarkcookie` 裸 cookie（wex 主通道）①b `files/aowu/`（嗷呜系）② `<cache>/shared_prefs/seed.txt` 改为 `表名\t键\t值` 行格式、含 `Wex_quark_cookie` 等键与 `pan.thread_proxy_mode=java` ③ `<tmp>/tvbox-ext/TVBox/*.txt`（Pizazz/太太太硬了，JSON `{"cookie":…}`）⑤ `<dataDir>/TVBox/*.txt`（本地中继）；保留 cookies.json 兼容。JVM 已设 `-Dtvbox.spiderCacheDir=<spider_cache>`，写到该目录壳即可读。`cargo check --offline` 通过，CI run `50235931200` success。
+- **定位经验（重要）**：加固壳站点取链失败、错误文本是「还没有配置 XX Cookie」时，**先查凭据有没有写到壳读取的通道文件**（`files/TV/.quarkcookie`、`shared_prefs/seed.txt` 等），别只盯扫码流程本身。上游 `spider_env.dart` 注释直接点名错误文本，是最快的定位线索。
+- **待真机验证**：装 v2.8.2 后，夸克/UC App 扫码确认 → 回到「夸克原画」重播应能出链；若仍报 auth，查看运行日志确认扫码是否成功、以及 `%APPDATA%\com.misatv.rust\spider_cache\files\TV\.quarkcookie` 是否已写入非空内容。
 
 ### 另一台电脑如何更新
 
