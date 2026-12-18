@@ -1,5 +1,8 @@
 import { icons } from '../components/icons';
-import { mpv, openExternal, recordHistory, windowMinimize, windowClose, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+import { mpv, openExternal, recordHistory, windowMinimize, windowClose, logFrontend, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+
+/** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
+const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
 
 export interface PlayerContext {
   title: string;
@@ -266,11 +269,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   //    停滞时长」判据：只要 time-pos 长时间没有任何推进就视为卡死。
   //  - `lastProgressAt` 只在 time-pos 明确前进时刷新；暂停态由 tick 单独跳过。
   //  - 允许有限次换源（最多 3 次），避免第一条新 chunk 又失效时彻底卡死。
-  let watchdogStart = 0;
-  let lastProgressAt = 0;
+  // 关键修复（2026-12-19）：看门狗不能再依赖 `started`。`started` 在
+  // `await mpv.create()` 成功后才置位；若 create 卡在 mpv.exe 下载/命名管道
+  // 连接阶段（此阶段不发 IPC 命令 → 无 IPC 超时日志），`started` 永远 false，
+  // 看门狗第一行 `!started` 直接 return → 永不换源，界面停在 0:00/0:00 黑屏。
+  // 改为：进入播放器就记 `watchdogStart`（绝对时间），看门狗按时长 + 进度判定，
+  // 并给 create 加超时保护（见下方 createWithTimeout）。
+  const bootAt = Date.now();
+  let watchdogStart = bootAt;
+  let lastProgressAt = bootAt;
   let watchdogRetries = 0;
   const WATCHDOG_MAX_RETRIES = 3;
   let watchdogFired = false;
+  let createDone = false; // create() 是否成功返回（仅用于日志诊断，不作为看门狗门槛）
   const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
 
   const setPlayingIcon = () => {
@@ -634,18 +645,26 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // Rust IPC 已改为读线程 + recv_timeout 真超时，不会再持锁死锁；这里再以
   // 「进度停滞时长」为判据：起播宽限 8 秒后，只要 time-pos 连续 8 秒没有前进
   // （无论停在 0 还是 0.x），就换源重取。
+  let diagTick = 0;
   const watchdogTimer = window.setInterval(() => {
-    if (watchdogFired || !started || watchdogStart <= 0) return;
-    if (watchdogRetries >= WATCHDOG_MAX_RETRIES) return;
-    // 起播宽限期：给 demuxer 读索引的时间。
-    if (Date.now() - watchdogStart < 8000) return;
-    // 进度仍在推进 → 正常播放，重置停滞基准后返回。
-    if (Date.now() - lastProgressAt < 8000) return;
+    if (watchdogFired || watchdogRetries >= WATCHDOG_MAX_RETRIES) return;
+    const elapsed = Date.now() - watchdogStart;
+    const staleMs = Date.now() - lastProgressAt;
+    // 诊断日志：每 5 秒一条，落盘到运行日志，用于下次一眼定位卡在哪个阶段。
+    // 正常播放不会有这些日志（elapsed<10000 直接返回）。
+    if (++diagTick % 5 === 0) {
+      pdiag(`watchdog elapsed=${Math.round(elapsed / 1000)}s stale=${Math.round(staleMs / 1000)}s ` +
+        `started=${started} createDone=${createDone} lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)} retry=${watchdogRetries}`);
+    }
+    // 起播宽限期：给 create（管道连接最多 8s）+ demuxer 读索引留足时间。
+    if (elapsed < 10000) return;
+    // 进度仍在推进 → 正常播放。
+    if (staleMs < 8000) return;
 
     watchdogRetries += 1;
+    pdiag(`取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES} → 换源重取 lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)}`);
     console.warn(`[Player] 取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES}，换源重取`, {
-      lastPos,
-      duration,
+      lastPos, duration,
     });
     if (ctx.onReload) {
       // 换源会让上层重新渲染播放器，本实例即将销毁；置 fired 防止旧定时器再触发。
@@ -680,9 +699,36 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
 
   // 初始化 mpv
   try {
-    await mpv.create();
+    pdiag(`create 开始 url=${String(ctx.url).slice(0, 90)}`);
+    // create 超时保护：create 卡在 mpv.exe 下载/命名管道连接时不会发 IPC 命令，
+    // 因此既无 IPC 超时日志、started 也永远 false → 看门狗被挡回 → 黑屏只能强杀。
+    // 20 秒（全内置版 mpv 随包，正常 create < 2s）仍未返回即判定卡住，直接换源重建。
+    const createOk = await Promise.race([
+      mpv.create().then(() => true).catch((e) => {
+        pdiag(`create 抛错 ${String(e)}`);
+        return false;
+      }),
+      new Promise<boolean>((resolve) => {
+        window.setTimeout(() => { pdiag('create 超时 20s'); resolve(false); }, 20000);
+      }),
+    ]);
+    createDone = createOk;
+    pdiag(`create 结束 ok=${createOk}`);
+    if (!createOk) {
+      if (ctx.onReload) {
+        toast('播放器启动超时，正在重建…');
+        watchdogFired = true;
+        void mpv.destroy().catch(() => {});
+        ctx.onReload();
+      } else {
+        pdiag('create 失败且无 onReload，展示降级');
+        throw new Error('播放器初始化超时（mpv 无响应）');
+      }
+      return;
+    }
     // 立即把 mpv 视频窗口压到 WebView2 之下并铺满主窗口，避免弹出独立窗口。
     await mpv.syncVideo().catch(() => {});
+    pdiag('syncVideo#1 完成');
     surface.dataset.mpvReady = 'true';
     page.dataset.ready = 'true';
     // 播放器就绪后立即移除「正在初始化」占位层：mpv 的 SurfaceView 在 WebView 下层，
@@ -706,11 +752,23 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       started = true;
       watchdogStart = Date.now();
       lastProgressAt = watchdogStart;
-      await mpv.loadFile(ctx.url, ctx.headers).catch((e) => {
+      pdiag('loadFile 开始');
+      await mpv.loadFile(ctx.url, ctx.headers).then(() => {
+        pdiag('loadFile 返回成功');
+      }).catch((e) => {
+        pdiag(`loadFile 抛错 ${String(e)}`);
         console.warn('[Player] loadFile 失败，交给看门狗换源重取', e);
       });
       // 视频输出创建后 window-id 才可用，这里再同步一次窗口层级与尺寸。
       await mpv.syncVideo().catch(() => {});
+      pdiag('syncVideo#2 完成');
+      // 首次探测 mpv 实际状态：duration/paused/time-pos 一锤定音区分
+      // 「loadFile 没生效」与「生效但流无数据」，落盘供下次日志定位。
+      void mpv.getState().then((st) => {
+        pdiag(`首帧状态 duration=${st.duration?.toFixed?.(2) ?? st.duration} timePos=${st.timePos?.toFixed?.(2) ?? st.timePos} paused=${st.paused}`);
+      }).catch(() => {});
+    } else {
+      pdiag(`url 不可加载，跳过 loadFile url=${String(ctx.url).slice(0, 90)}`);
     }
     // 默认即 mpv 原生比例，无需主动设置 video-aspect-override；
     // 该属性在部分 libmpv 构建上对 "no" 会报 ErrorPropertyFormat 并触发 VideoReconfig。

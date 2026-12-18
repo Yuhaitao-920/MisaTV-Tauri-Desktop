@@ -1189,6 +1189,14 @@ pub fn window_start_drag(window: tauri::Window) {
     let _ = window.start_dragging();
 }
 
+/// 前端关键节点日志写入运行日志（播放器诊断用）。
+/// 前端 console 不落盘，播放卡死时无法从日志判断卡在 create / loadFile / watchdog，
+/// 因此提供此通道把状态写进 misatv-*.log，便于下次精准定位。
+#[tauri::command]
+pub fn log_frontend(message: String) {
+    log::info!("[Frontend] {}", message);
+}
+
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
 #[tauri::command]
 pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, String> {

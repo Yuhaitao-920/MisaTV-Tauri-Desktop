@@ -46,7 +46,10 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     // 释放到可写数据目录；新包不再内置，这部分自然跳过，改由 create 时按需下载。
     if let Ok(res_dir) = app.path().resource_dir() {
         let target = mpv_dir.join("mpv.exe");
-        let candidates = [res_dir.join("mpv.exe"), res_dir.join("resources").join("mpv.exe")];
+        let candidates = [
+            res_dir.join("mpv.exe"),
+            res_dir.join("resources").join("mpv.exe"),
+        ];
         if let Some(bundled) = candidates.iter().find(|p| p.exists()) {
             let need_copy = match (std::fs::metadata(bundled), std::fs::metadata(&target)) {
                 (Ok(a), Ok(b)) => a.len() != b.len(),
@@ -108,8 +111,7 @@ impl<R: Runtime> Mpv<R> {
         // 新包不含播放器：数据目录无 mpv.exe 时按镜像回退下载。同步执行在
         // Tauri 命令线程池中，不阻塞 UI；进度通过 runtime://download 事件推送。
         if !self.locate_mpv().is_some() {
-            crate::fetch::ensure_mpv(&self.app, &self.mpv_dir)
-                .map_err(Error::Ipc)?;
+            crate::fetch::ensure_mpv(&self.app, &self.mpv_dir).map_err(Error::Ipc)?;
         }
         let mpv = self.locate_mpv().ok_or_else(|| {
             Error::Ipc("未找到 mpv.exe：下载失败，请检查网络或设置 MISATV_MPV 环境变量".into())
@@ -134,14 +136,19 @@ impl<R: Runtime> Mpv<R> {
         #[cfg(not(windows))]
         let wid = None;
 
+        log::info!("[Mpv] create: 启动 mpv exe={} wid={:?}", mpv.display(), wid);
         let mut session = MpvSession::start(&mpv, "", &Default::default(), wid)?;
+        log::info!("[Mpv] create: MpvSession::start 返回，IPC 已连接");
 
         #[cfg(windows)]
         {
             if let Ok(id) = session.get_property_i64("window-id") {
+                log::info!("[Mpv] create: window-id={}", id);
                 if id > 0 {
                     *self.video_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = Some(id as isize);
                 }
+            } else {
+                log::info!("[Mpv] create: window-id 暂不可用（idle 态无 VO，loadFile 后重建）");
             }
         }
 
@@ -188,15 +195,20 @@ impl<R: Runtime> Mpv<R> {
             .video_hwnd
             .lock()
             .map_err(|_| Error::Ipc("lock poisoned".into()))?;
+        log::info!(
+            "[Mpv] syncVideoRect fresh_id={} hwnd={:?} main_hwnd={}",
+            fresh_id,
+            hwnd,
+            main_hwnd
+        );
         let Some(hwnd) = hwnd else { return Ok(()) };
         // mpv 返回的若就是主窗口本身，绝不能把它压到桌面 z-order 最底层。
         if main_hwnd != 0 && hwnd == main_hwnd {
+            log::info!("[Mpv] syncVideoRect: hwnd==main_hwnd，跳过 SetWindowPos（--wid 模式视频画在主窗口内）");
             return Ok(());
         }
 
-        let size = window
-            .inner_size()
-            .map_err(|e| Error::Ipc(e.to_string()))?;
+        let size = window.inner_size().map_err(|e| Error::Ipc(e.to_string()))?;
         let scale = window.scale_factor().unwrap_or(1.0);
         let w = (size.width as f64 * scale).round() as i32;
         let h = (size.height as f64 * scale).round() as i32;
@@ -245,7 +257,13 @@ impl<R: Runtime> Mpv<R> {
                     s.set_property("referrer", json!(rf.1))?;
                 }
             }
+            log::info!(
+                "[Mpv] load_file: url={} headers={}",
+                &payload.url,
+                payload.headers.len()
+            );
             s.command(json!(["loadfile", payload.url, "replace"]))?;
+            log::info!("[Mpv] load_file: loadfile 命令返回");
             Ok(())
         })
     }

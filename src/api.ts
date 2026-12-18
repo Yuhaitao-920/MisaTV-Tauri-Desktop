@@ -1308,3 +1308,7 @@ export async function windowToggleMaximize(): Promise<void> { return invoke<void
 export async function windowClose(): Promise<void> { return invoke<void>('window_close'); }
 /** 页面顶部拖拽：详情 / 播放器 / 二级及以下页面隐藏全局标题栏时由前端调用。 */
 export async function windowStartDrag(): Promise<void> { return invoke<void>('window_start_drag'); }
+/** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */
+export async function logFrontend(message: string): Promise<void> {
+  return invoke<void>('log_frontend', { message }).catch(() => {});
+}
