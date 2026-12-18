@@ -231,21 +231,24 @@ impl<R: Runtime> Spider<R> {
     }
 
     pub fn sync_drive(&self, payload: SyncDriveArgs) -> Result<SpiderResult> {
-        // 对齐上游凭据注入：写 <cache>/cookies.json + seed.txt，SpiderHost 侧读取。
+        // 1:1 对齐上游 spider_env.sync()：加固壳不读 cookies.json，而是各自到固定位置取
+        // Cookie（wex 读 files/TV/.quarkcookie、aowu 读 files/aowu/、prefs-shim 读
+        // shared_prefs/seed.txt、Pizazz 读 tvbox-ext/TVBox/*.txt、TVBox 站点读 TVBox/*.txt）。
+        // 只写 cookies.json 会导致扫码成功后壳仍报「还没有配置夸克 Cookie」。
         let cache = if payload.cache_dir.is_empty() {
             self.paths.spider_cache.clone()
         } else {
             PathBuf::from(&payload.cache_dir)
         };
         let _ = std::fs::create_dir_all(&cache);
+        // 保留桥侧兼容读取。
         if let Ok(json) = serde_json::to_string(&payload.cookies) {
             let _ = std::fs::write(cache.join("cookies.json"), json);
         }
-        if !payload.seed.is_empty() {
-            let body = payload.seed.iter().map(|(k, v)| format!("{k}={v}"))
-                .collect::<Vec<_>>().join("\n");
-            let _ = std::fs::write(cache.join("seed.txt"), body);
-        }
+        // 多通道注入：data_dir 用数据目录根（TVBox 站点 cookie 落点），tmp 用系统临时目录。
+        let data_dir = self.paths.root.clone();
+        let tmp_dir = std::env::temp_dir();
+        crate::drive_sync::sync_all(&cache, &data_dir, &tmp_dir, &payload.cookies, &payload.seed);
         Ok(SpiderResult { ok: true, data: String::new(), error: String::new(), proxy_port: 0, debug: String::new() })
     }
 
