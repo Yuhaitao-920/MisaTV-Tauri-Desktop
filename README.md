@@ -13,7 +13,8 @@
 - 桌面版主线：**Rust 2021 + Tauri 2 + TypeScript/Vite（原生 DOM，无 React）+ 内置 mpv v0.42.0**，主程序 `misatv-rust.exe`。播放器走 mpv.exe + JSON IPC（Windows 命名管道），不是内嵌 WebView 帧。
 - 来源：由 `Yuhaitao-920/MisaTV-Rust`（Tauri 2 全功能版）的跨平台前后端移植而来——13 个前端页面模块 + 25 个 Rust 服务原样复用，把 Android 专用 libmpv AAR 换成桌面内置 mpv.exe + JSON IPC，并新增 Windows 桌面构建。
 - 与 `Yuhaitao-920/MisaTV-Compose`（安卓 Kotlin 主线）**是两个独立仓库、两条产品线**；这边只做 Windows 桌面，别把改动误提到那边。
-- 参照基准始终是上游 `yagami-hue/MisaTV`：界面结构、页面清单、交互与解析口径都以上游为准；不内置任何影视源/解析接口/直播源。
+- 参照基准始终是上游 `yagami-hue/MisaTV`（`https://github.com/yagami-hue/MisaTV`，Flutter/Dart + `windows/`）：界面结构、页面清单、交互与解析口径都以上游为准；不内置任何影视源/解析接口/直播源。
+- **【播放器架构差异 · 2026-12-19 核实】上游应用内播放器是 `video_player` + `fvp`（libVLC 后端的 Flutter 纹理渲染，`lib/core/platform/player_engine_io.dart`），另有 Windows 独立播放器窗口（desktop_multi_window，`lib/core/platform/player_window_io.dart`）；mpv 在上游仅作「外部播放器扩展」（`lib/services/mpv_extension*.dart`）。本 Tauri 版用 mpv.exe + 命名管道 IPC + `--wid` 嵌入，是技术栈所限的自有实现，无法与上游播放器逐行对齐——`--wid` 嵌入/透明 WebView 叠加这条路黑屏反复，上游从不这么做。后续若要根治播放，方向应是「解码帧纹理渲染进应用内」而非继续给 IPC 打补丁。**
 
 ### 用户协作方式（照这个来）
 
@@ -73,6 +74,7 @@
 | v2.18 | `a2712a6e0751` | 黑屏诊断版：看门狗去掉 started 门槛 + create 20s 超时自愈 + 前端/窗口节点日志落盘（定位 create 卡住 vs loadFile 未生效 vs 窗口层级） |
 | v2.19 | `4187c78450b` | 黑屏真根因：`create()` 持 session 锁时调用会再次加锁的 `sync_video_rect()`，不可重入 Mutex 自死锁 → create 永不返回、loadFile 从未执行；先释放锁再同步窗口 |
 | v2.20 | `9e6acd276f3` | create 第二处挂起修复：`sync_video_rect()` 内的第二次 IPC 写管道无超时；改为缓存 window-id + IsWindow，并把 IPC 写端改为独立线程 + 4s 硬超时 |
+| v2.21 | `0c938b0be9bc` | 深度诊断 + 修写线程确定性 bug：ack.send 失败即 break 导致整条写通道永久退出；writer/reader 全程打点、超时 try_wait 探针、loadfile 前心跳、mpv 自身 `--log-file` 落 logs/ 随导出带出 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -299,6 +301,33 @@ v2.15 修了「旧管道复连」、v2.16 修了网盘，但用户提供的新�
   - 便携 ZIP `MisaTV-Tauri-v2.20-portable.zip` 11,073,477 B，SHA256 `5b30c25401ca370c7a602797ffd973505a3ab4595b0285bdf57b896e750a6acd`，头 `504b0304`
 - **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.20
 - **待真机验证**：装 v2.20 后播放同一影片，日志应越过 `create` 出现 `syncVideoRect hwnd=...（用缓存 window-id，不发 IPC）` → `create 结束 ok=true` → `loadFile 开始/返回` → `首帧状态`。若仍卡在 `create` 之前，写线程超时会打 `[Mpv] IPC 写超时`，届时据此继续定位。
+
+## 修复记录（v2.21 IPC 写通道整体停摆 · 深度诊断，2026-12-19）
+
+用户装 v2.20 后新日志：`create 结束 ok=true` → `syncVideo#1` → `loadFile 开始` → `load_file: url=...` 全部成功，但从 `loadfile`（id=2）起连续 21 次 `IPC 写超时 ... mpv 未读管道`，持续 85 秒；截图 mpv 停在 idle 画面 "Drop files or URLs to play here."、窗口标题「未响应」。
+
+- **5 个本机受控实验证伪了此前全部局部假设**：mpv IPC 本身（idle→loadfile→get_property）、慢流/挂起流、`--wid` + `SetWindowPos(HWND_BOTTOM)`、直接加载 chunk 流——IPC 全部正常响应。所以问题不在锁、不在 IPC 超时实现、不在 SetWindowPos、不在流本身。
+- **上游架构核实（关键）**：上游 `yagami-hue/MisaTV` 当前 HEAD `4b0368b8`，应用内播放器是 `video_player` + `fvp`（libVLC 纹理渲染，`lib/core/platform/player_engine_io.dart`），mpv 仅作外部播放器扩展。本 Tauri 版 mpv `--wid` 嵌入 + IPC 是与上游不同的自有死路（详见接续开发须知的架构差异条）。
+- **修复的确定性 bug**：`ipc.rs` writer 线程 `if job.ack.send(r).is_err() { break }` —— 任一条命令写超时放弃后，接收端 drop，整个写线程永久退出，之后所有命令的 `writer_tx.send()` 全失败 → 写通道整体死亡。改为即使 ack 无人接收也继续服务后续命令。
+- **深度诊断探针**（一次抓全，供下一版定根因）：
+  - writer 线程：recv/write done 每步打点（seq/id/bytes/ms/ok）；
+  - reader 线程：每条 JSON 的 request_id/error/event 打点（前 40 条）；
+  - 写超时后 `child.try_wait()` 区分「mpv 进程已退出」vs「线程卡住」；
+  - `load_file()` 在 loadfile 前加 `idle-active` 心跳，区分「IPC 通道早死」vs「loadfile 触发」；
+  - mpv 启动加 `--log-file=<logs>/mpv-diag-<pid>-<seq>.log`，随「导出运行日志」一并带出，可看 mpv 内部 demux/VO/IPC 状态。
+- **改动文件**：`src-tauri/plugins/mpv/src/ipc.rs`、`desktop.rs`、`README.md`。
+- **本地校验**：`rustfmt --edition 2021 --check` 两文件通过；本地 `cargo build` 仍受缺 `dlltool.exe` 限制，以云端构建为准。
+
+### 交付校验（v2.21）
+
+- **代码提交**：`0c938b0be9bc23b6`。
+- **云端构建**：Desktop run `50367195094` `completed success`。
+- **产物**（三个 artifact ZIP 均通过 `testzip()`）：
+  - 全内置 MSI `MisaTV-Tauri-v2.21-full-offline-x64.msi` 181,141,663 B，SHA256 `ef2742f3335ae2cd10f84c847f1602c4d2fcc1892bd3a2b4f150fdb12ae24d5c`，头 `d0cf11e0`
+  - 瘦包 MSI `MisaTV-Tauri-v2.21-thin-x64.msi` 6,754,304 B，SHA256 `0928170528458cd2b767763dab447273e95f27df8c7364528893d65b6d6ecbd0`，头 `d0cf11e0`
+  - 便携 ZIP `MisaTV-Tauri-v2.21-portable.zip` 11,056,060 B，SHA256 `47ed77f5996f85bb96ee78ce2a72d99037b454a9db6c26e6b3c73c8041a988de`，头 `504b0304`
+- **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.21
+- **请用户操作**：装此版复现一次黑屏，然后从设置页导出运行日志并发送。关键是新的 `mpv-diag-*.log`（mpv 内部日志）与 `[MpvDiag]` 打点——它们会一锤定音显示卡在 demux 取流、VO 初始化还是 IPC 读线程，作为按上游架构重构应用内播放前的最后定位依据。
 
 ### 另一台电脑如何更新 / 迁移
 
