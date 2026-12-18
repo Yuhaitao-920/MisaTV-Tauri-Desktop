@@ -227,6 +227,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - MSI `MisaTV-Rust_0.1.0_x64_en-US.msi` **180,584,607 B** → SHA256 `95391a9fa9a2b0327146eabaf90368a05777311cb9f38d68d5cb024d66ebc447`
 - 校验：`tsc --noEmit` 退出 0；rustfmt 解析 6 个 Rust 文件 0 错；本地 `cargo check` 因缺少 `dlltool.exe` 无法完成链接，真实编译以 Actions 为准。
 
+## 交付校验（v2.5 详情页网盘扫码登录，2026-12-18）
+
+按上游 `promptDriveLogin` / `DriveLineHint` 补齐详情页播放的网盘登录链路（commit `8af2bc8`，桌面构建 run `50199355944` **success**）：
+
+- **根因**：详情页播放时调用的 `promptDriveLogin`（`src/api.ts`）此前走 `plugin:sniff|drive_login`，而该命令在桌面插件 `plugins/sniff/src/desktop.rs` 是空实现（直接返回 Unavailable），导致桌面端网盘扫码登录一直失效；真正可用的二维码/Cookie 能力在另一模块 `netdiskQr`/`netdiskPoll`，但播放链路没接。
+- **修复**：`promptDriveLogin` 改为弹出真实登录对话框，复用已验证后端——阿里云盘/自定义接口走应用内真二维码 + 轮询（`netdiskQr`/`netdiskPoll`），夸克/UC/百度/迅雷等走打开官方登录页 + 粘贴 Cookie（`openExternal`），并把凭据写入 `AppState.netdisks`。对齐上游语义：哔哩（可选增强）不拦播放、已登录直接放行、防重复弹窗、扫码过期自动清理。
+- **取链闭环**：凭据落库后，`resolve_play`（`commands.rs`）每次取链前经 `sync_drive_accounts` 把本机 Cookie 同步给蜘蛛壳，壳读到凭据即可出链，扫码后重试无需重启。
+- **校验**：`tsc --noEmit` 退出 0，`npm run build` 通过（21 模块），Actions Windows/MSVC 完整编译 success。
+- 产物（run `50199355944`）：
+  - 便携包 artifact `17184145435` `misatv-tauri-desktop-portable` **328,143,474 B**（312.94 MB）
+  - MSI artifact `17182109720` `misatv-tauri-desktop-msi` **179,582,618 B**（171.26 MB）
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
