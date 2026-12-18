@@ -556,8 +556,13 @@ fn cas_absorb(shared: &mut BTreeMap<String, String>, resp: &reqwest::blocking::R
         let deleted = val.is_empty() || lower.contains("max-age=0");
         let has_domain = lower.contains("domain=");
         if k == "ctoken" && !has_domain {
+            // host-only CSRF：只单独保存，绝不进 shared（不发 uop 域）。
             ctoken = if deleted { None } else { Some(val.to_string()) };
-        } else if has_domain && lower.contains("quark.cn") {
+        } else if QUARK_AUTH_COOKIES.contains(&k)
+            || (has_domain && lower.contains("quark.cn"))
+        {
+            // 登录态 Cookie 无论有没有 Domain 都要吸收：上游补发 __puus 的探测接口
+            // (drive-pc.quark.cn) 下发的 `__puus=…; Path=/` 就没有 Domain 属性。
             if deleted {
                 shared.remove(k);
             } else {
@@ -595,14 +600,11 @@ fn cas_req(
 }
 
 /// 挑出登录态 Cookie，按协议顺序拼成 Cookie 头（对齐 quarkQRAuthHeader）。
-fn cas_auth_header(shared: &BTreeMap<String, String>, ctoken: &str) -> String {
-    let mut pairs = shared.clone();
-    if !ctoken.is_empty() {
-        pairs.insert("ctoken".to_string(), ctoken.to_string());
-    }
+fn cas_auth_header(shared: &BTreeMap<String, String>) -> String {
+    // 只输出 6 个登录态 Cookie，不含 ctoken（对齐 quarkQRAuthHeader）。
     QUARK_AUTH_COOKIES
         .iter()
-        .filter_map(|k| pairs.get(*k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
+        .filter_map(|k| shared.get(*k).filter(|v| !v.is_empty()).map(|v| format!("{k}={v}")))
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -707,7 +709,7 @@ fn cas_exchange(
             Err("夸克拒绝签发登录凭证，请刷新二维码".into())
         };
     }
-    let mut auth = cas_auth_header(shared, ctoken);
+    let mut auth = cas_auth_header(shared);
     // Web 票据可能只发 __pus：调固定接口补发 __puus（对齐 completeQuarkQRCookies：
     // 只带 auth cookie，不带 ctoken，Referer=pan.quark.cn）。
     if !auth.contains("__puus") && auth.contains("__pus") {
@@ -726,7 +728,7 @@ fn cas_exchange(
                 .header(COOKIE, &auth);
             if let Ok(r) = rb.send() {
                 cas_absorb(shared, &r);
-                auth = cas_auth_header(shared, ctoken);
+                auth = cas_auth_header(shared);
             }
             if auth.contains("__puus") {
                 break;

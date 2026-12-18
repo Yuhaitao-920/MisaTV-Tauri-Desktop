@@ -55,7 +55,9 @@
 | v2.4 | `cf3fd7c468` | 老板键 + 站点体检/源审计导出 |
 | v2.5 | `8af2bc8`→`4da9fbb` | 详情页播放网盘扫码登录（对齐上游 promptDriveLogin） |
 | v2.6 | `aaee02f`→`e2d35c3` | 瘦包改造：mpv/JRE 运行时从随包改为首次使用按需下载，安装包 313MB→个位数 MB |
-| v2.7 | `8967402` 本次 | 追加全内置离线版 MSI（mpv + JVM 随包，装完即用），与瘦包同一 CI 双产物 |
+| v2.7 | `8967402` | 追加全内置离线版 MSI（mpv + JVM 随包，装完即用），与瘦包同一 CI 双产物 |
+| v2.8 | `556f41e` | 网盘登录对齐上游：夸克/UC CAS 应用内真扫码 + 补齐 15 家服务商；前端轮询只认 CONFIRMED |
+| v2.8.1 | `a5f9831` 本次 | CAS 协议严格按上游单测校正：UUIDv4 request_id、ctoken 域隔离、__puus 补发只带 auth cookie |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -273,6 +275,22 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
   - 同次 CI 瘦包产物不受影响：MSI `17194190753` **6,005,168 B**（5.73 MB）、便携包 `17194105692` **10,271,461 B**（9.79 MB）。
 - **取舍**：全内置版安装即完整、离线可用，但体积 171MB；瘦包 6MB 但首次用某功能要联网下载。两者功能一致，按网络环境选。
 - **待真机验证**：全内置版安装后，mpv 播放与加固壳取链走随包资源释放路径（非下载路径），需实机确认首次启动释放正常。
+
+## 交付校验（v2.8 / v2.8.1 网盘扫码登录对齐上游，2026-12-18）
+
+用户要求「网盘用上游的扫码登录，功能全部补齐」，并提供当天日志 `misatv-2026-12-18.log`。日志里的真实失败证据：`resolve_play: flag=夸克原画 … result={"jx":0,"list":[],"msg":"[quark](auth) 还没有配置夸克 Cookie，请先去配置中心登录夸克"}`——正是缺夸克 Cookie 导致取链失败；其它 ERROR（BiliGuard NPE、Emby/WebDAV/DiyVod 未配置、伊影 padding）属于上游/加固壳站点自身问题，不是桌面端 bug。
+
+- **v2.8（`556f41e`）**：
+  - 后端 `netdisk.rs` 新增夸克/UC 的 CAS 扫码（`uop.quark.cn/cas/ajax/getTokenForQrcodeLogin` → 二维码 → `getServiceTicketByQrcodeToken` → `pan.quark.cn/account/info?st=…&lw=scan` 换 `__pus`/`__puus`），`create_session`/`poll` 按 provider 分流；`providers()` 补齐 15 家，`quark`/`uc` 的 `login_kind` 改为 `both`。
+  - 前端 `api.ts`：`DRIVE_LOGINS` 从 8 家补到 15 家（aliyun/quark/uc/baidu/115/bili/thunder/guangya/pan189/pan123/pan139/pan1me/panlian/guanying/woniu）；`driveHint()` 补齐天翼/123/139/一号盘/盘链/挂载/蜗牛识别；`promptDriveLogin()` 把 quark/uc 纳入应用内扫码且设为默认推荐 tab；**轮询状态修正**：`SCANED`/`WAITING` 只更新提示，只有 `CONFIRMED` 才保存凭据并继续播放（上游 CAS 的 `SCANED` 是中间态，旧逻辑会未扫码就误判成功）。
+  - 闭环：`saveNetdisk → AppState.netdisks → resolve_play → sync_drive_accounts` 已确认，扫码成功后 Cookie 自动同步给蜘蛛壳，重试播放无需重启。
+- **v2.8.1（`a5f9831`）**：对照上游单测 `alist_quark_uc_qr_login_test.go` 校正三处协议偏差——
+  - `request_id` 改为合法 UUIDv4（版本位 4、变体位 8/9/a/b），会话 ID 同样 UUIDv4；
+  - `ctoken` 隔离为 `pan.quark.cn` host-only，存到 `QuarkQrSession.ctoken`，只发 pan 域；`.quark.cn` 域 Cookie 存 `shared`，才发所有子域；`uop.quark.cn` 请求绝不携带 ctoken（上游单测钉死「host-scoped CSRF cookie leaked from pan to uop」）；
+  - exchange 带 `X-CSRF-Token: ctoken`；`__puus` 补发探测只带 auth cookie（`__pus` 等），不带 ctoken（对齐「directory probe must validate the issued cookie by itself」）。
+- **本地校验**：`cargo check --offline` = 0 错（仅历史 warning）；`npm run build`（tsc --noEmit + vite，22 模块）= 通过。
+- **云端校验**：桌面 run `50229930891`（commit `a5f9831`）结果见下方交付说明；v2.8 初版 run `50229293527` 被新 commit 的 concurrency 取消，属正常。仓库里 `Android APK` workflow 的失败是历史遗留（本仓库无安卓源码），与桌面版无关。
+- **待真机验证**：夸克/UC App 扫码 → 确认 → Cookie 落库 → 回到「夸克原画」线路重播应能出链；若扫码后仍报 auth，先在设置里查看运行日志确认 `sync_drive_accounts` 是否把 Cookie 写进壳。
 
 ### 另一台电脑如何更新
 
