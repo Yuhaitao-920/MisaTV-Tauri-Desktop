@@ -68,6 +68,7 @@
 | v2.13 | `ab7459a` | 修复扫码登录后仍报「还没有配置夸克 Cookie」：凭据写入后重建长驻 JVM，让加固壳重新读取新 Cookie |
 | v2.14 | `dd18df0`→`0f6c04c` | 设置页四分页按上游 1:1 还原：内容订阅 / 播放与外观 / 网盘与数据 / 安全与关于，补齐 Kazumi 规则、源审计、源健康、界面与首页、播放行为、缓冲与缓存、画面与播放器、下载与网盘、隐私与快捷键、关于卡片 |
 | v2.15 | `7fe779c7438f` | 播放卡死根因修复（唯一命名管道 + kill/wait + 看门狗前置）+ 网盘账户页按上游 1:1 + 全局标题栏拖拽 + 底部导航常驻 |
+| v2.16 | `3ac191351857` | 网盘账户页二次对齐上游：14 家顺序、Cookie/Token 清洗与校验、UC TV 真授权并同步 Wex token |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -180,12 +181,33 @@
 - **交付文件**：`MisaTV-Tauri-v2.15-full-offline-x64.msi` / `MisaTV-Tauri-v2.15-thin-x64.msi` / `MisaTV-Tauri-v2.15-portable.zip`；Release：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15 （文件名为 ASCII，中文标签见下载页）。
 - **待真机验证**：曾卡死的影片应在 8 秒内自动换源重取；网盘账户弹窗与上游截图一致且退出后重新取链不再带旧 Cookie；详情页/播放器/二三级页面顶部均可拖拽；切换 Tab 时底部导航栏立即常驻显示。
 
+## 修复记录（v2.16 网盘账户二次对齐 / Cookie/Token 校验 / UC TV 授权，2026-12-18）
+
+v2.15 已完成网盘弹窗结构与按钮对齐，但继续对照上游 `drive_login_types.dart`、`drive_cookie_input.dart`、`drive_cookie_dialog.dart`、`uc_tv_token.dart`、`uc_tv_login_dialog.dart` 后发现还有三处没有真正 1:1：列表多了阿里云盘、手动 Cookie 只是原样保存、UC「TV 扫码」只是普通登录。本版补齐。
+
+- **服务商列表**：`NETDISK_ORDER` 与上游 `driveProviderNames` 的 14 家键顺序完全一致，移除 Tauri 额外插入的 `aliyun` 行（阿里云盘仍保留应用内扫码能力，但不进账户面板）。
+- **手动 Cookie / Token**：按上游 `drive_cookie_input.dart` 移植 `normalizeDriveTokenInput` / `normalizeDriveCookieInput` / `driveCookieIsComplete` / `driveCookieMissingHint`：
+  - 支持 `Cookie:` 前缀、cURL `-H 'Cookie: …'`、Set-Cookie 属性剔除、每行一个 `a=b`；
+  - 按服务商检查登录态字段：夸克 `__puus/__pus/…`、UC `PUVID/…`、百度 `BDUSS`、115 `UID+CID+SEID` 三件套、哔哩 `SESSDATA`；
+  - 迅雷 / 光鸭按 Token 服务商处理，支持 `Bearer ` 前缀和 JSON 里的 `refresh_token` / `refreshToken` / `access_token` / `token`；
+  - 弹窗标题、域名提示、必填/可选字段说明、`校验并保存` 文案与按钮布局对齐上游；哔哩明确提示「没有登录态也能播 360P/480P」。
+- **UC TV 真授权**：新增 `src-tauri/src/services/uc_tv.rs`，按上游 `uc_tv_token.dart` 实现 `/oauth/authorize` → `/oauth/code` → `api.extscreen.com/ucdrive/token` 三段协议；新增 `uc_tv_create` / `uc_tv_poll` / `uc_tv_exchange` 三个 command。`src/pages/features.ts` 新增独立授权弹窗：二维码、2 秒轮询、过期提示与「刷新二维码」、成功后写回 `extra.uctvToken` / `extra.uctvDeviceId`，按钮显示「TV 已授权」。`sync_drive_accounts()` 把这两个 extra 映射成 `Wex_ucpan_token` / `Wex_ucpan_device_id` 写进蜘蛛壳 seed 通道。`save_netdisk()` 保存后也立刻同步，不再等下一次取链。
+- **模型/锁文件**：`NetdiskAccount` 新增 `username` 与 `extra`（`#[serde(default)]`，兼容旧 state.json）；`Cargo.toml` 新增 `sha2` / `md5`，`Cargo.lock` 已更新。
+- **本地校验**：`tsc --noEmit`、`npm run build` 通过；新增 Rust 文件 `rustfmt --edition 2021 --check` 通过；`cargo fetch` 成功锁定新依赖。
+- **云端校验**（远端 commit `3ac19135185724c6d83386ac4b141ee6797966ec`，CI run `50321805923` **success**）：
+  - artifact `17238277691` `misatv-tauri-desktop-msi-full`：artifact zip 180,083,224 B（SHA256 `2da63760c8918abe53a9cd0ffbe0d01448800fd7204789fad6e5353b411970df`），内层全内置 MSI 181,133,471 B（SHA256 `12f290bfe21ca5a5bf2a236db6e1f85c1249b2a66cf2b39b1b81d708a99e0a66`），MSI 头 `d0cf11e0`
+  - artifact `17236604063` `misatv-tauri-desktop-msi`：artifact zip 6,504,947 B（SHA256 `276bdb3701049867c5ec81066184f2680b1f0a00cd87f7c74002272fefbd4f06`），内层瘦包 MSI 6,725,632 B（SHA256 `8fed0fddadb445fb32df01b33c2d9d4e22e32e83ac0b33d3b0f4df3ab9b8c9da`），MSI 头 `d0cf11e0`
+  - artifact `17236219624` `misatv-tauri-desktop-portable`：artifact zip 11,012,093 B（SHA256 `35fcb0f609a826e85d54cb3229d37f197334b15282d60b3f14dd31f36a89be4a`），内层便携 ZIP 11,008,634 B（SHA256 `6484bd547ea9346967598d2ca504326bf790003bd3b9c00f3f42e6b53cab30a7`）
+  - 三个 artifact ZIP 均通过 `testzip()` 完整性检查。
+- **交付文件**：`MisaTV-Tauri-v2.16-full-offline-x64.msi` / `MisaTV-Tauri-v2.16-thin-x64.msi` / `MisaTV-Tauri-v2.16-portable.zip`；Release：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.16
+- **待真机验证**：UC TV 扫码后按钮变「TV 已授权」且需要电视端令牌的源能取到原画；115 只填 UID 时会被明确拦下；迅雷/光鸭粘贴 JSON Token 能保存；账户面板恰好 14 行。
+
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.15 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.15-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.15-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.15-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.16 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.16`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.16-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.16-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.16-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
@@ -441,7 +463,7 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.15 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.15`，下载 `MisaTV-Tauri-v2.15-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.15-thin-x64.msi` 或 `MisaTV-Tauri-v2.15-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.16 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.16`，下载 `MisaTV-Tauri-v2.16-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.16-thin-x64.msi` 或 `MisaTV-Tauri-v2.16-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
