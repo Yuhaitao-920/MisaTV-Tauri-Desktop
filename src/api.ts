@@ -146,7 +146,8 @@ export const defaultSettings: AppSettings = {
 
 const fallback: AppState = {
   eulaAccepted: false,
-  theme: 'dark',
+  // 上游默认浅色桌面主题（ColorScheme.fromSeed(surface #F8FAF6)）。
+  theme: 'light',
   seed: '#8fbf8f',
   sites: [],
   history: [],
@@ -873,53 +874,76 @@ export async function promptDriveLogin(provider: string, message = '', force = f
     // 应用内真扫码：夸克/UC（CAS）、阿里云盘、自定义接口。默认展示扫码 tab。
     const canQr = provider === 'aliyun' || provider === 'quark' || provider === 'uc' || provider === 'custom';
     const el = document.createElement('div');
-    el.className = 'overlay';
+    el.className = 'overlay overlay--drive';
     el.setAttribute('data-drive-login', '1');
     el.innerHTML = `
-      <div class="dialog">
-        <h2>${escHtml(config.name)} 需要登录</h2>
-        <p style="font-size:12px;color:var(--text-faint);line-height:1.6">
-          ${message ? escHtml(message) + '<br>' : ''}${escHtml(config.hint || '扫码登录成功后即可继续播放')}
-        </p>
-        <div class="nd-tabs">
-          ${canQr ? '<button class="nd-tab is-active" data-dl-tab="qr">应用内扫码（推荐）</button>' : ''}
-          <button class="nd-tab${canQr ? '' : ' is-active'}" data-dl-tab="cookie">网页登录 · Cookie</button>
+      <div class="dl-card">
+        <div class="dl-card__head">
+          <div class="dl-card__heading">
+            <h2>登录 ${escHtml(config.name)}</h2>
+            <p>在下方官方网页中扫码登录，成功后自动读取 Cookie</p>
+          </div>
+          <button class="dl-card__x" data-dl-close title="关闭">✕</button>
         </div>
-        <div class="nd-pane" data-dl-pane="cookie"${canQr ? ' style="display:none"' : ''}>
-          <button class="btn-ghost" data-dl-open style="width:100%;margin:10px 0">打开 ${escHtml(config.name)} 官方登录页</button>
-          <div class="setting-item"><span class="setting-item__label">登录后复制 Cookie，粘贴到下方</span></div>
-          <textarea class="dialog-input" rows="4" id="dl-cookie" placeholder="key=value; key2=value2"></textarea>
-          <div id="dl-result" style="font-size:12px;margin-top:8px;min-height:18px"></div>
-          <div class="dialog__actions">
-            <button class="btn-ghost" data-dl-cancel>取消</button>
-            <button class="btn-primary" data-dl-save>保存并继续播放</button>
+        <div class="dl-card__body">
+          <div class="dl-scan">
+            <div class="dl-scan__title">请使用<b>${escHtml(config.name)}APP</b>扫码登录</div>
+            <div class="dl-scan__subtitle">或${escHtml(config.name)}APP扫码登录</div>
+            <div class="dl-qr" id="dl-qr-result"></div>
+            ${
+              provider === 'custom'
+                ? `<input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
+                   <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />`
+                : ''
+            }
+            <div class="dl-other">
+              <span>其他登录方式</span>
+            </div>
+            <div class="dl-alt">
+              <button class="dl-alt__btn" data-dl-open><span class="dl-alt__emoji">📱</span> 手机登录</button>
+              <button class="dl-alt__btn" data-dl-wechat><span class="dl-alt__emoji">💬</span> 微信登录</button>
+            </div>
+            <div class="dl-agree">登录表示您已阅读并同意 <a href="#">服务协议</a> 和 <a href="#">隐私政策</a></div>
+          </div>
+          <div class="dl-cookie" data-dl-pane="cookie" style="display:none">
+            <button class="btn-ghost" data-dl-open2 style="width:100%;margin:10px 0">打开 ${escHtml(config.name)} 官方登录页</button>
+            <div class="setting-item"><span class="setting-item__label">登录后复制 Cookie，粘贴到下方</span></div>
+            <textarea class="dialog-input" rows="4" id="dl-cookie" placeholder="key=value; key2=value2"></textarea>
+            <div id="dl-result" style="font-size:12px;margin-top:8px;min-height:18px"></div>
+            <div class="dialog__actions">
+              <button class="btn-primary" data-dl-save>保存并继续播放</button>
+            </div>
           </div>
         </div>
-        ${canQr ? `
-        <div class="nd-pane" data-dl-pane="qr">
-          ${provider === 'custom' ? `
-            <input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
-            <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />
-          ` : ''}
-          <button class="btn-ghost" data-dl-qrgo style="width:100%;margin:10px 0">获取二维码</button>
-          <div id="dl-qr-result" style="text-align:center"></div>
-        </div>` : ''}
+        <div class="dl-card__foot">
+          <span class="dl-status" id="dl-status">等待扫码...</span>
+          <span class="dl-foot-actions">
+            <button data-dl-cookie-tab>手动 Cookie</button>
+            <button data-dl-qrgo>刷新</button>
+            <button data-dl-close>关闭</button>
+          </span>
+        </div>
       </div>`;
 
     const result = el.querySelector<HTMLElement>('#dl-result')!;
-    // Tabs
-    el.querySelectorAll<HTMLElement>('[data-dl-tab]').forEach((tab) => {
-      tab.addEventListener('click', () => {
-        el.querySelectorAll<HTMLElement>('[data-dl-tab]').forEach((t) => t.classList.toggle('is-active', t === tab));
-        el.querySelectorAll<HTMLElement>('[data-dl-pane]').forEach((p) => {
-          p.style.display = p.dataset.dlPane === tab.dataset.dlTab ? '' : 'none';
-        });
-      });
-    });
-    // Cookie tab
-    el.querySelector('[data-dl-open]')?.addEventListener('click', () => {
-      void openExternal(config.loginUrl).catch(() => {});
-    });
+    const qrResult = el.querySelector<HTMLElement>('#dl-qr-result')!;
+    const statusEl = el.querySelector<HTMLElement>('#dl-status')!;
+    const showPane = (pane: 'qr' | 'cookie') => {
+      el.querySelector<HTMLElement>('.dl-scan')!.style.display = pane === 'qr' ? '' : 'none';
+      el.querySelector<HTMLElement>('.dl-cookie')!.style.display = pane === 'cookie' ? '' : 'none';
+      statusEl.textContent = pane === 'qr' ? '等待扫码...' : '手动输入 Cookie';
+    };
+    // 关闭
+    el.querySelectorAll('[data-dl-close]').forEach((b) => b.addEventListener('click', () => done(false)));
+    // 手动 Cookie tab
+    el.querySelector('[data-dl-cookie-tab]')?.addEventListener('click', () => showPane('cookie'));
+    // 打开官方页（扫码卡片 + cookie 卡片两个入口）
+    el.querySelectorAll('[data-dl-open], [data-dl-open2]').forEach((b) =>
+      b.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {})),
+    );
+    // 微信登录入口：打开官方页（上游无独立微信 CAS，走官方网页）
+    el.querySelector('[data-dl-wechat]')?.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {}));
+    // Cookie 保存
     el.querySelector('[data-dl-save]')?.addEventListener('click', async () => {
       const cookie = el.querySelector<HTMLTextAreaElement>('#dl-cookie')!.value.trim();
       if (!cookie) { result.textContent = '请先粘贴 Cookie'; return; }
@@ -931,25 +955,26 @@ export async function promptDriveLogin(provider: string, message = '', force = f
         result.textContent = `保存失败：${String(e)}`;
       }
     });
-    el.querySelector('[data-dl-cancel]')?.addEventListener('click', () => done(false));
-    // QR tab
-    el.querySelector('[data-dl-qrgo]')?.addEventListener('click', async () => {
-      const qrResult = el.querySelector<HTMLElement>('#dl-qr-result')!;
+    // 扫码（首次自动触发 + 手动刷新）
+    const startQr = async () => {
       const cfg: NetdiskConfig = { provider };
       if (provider === 'custom') {
         cfg.qrEndpoint = el.querySelector<HTMLInputElement>('#dl-qr')!.value.trim();
         cfg.pollEndpoint = el.querySelector<HTMLInputElement>('#dl-poll')!.value.trim();
-        if (!cfg.qrEndpoint) { qrResult.textContent = '请填写二维码接口'; return; }
+        if (!cfg.qrEndpoint) { statusEl.textContent = '请填写二维码接口'; return; }
       }
-      qrResult.textContent = '获取二维码中…';
+      showPane('qr');
+      statusEl.textContent = '获取二维码中…';
+      qrResult.innerHTML = '';
       try {
         const session: QrSession = await netdiskQr(cfg);
-        if (!session.qrDataUrl) { qrResult.textContent = '二维码获取失败'; return; }
+        if (!session.qrDataUrl) { statusEl.textContent = '二维码获取失败'; return; }
         const tip = document.createElement('div');
-        tip.style.cssText = 'font-size:12px;color:var(--text-faint);margin-top:8px';
+        tip.className = 'dl-qr__tip';
         tip.textContent = session.tip || '请扫描二维码';
-        qrResult.innerHTML = `<img src="${escHtml(session.qrDataUrl)}" style="width:180px;height:180px;background:#fff;border-radius:12px" alt="扫码二维码" />`;
+        qrResult.innerHTML = `<img src="${escHtml(session.qrDataUrl)}" alt="扫码二维码" />`;
         qrResult.appendChild(tip);
+        statusEl.textContent = '等待扫码...';
         if (pollTimer) window.clearInterval(pollTimer);
         if (expireTimer) window.clearTimeout(expireTimer);
         pollTimer = window.setInterval(async () => {
@@ -957,9 +982,11 @@ export async function promptDriveLogin(provider: string, message = '', force = f
             const st = await netdiskPoll(cfg, session.state);
             if (st.tip) tip.textContent = String(st.tip);
             const status = String(st.status || '').toUpperCase();
-            // SCANED/WAITING 是等待扫码的中间态，只更新提示继续轮询。
+            if (status === 'SCANED' || status === 'WAITING') {
+              statusEl.textContent = '已扫描，请在手机上确认...';
+            }
             if (status === 'EXPIRED' || status === 'CANCELED') {
-              window.clearInterval(pollTimer); tip.textContent = String(st.tip || '二维码已失效，请重新获取');
+              window.clearInterval(pollTimer); statusEl.textContent = String(st.tip || '二维码已失效，请点击刷新');
               return;
             }
             if (status === 'CONFIRMED') {
@@ -967,24 +994,25 @@ export async function promptDriveLogin(provider: string, message = '', force = f
               const account = st.account as NetdiskAccount | undefined;
               if (account) {
                 await saveNetdisk(account);
-                tip.textContent = '登录成功，正在继续播放…';
+                statusEl.textContent = '登录成功，正在继续播放…';
                 done(true);
               } else {
-                // 自定义接口：回调里已自行保存，回到 Cookie 页继续。
-                tip.textContent = '登录成功';
-                el.querySelector<HTMLElement>('[data-dl-tab="cookie"]')?.click();
+                statusEl.textContent = '登录成功';
+                showPane('cookie');
               }
             }
           } catch { /* 忽略轮询抖动 */ }
         }, 2000);
         expireTimer = window.setTimeout(() => window.clearInterval(pollTimer), Math.max(session.expiresIn, 60) * 1000);
       } catch (e) {
-        qrResult.textContent = `失败：${String(e)}`;
+        statusEl.textContent = `失败：${String(e)}`;
       }
-    });
+    };
+    el.querySelector('[data-dl-qrgo]')?.addEventListener('click', () => void startQr());
     el.addEventListener('click', (e) => { if (e.target === el) done(false); });
     document.body.appendChild(el);
-    el.querySelector<HTMLTextAreaElement>('#dl-cookie')?.focus();
+    // 默认自动获取二维码，用户打开即见码（对齐上游 CAS 扫码体验）
+    void startQr();
   });
 }
 export async function webdavList(config: WebDavConfig, path?: string): Promise<WebDavEntry[]> {
@@ -1057,3 +1085,8 @@ export async function mediaStreamUrl(server: MediaServer, itemId: string): Promi
 export async function saveWebdav(account: WebDavAccount): Promise<void> {
   return invoke<void>('save_webdav', { account });
 }
+
+// ---------- 自绘标题栏窗口控制 ----------
+export async function windowMinimize(): Promise<void> { return invoke<void>('window_minimize'); }
+export async function windowToggleMaximize(): Promise<void> { return invoke<void>('window_toggle_maximize'); }
+export async function windowClose(): Promise<void> { return invoke<void>('window_close'); }

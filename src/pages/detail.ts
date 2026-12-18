@@ -1,4 +1,5 @@
 import { icons } from '../components/icons';
+import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
 
 export function escapeHtml(s: string) {
@@ -57,12 +58,13 @@ export function renderDetail(title: string, vod: Vod | null): string {
       <div class="detail-hero">
         <div class="detail-hero__bg" style="${cover ? `background-image:url('${escapeHtml(cover)}')` : ''}"></div>
         <div class="detail-topbar">
-          <button class="icon-btn" data-detail-back title="返回">${icons.back}</button>
-          <span class="detail-topbar__title">${escapeHtml(title)}</span>
+          <button class="icon-btn detail-back" data-detail-back title="返回">${icons.back}</button>
+          <span class="detail-topbar__title" data-tauri-drag-region>${escapeHtml(title)}</span>
           <span class="detail-topbar__actions">
             <button class="icon-btn" data-share title="分享">${icons.share}</button>
             <button class="icon-btn" data-fav title="收藏">${icons.heart}</button>
-            <button class="icon-btn" title="缓存">${icons.download}</button>
+            <button class="icon-btn" data-win-min title="最小化">${icons.minimize}</button>
+            <button class="icon-btn" data-win-close title="关闭">${icons.power}</button>
           </span>
         </div>
         <div class="detail-hero__inner">
@@ -71,17 +73,14 @@ export function renderDetail(title: string, vod: Vod | null): string {
             <div class="detail-hero__title">${escapeHtml(title)}</div>
             <div class="detail-tags">
               ${tags.map((t) => `<span class="detail-tag">${escapeHtml(t)}</span>`).join('')}
-              <span class="detail-tag detail-tag--score">${escapeHtml(vod?.source ?? '本地')}</span>
+              <span class="detail-tag detail-tag--score">豆瓣 0.0</span>
+              <span class="detail-tag">共 ${lines.length || 1} 个盘</span>
             </div>
-            <div class="detail-desc">${escapeHtml(vod?.content ?? '详情信息由站源与豆瓣元数据补全后显示。')}</div>
+            <div class="detail-meta">导演 ${escapeHtml(vod?.director || '未知')} · 主演 ${escapeHtml(vod?.actor || '未知')}</div>
+            <div class="detail-desc detail-desc--clamp">${escapeHtml(vod?.content ?? '详情信息由站源与豆瓣元数据补全后显示。')}</div>
+            <button class="detail-expand" data-detail-expand>展开</button>
             <div class="detail-actions">
-              <button class="btn-primary" data-play>${icons.play} 从头播放</button>
-              <button class="btn-ghost" data-all-episodes>${icons.list} 全部选集</button>
-              <span class="detail-remark">${escapeHtml(vod?.remarks ?? '')}</span>
-            </div>
-            <div class="detail-actions detail-actions--sub">
-              <button class="link-btn" data-actor-search="${escapeHtml(vod?.actor?.split(/[,，/]/)[0]?.trim() ?? '')}">全源搜索</button>
-              <button class="link-btn" data-fav>${icons.heart} 收藏</button>
+              <button class="btn-primary btn-play" data-play>${icons.play} 播放</button>
             </div>
           </div>
         </div>
@@ -89,20 +88,20 @@ export function renderDetail(title: string, vod: Vod | null): string {
 
       ${
         lines.length
-          ? `<div class="panel">
-        <div class="panel__title panel__title--row"><span>选集</span><small>${episodes.length} 集 · ${lines.length} 线路 <button class="link-btn" data-locate-current style="margin-left:8px">定位当前</button> <button class="link-btn" data-all-episodes style="margin-left:8px">全部选集 ›</button></small></div>
+          ? `<div class="panel detail-panel">
+        <div class="panel__title panel__title--row"><span>选集</span></div>
         ${
           lines.length > 1
             ? `<div class="chips detail-lines">
-            ${lines.map((l, i) => `<button class="chip ${i === 0 ? 'is-active' : ''}" data-line="${i}">${escapeHtml(l.name)}</button>`).join('')}
+            ${lines.map((l, i) => `<button class="chip detail-line-chip ${i === 0 ? 'is-active' : ''}" data-line="${i}">${i === 0 ? '✓ ' : ''}${escapeHtml(l.name)}${i === 0 ? ' 🔓' : ''}</button>`).join('')}
           </div>`
             : ''
         }
-        <div class="episode-grid" id="episode-grid">
+        <div class="episode-grid episode-grid--names" id="episode-grid">
           ${episodes
             .map(
               (ep, i) =>
-                `<button class="episode ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${i + 1}</button>`,
+                `<button class="episode episode--name ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${escapeHtml(ep.name || `第 ${i + 1} 集`)}</button>`,
             )
             .join('')}
         </div>
@@ -157,7 +156,7 @@ export function bindDetail(
       epGrid.innerHTML = episodes
         .map(
           (ep, i) =>
-            `<button class="episode ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${i + 1}</button>`,
+            `<button class="episode episode--name ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${escapeHtml(ep.name || `第 ${i + 1} 集`)}</button>`,
         )
         .join('');
       bindEpisodes();
@@ -179,6 +178,17 @@ export function bindDetail(
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   root.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((b) => b.addEventListener('click', onFavorite));
+  // 简介展开/收起
+  root.querySelector<HTMLButtonElement>('[data-detail-expand]')?.addEventListener('click', (e) => {
+    const desc = root.querySelector<HTMLElement>('.detail-desc--clamp');
+    const btn = e.currentTarget as HTMLButtonElement;
+    if (!desc) return;
+    const expanded = desc.classList.toggle('is-expanded');
+    btn.textContent = expanded ? '收起' : '展开';
+  });
+  // 详情页窗口控制（对齐上游右上角最小化/关闭）
+  root.querySelector<HTMLButtonElement>('[data-win-min]')?.addEventListener('click', () => void windowMinimize());
+  root.querySelector<HTMLButtonElement>('[data-win-close]')?.addEventListener('click', () => void windowClose());
 
   /** 定位当前集：对齐上游 detail_page.dart locateCurrent/--jumpToActive，把高亮集滚到视口并脉冲提示。 */
   root.querySelector<HTMLButtonElement>('[data-locate-current]')?.addEventListener('click', () => {

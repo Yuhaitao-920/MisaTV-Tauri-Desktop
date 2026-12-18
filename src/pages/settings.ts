@@ -75,7 +75,7 @@ function section(title: string, icon: string, trailing: string, body: string, op
     </section>`;
 }
 
-export function renderSettings(settings?: AppSettings, theme = 'dark', viewMode = 'phone', handlers: SettingsHandlers = {}): string {
+export function renderSettings(settings?: AppSettings, theme = 'light', viewMode = 'phone', handlers: SettingsHandlers = {}): string {
   const s = settings ?? defaultSettings;
   const page = handlers.page ?? 'content';
   const siteCount = handlers.siteCount ?? 0;

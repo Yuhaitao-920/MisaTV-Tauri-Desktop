@@ -1,5 +1,6 @@
 import { icons } from '../components/icons';
 import { relayImageUrl } from '../api';
+import avatarUrl from '../assets/avatar.png';
 import type { Vod, VodCategory } from '../api';
 
 export function escapeHtml(s: string) {
@@ -92,7 +93,7 @@ export function renderHome(
       ${
         showQuote
           ? `<div class="home-header" data-quote-index="0">
-        <div class="home-header__icon" aria-hidden="true"></div>
+        <img class="home-header__avatar" src="${avatarUrl}" alt="MisaTV" />
         <div class="home-header__body">
           <button class="home-header__quote" data-quote-search title="点击搜索这部电影">
             ${escapeHtml(movieQuotes[0].line)}——《${escapeHtml(movieQuotes[0].title)}》
@@ -110,6 +111,9 @@ export function renderHome(
         </button>
         ${hidden ? `<span class="site-filtered">${icons.shield}<span>已过滤 ${hidden} 条</span></span>` : ''}
         <span class="site-count">${siteCount} 个可用站点</span>
+        <button class="home-search" data-action="home-search" title="搜索">
+          ${icons.search}<span>搜索「${escapeHtml(siteName)}」</span>
+        </button>
         ${
           showQuote
             ? ''
@@ -129,6 +133,11 @@ export function renderHome(
         <button class="filter-chip ${state.hasFilters === false ? 'is-disabled' : ''}" data-action="filter">
           ${icons.filter}<span>筛选</span>
         </button>
+      </div>
+
+      <div class="updating-row">
+        <span class="updating-row__spin">${icons.refresh}</span>
+        <span>正在更新「${escapeHtml(siteName)}」的最新内容...</span>
       </div>
 
       ${
@@ -203,6 +212,7 @@ export interface HomeHandlers {
   onCategory: (typeId: string) => void;
   onSiteManager?: () => void;
   onQuoteSearch?: (keyword: string) => void;
+  onHomeSearch?: () => void;
   onFilter?: () => void;
   onPage?: (delta: number) => void;
   onRetry?: () => void;
@@ -243,6 +253,7 @@ export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
   root.querySelectorAll<HTMLButtonElement>('[data-action="site-manager"]').forEach((btn) => {
     btn.addEventListener('click', () => (handlers.onSiteManager ?? handlers.openImport)());
   });
+  root.querySelector('[data-action="home-search"]')?.addEventListener('click', () => handlers.onHomeSearch?.());
   root.querySelector('[data-action="filter"]')?.addEventListener('click', () => handlers.onFilter?.());
   root.querySelector('[data-action="retry"]')?.addEventListener('click', () => handlers.onRetry?.());
   root.querySelector('[data-action="folder-back"]')?.addEventListener('click', () => handlers.onFolderBack?.());

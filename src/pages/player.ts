@@ -1,5 +1,5 @@
 import { icons } from '../components/icons';
-import { mpv, openExternal, recordHistory, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+import { mpv, openExternal, recordHistory, windowMinimize, windowClose, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
 
 export interface PlayerContext {
   title: string;
@@ -41,15 +41,16 @@ export function renderPlayer(ctx: PlayerContext): string {
 
       <div class="player-top" id="player-top">
         <button class="icon-btn" data-player-back>${icons.back}</button>
-        <div class="player-top__title">
-          <strong>《${esc(ctx.title)}》</strong>
-          <small>${esc(ctx.episodes?.[0]?.name ?? '第01集')} · 正在播放</small>
+        <div class="player-top__title" data-tauri-drag-region>
+          <strong>${esc(ctx.title)}</strong>
+          <small>${esc(ctx.episodes?.[0]?.name ?? '第01集')}${ctx.vod?.source ? ` · ${esc(ctx.vod.source)}` : ''}</small>
         </div>
         <span class="player-top__actions">
-          <button class="icon-btn" id="btn-sleep" title="睡眠定时">${icons.timer}</button>
           <button class="icon-btn" id="btn-pin" title="置顶">${icons.pin}</button>
-          <button class="icon-btn" id="btn-cast" title="投屏">${icons.cast}</button>
+          <button class="icon-btn" id="btn-cast" title="画中画">${icons.cast}</button>
           <button class="icon-btn" id="btn-episodes" title="播放列表">${icons.list}</button>
+          <button class="icon-btn" id="btn-win-min" title="最小化">${icons.minimize}</button>
+          <button class="icon-btn" id="btn-win-close" title="关闭">${icons.power}</button>
         </span>
       </div>
 
@@ -74,15 +75,17 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn" id="btn-prev" title="上一集">${icons.prev}</button>
             <button class="icon-btn" id="btn-play">${icons.play}</button>
             <button class="icon-btn" id="btn-next" title="下一集">${icons.next}</button>
-            <button class="icon-btn" id="btn-refresh" title="重新取流">${icons.refresh}</button>
+            <button class="icon-btn" id="btn-refresh" title="重新取流">${icons.loop}</button>
             <button class="icon-btn" id="btn-volume-toggle" title="音量">${icons.volume}</button>
           </div>
           <div class="player-row__right">
-            <button class="icon-btn player-text-btn" id="btn-danmaku" title="弹幕">${icons.danmaku}<span class="player-text-btn__label">弹幕</span></button>
-            <button class="icon-btn player-text-btn" id="btn-skip" title="跳过片头尾">${icons.next}<span class="player-text-btn__label">跳过</span></button>
-            <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情">${icons.details}<span class="player-text-btn__label">详情</span></button>
-            <button class="icon-btn player-text-btn" id="btn-settings" title="播放设置（画面比例 / 音轨 / 字幕）">${icons.tune}<span class="player-text-btn__label">设置</span></button>
+            <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
+            <button class="icon-btn player-text-btn" id="btn-skip" title="音轨">${icons.audio}<span class="player-text-btn__label">音轨</span></button>
             <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
+            <button class="icon-btn player-text-btn" id="btn-aspect" title="画面比例/裁剪">${icons.crop}<span class="player-text-btn__label">裁剪</span></button>
+            <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情/均衡器">${icons.tune}<span class="player-text-btn__label">均衡</span></button>
+            <button class="icon-btn player-text-btn" id="btn-settings" title="播放设置">${icons.details}<span class="player-text-btn__label">设置</span></button>
+            <button class="icon-btn player-text-btn" id="btn-cast2" title="画中画">${icons.cast}<span class="player-text-btn__label">画中画</span></button>
             <button class="icon-btn player-text-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}<span class="player-text-btn__label">全屏</span></button>
           </div>
         </div>
@@ -287,6 +290,12 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   });
   root.querySelector('#btn-pin')?.addEventListener('click', (e) => { e.stopPropagation(); toast('已置顶'); });
   root.querySelector('#btn-cast')?.addEventListener('click', (e) => { e.stopPropagation(); toast('投屏功能由系统播放器提供'); });
+  // 顶栏窗口控制（对齐上游桌面播放器）
+  root.querySelector('#btn-win-min')?.addEventListener('click', (e) => { e.stopPropagation(); void windowMinimize(); });
+  root.querySelector('#btn-win-close')?.addEventListener('click', (e) => { e.stopPropagation(); void windowClose(); });
+  // 底部新增入口（裁剪 / 画中画）接入既有功能
+  root.querySelector('#btn-aspect')?.addEventListener('click', (e) => { e.stopPropagation(); openPlaybackSettings(); });
+  root.querySelector('#btn-cast2')?.addEventListener('click', (e) => { e.stopPropagation(); toast('画中画由系统播放器提供'); });
   // 顶栏已移除字幕按钮（功能并入下方「设置」面板），保留兼容：若存在则打开设置面板。
   root.querySelector('#btn-subtitle')?.addEventListener('click', (e) => { e.stopPropagation(); openPlaybackSettings(); });
   // 对齐上游 _showEpisodes：网格选集底部面板（120px 上限、44px 高），当前集高亮。

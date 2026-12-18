@@ -1,4 +1,5 @@
 import './styles.css';
+import avatarUrl from './assets/avatar.png';
 import { listen } from '@tauri-apps/api/event';
 import {
   acceptEula,
@@ -22,6 +23,9 @@ import {
   resolvePlay,
   driveHint,
   promptDriveLogin,
+  windowMinimize,
+  windowToggleMaximize,
+  windowClose,
   probeSites,
   toggleFavorite,
   type AppSettings,
@@ -168,10 +172,35 @@ function setViewMode(mode: ViewMode) {
 function shell(): string {
   return `
     <div class="app">
+      <header class="titlebar" data-tauri-drag-region>
+        <div class="titlebar__brand" data-tauri-drag-region>
+          <img class="titlebar__logo" src="${avatarUrl}" alt="MisaTV" />
+          <span data-tauri-drag-region>MisaTV</span>
+        </div>
+        <div class="titlebar__spacer" data-tauri-drag-region></div>
+        <div class="titlebar__controls">
+          <button class="titlebar__btn titlebar__btn--min" data-win="min" title="最小化" aria-label="最小化"></button>
+          <button class="titlebar__btn titlebar__btn--max" data-win="max" title="最大化" aria-label="最大化"></button>
+          <button class="titlebar__btn titlebar__btn--close" data-win="close" title="关闭" aria-label="关闭"></button>
+        </div>
+      </header>
       <main class="page-host" id="page-host"></main>
       <div id="nav-slot"></div>
       <div id="back-slot"></div>
     </div>`;
+}
+
+/** 自绘标题栏的窗口按钮（最小化 / 最大化 / 关闭）。每次 shell 重建后调用。 */
+function bindTitleBar() {
+  app.querySelectorAll<HTMLButtonElement>('[data-win]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const action = btn.dataset.win;
+      if (action === 'min') void windowMinimize();
+      else if (action === 'max') void windowToggleMaximize();
+      else if (action === 'close') void windowClose();
+    });
+  });
 }
 
 function renderEula() {
@@ -478,9 +507,10 @@ function escapeHtml(s: string) {
 }
 
 function render() {
-  document.documentElement.dataset.theme = store.state?.theme ?? 'dark';
+  document.documentElement.dataset.theme = store.state?.theme ?? 'light';
   document.documentElement.dataset.view = viewMode;
   app.innerHTML = shell();
+  bindTitleBar();
   void renderTab();
   // ?preview=1 仅用于浏览器内静态预览界面，不影响 Tauri 正式包。
   if (store.state && !store.state.eulaAccepted && !location.search.includes('preview=1')) renderEula();
@@ -615,6 +645,7 @@ function ensureDefaultSite() {
 /** 首页统一的事件绑定，缓存渲染与实时渲染共用。 */
 function homeHandlers(host: HTMLElement, list?: VodList) {
   return {
+    onHomeSearch: () => { currentTab = 'search'; void renderTab(); },
     onPage: (delta: number) => {
       const cur = list?.page ?? 1;
       const target = cur + delta;
@@ -984,7 +1015,7 @@ async function renderTab() {
       break;
     case 'settings': {
       const siteConfigs = store.state?.siteConfigs ?? [];
-      host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'dark', viewMode, {
+      host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'light', viewMode, {
         page: settingsPage,
         siteCount: siteConfigs.length,
         usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
@@ -998,7 +1029,7 @@ async function renderTab() {
         onImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
         onViewMode: () => setViewMode(viewMode === 'phone' ? 'immersive' : 'phone'),
         onTheme: async () => {
-          const current = store.state?.theme ?? 'dark';
+          const current = store.state?.theme ?? 'light';
           await store.patch({ theme: current === 'dark' ? 'light' : 'dark' });
           void renderTab();
         },

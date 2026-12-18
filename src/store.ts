@@ -8,6 +8,18 @@ class Store {
 
   async init() {
     this.state = await getState();
+    // v2.9 上游 1:1 浅色主题：一次性迁移旧存档里残留的 dark。
+    // 用 localStorage 标记，只迁移一次，之后用户仍可在设置里自由切换。
+    const MIGRATION_KEY = 'misatv.light-theme-migrated';
+    let migrated = false;
+    try { migrated = localStorage.getItem(MIGRATION_KEY) === '1'; } catch { /* ignore */ }
+    if (!migrated && this.state) {
+      if (this.state.theme !== 'light') {
+        this.state = { ...this.state, theme: 'light' };
+        await setState({ theme: 'light' });
+      }
+      try { localStorage.setItem(MIGRATION_KEY, '1'); } catch { /* ignore */ }
+    }
     this.emit();
   }
 

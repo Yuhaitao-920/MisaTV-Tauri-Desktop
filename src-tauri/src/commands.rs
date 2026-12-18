@@ -1109,3 +1109,20 @@ pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
         },
     )
 }
+
+// ---------- 自绘标题栏窗口控制（对齐上游桌面端无边框窗口） ----------
+#[tauri::command]
+pub fn window_minimize(window: tauri::Window) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+pub fn window_toggle_maximize(window: tauri::Window) {
+    let maximized = window.is_maximized().unwrap_or(false);
+    let _ = if maximized { window.unmaximize() } else { window.maximize() };
+}
+
+#[tauri::command]
+pub fn window_close(window: tauri::Window) {
+    let _ = window.close();
+}
