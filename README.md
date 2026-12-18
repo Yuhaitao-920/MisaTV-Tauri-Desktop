@@ -65,6 +65,8 @@
 | v2.10 | `e0b223e` | 其余页面继续对齐上游：功能页网盘卡片与免登录直链入口、底部导航「追剧」、设置页应用内运行日志查看 |
 | v2.11 | `b494db8` | 修复桌面播放器画面与 UI 分离：mpv 通过 `--wid` 嵌入 Tauri 主窗口，视频子窗口压到透明 WebView2 之下，共用同一窗口 |
 | v2.12 | `a9a7059` | 修复播放卡死：mpv 输出进运行日志；看门狗脱离被 IPC 阻塞的 tick；卡住时重新 `resolve_play` 获取新 chunk 会话 |
+| v2.13 | `ab7459a` | 修复扫码登录后仍报「还没有配置夸克 Cookie」：凭据写入后重建长驻 JVM，让加固壳重新读取新 Cookie |
+| v2.14 | `dd18df0`→`0f6c04c` | 设置页四分页按上游 1:1 还原：内容订阅 / 播放与外观 / 网盘与数据 / 安全与关于，补齐 Kazumi 规则、源审计、源健康、界面与首页、播放行为、缓冲与缓存、画面与播放器、下载与网盘、隐私与快捷键、关于卡片 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -118,6 +120,38 @@
   - 便携包 artifact `17224851956` 内层 ZIP 10,869,164 B（SHA256 `93ecf1e8e0b4018f8c3c42ab1c67f62afc3282fb6c0ce6d6a76a60796c39e3dc`），内含瘦版 MSI + NSIS EXE
 - **交付文件**：`MisaTV-Tauri-v2.12-full-offline-x64.msi` / `-thin-x64.msi` / `-portable.zip`。
 - **待真机验证**：播放曾卡死的同一影片应在 8 秒内自动换源重取并继续播放；再次卡死时设置页「运行日志查看」应能看到 `[MpvErr]` / `[MpvOut]` 的具体错误，便于继续对照上游定位。
+
+## 修复记录（v2.13 扫码登录后仍报未配置 Cookie，2026-12-18）
+
+用户反馈「2.11 之前都可以扫码，也修复过」，并附 20:41 的日志：连点 7 次「夸克原画」都返回 `playerContent 115 字节` + `[quark](auth) 还没有配置夸克 Cookie`，扫码框弹出但没用。这次是回归定位，先排除了一切"看起来像"的干扰项，再找到真正根因。
+
+- **排除项（逐项核对 v2.8.4→v2.12，均未变）**：
+  - 后端 CAS 扫码 `netdisk.rs`（协议、UUIDv4 request_id、ctoken 隔离、__puus 补发）字节级一致；实测夸克 `getTokenForQrcodeLogin` 接口仍返回 `status:2000000`，二维码链路没失效。
+  - 凭据注入 `drive_sync.rs` 与注入目录（v2.8.4 的 `spider`→`spider_cache` 修正）都在；v2.11/v2.12 只改 mpv 嵌入与播放器，未动扫码。
+  - **实机目录取证**：`%APPDATA%\com.misatv.rust\spider_cache\files\TV\.quarkcookie` 存在、522B、含 `__pus`/`__puus`/`__uid`/`__kp` 六个登录态 key，mtime 正是最后一次点播放的 20:42:13；`state.json` 的 `netdisks` 也有 quark 账号。**Cookie 有效且写对了地方**。
+  - 登录框 UI、样式、二维码 base64 渲染（v2.9 重写过）均正常，非显示问题。
+- **真正根因**：上游 `jar_spider.dart` 用**一次性 JVM**（每次取链新建进程，用完回收），所以每次都从磁盘重新读 Cookie，扫码写入后下一次取链自然生效。Tauri 桌面版为性能改成**长驻 JVM 桥**（v2.1 的自愈改造，`ensure_started` 只在 jar 集变化或进程死亡时重启）。加固壳在蜘蛛 `init(ext)`（load 时的 `__warm__`）里把 Cookie 读进静态字段并缓存"未登录"判定；扫码成功后虽然 `sync_drive` 把新 Cookie 写到了文件，但 JVM 不重启、壳不重读 → 一直返回"还没有配置夸克 Cookie"，直到退出应用重开。时间证据：JVM 20:41:01 启动（此时无/旧 Cookie），20:42:13 才写入有效 Cookie，中间 JVM 从未重建。
+- **修复**（`src-tauri/plugins/spider/src/desktop.rs`）：
+  - `State` 增加 `cred_fingerprint`，由 `sync_drive` 收到的 cookies+seed 算稳定指纹（排序后 DefaultHasher）。
+  - `sync_drive` 检测到凭据指纹变化（扫码成功/改 Cookie）后：写完全部通道文件 → `bridge.shutdown()` 关闭旧 JVM + `instances.clear()` 清空蜘蛛实例；紧接着的 `play()` → `load_site()` → `load_spider()` 会走 `ensure_started` 重建 JVM、重新 `__warm__`/`init`，壳重新读到新 Cookie。
+  - 正常播放不触发：指纹只在内容真变化时重启；首次无凭据仅记基线不重启。对齐上游"取链用干净 JVM 读最新凭据"的语义。
+- **本地校验**：代码经 rustc 语法解析通过；本机 `cargo check` 因缺 `dlltool.exe` 无法完成（历史约定，以 GitHub Actions 云端真实构建为准）。
+- **云端校验**（远端 commit `ab7459a23431cd96074ac3d7b6bb6cec488d3e53`）：构建中，产物哈希待回填。
+- **待真机验证**：点「夸克原画」→ 弹登录框 → 夸克 App 扫码确认 → 应自动重建引擎并重播出链；运行日志应出现 `[Spider] 网盘凭据已变化，重启解析引擎以重新读取 Cookie`。若扫码成功仍失败，先看该日志行是否出现，以及 `.quarkcookie` 是否刷新。
+
+## 修复记录（v2.14 设置页四分页 1:1，2026-12-18）
+
+用户发 4 张截图（设置页的四个分页）并要求「所有页面改一下，这样的，按照上游 1:1 还原」「对齐功能」。对照上游 `lib/ui/pages/settings_page.dart` 的 `_allSettingsPages` / 各 `_Section` / `_Summary` 组件逐项还原。
+
+- **分页**：玻璃胶囊容器（描边圆角 + 选中态浅绿胶囊），四个 tab 文案改为「内容订阅 / 播放与外观 / 网盘与数据 / 安全与关于」。
+- **内容订阅**：订阅配置（摘要「当前 X · N 个点播 · 点击展开管理」）/ 站点（当前站点 + JAR/CMS 徽标）/ Kazumi 规则 / 直播源 / 源审计 / 源健康，每个 section 都有图标圆角底、标题、右侧数量/状态、灰色摘要副标题。
+- **播放与外观**：外观 / 界面与首页 / 播放行为 / 缓冲与缓存 / 画面与播放器 / 下载与网盘 / 协同与媒体，摘要行文案对齐上游（如「预缓冲 1.0s · 最大 15s · 缓存 关」「连播 开 · 换线 关」）。
+- **网盘与数据**：网盘账户、WebDAV 改为带 `›` 的二级跳转行；数据可折叠，摘要「历史 N · 收藏 N · 搜索 N · 点击展开清理」。
+- **安全与关于**：隐私与快捷键（老板键状态）/ 关于（头像 + 版本 + 免责声明 + 检查更新 + 官方网站 / 官方群组按钮）。
+- **新增可持久化字段**：对齐上游 PlayerSettings，在 `AppSettings`（TS + Rust `models.rs`）补 `accentIndex` / `immersiveSubtitleCycle` / `immersiveLineWrap` / `autoLineSwitch` / `adSkip` / `bufferMinSec` / `bufferMaxSec` / `edgeCache`，均带默认值，`main.ts` 的循环切换逻辑同步补齐——不是假开关，设置能存能改。
+- **本地校验**：`npx tsc --noEmit` = 0 错。Rust 改动为数据结构加字段（serde default），云端编译为准。
+- **云端校验**（提交 `dd18df0`、`0f6c04c`）：构建中，产物哈希待回填。
+- **待真机验证**：四个分页的 section 文案、摘要、图标、胶囊选中态与截图一致；各开关点击后重启保持。
 
 ### 另一台电脑如何更新 / 迁移
 
