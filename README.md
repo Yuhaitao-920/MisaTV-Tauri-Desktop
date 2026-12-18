@@ -78,6 +78,7 @@
 | v2.22 | `f69c27948339` | **黑屏真根因根治**：v2.17~v2.21 把 IPC 读写拆成双线程且写端 `stream.try_clone()`（Windows DuplicateHandle），读写两句柄指向同一命名管道文件对象，reader 阻塞 read_line 独占句柄 → writer 的 WriteFile 被内核串行化永久阻塞；改为单 worker 线程持有同一句柄串行读写，`BufReader::get_mut()` 写，绝不 clone |
 | v2.23 | `4bd9e6c13728` | 控制栏全部失灵 + 全屏无效：IPC worker 把 mpv 命令级 error（`property unavailable`，查询未就绪属性的正常响应）当致命 → worker 退出 → 所有 mpv.* 按钮/getState 失效；改为仅真 IO 错误才退出。新增 `window_toggle_fullscreen` 命令，全屏按钮改调它（旧 `setOrientation` 桌面端空实现） |
 | v2.24 | `487f19303ea6` | 设置页「关于」版本号从上游遗留 `v1.5.1 · Flutter 轻量重构` 改为 `v2.24 · Tauri 2 桌面版`（三处硬编码统一为 `APP_VERSION` 常量）；修复「已登录还让扫码」：播放失败分支用 `force=true` 强制弹登录、且把线路名混进判定，导致夸克分享失效 HTTP 404 被误判为凭据过期。对齐上游 `detail_page.dart`——先查 `hasDriveAccount`，已登录直接放行并显示真实错误，只有本机没登录该网盘才弹扫码 |
+| v2.25 | `1f7c99a0dab2` | 根治夸克原画「Java多线程启动失败: Address already in use: bind」：真因是后台 SpiderHost JVM 用 CREATE_NO_WINDOW 启动、Windows 不随父进程退出，每次应用重启遗留一个，各自占着 chunk/threadProxy 端口（19979+）；累积后新 JVM 的 threadProxy 从低位 bind 全部失败。实测残留 23 个 java.exe。对齐上游 `ProcessJob.adopt`「绝不留残留 java.exe」，在 spider 插件 `init()`（任何 JVM 启动前）按数据目录路径前缀精确清理本应用残留 java.exe，不误杀系统其他 Java 程序；版本号改 v2.25 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -87,6 +88,15 @@
 - 瘦包 MSI `MisaTV-Tauri-v2.24-thin.msi` 6,758,400 B，SHA256 `514b7e0151e211a473d3b90d1562e7c01779537aee0d0cdab740a1b8be070103`
 - 便携 ZIP `MisaTV-Tauri-v2.24-portable.zip` 11,070,962 B，SHA256 `192fdebb70812198b5d1210961960b6ff7bb60d549c9291bc35b1d02f3ecac02`
 - **404 定位结论**：用户随附日志 03:58–04:04 的 `[quark](download) 夸克接口异常：HTTP 404` 是**分享链接/源站真实失效**，不是桌面端 bug；v2.24 让这种情况不再误弹扫码，直接把真实错误提示给用户，提示换线路或到设置页更新 Cookie。
+
+### 交付校验（v2.25，2026-12-19）
+
+- CI run `50383507004` success；代码 commit `1f7c99a0dab2`。
+- Release v2.25（id `488462122`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.25
+- 全内置 MSI `MisaTV-Tauri-v2.25-full.msi` 181,162,143 B，SHA256 `bc6404319c0d668040c422a42cd3227c3b0bf0c2aff60862023ea430d18bb97b`
+- 瘦包 MSI `MisaTV-Tauri-v2.25-thin.msi` 6,762,496 B，SHA256 `fc7be14b3d2d7ed7efabeb6ce6f22d6dbf62b0e61705a62a9d9d3d17ca86221f`
+- 便携 ZIP `MisaTV-Tauri-v2.25-portable.zip` 11,072,417 B，SHA256 `575d16defeb9e30d63d894c62bc352b0f0a220b4b8326395ecdb6cb52498d053`
+- **bind 定位结论**：用户日志 `[quark](threadProxy) Java多线程启动失败: Address already in use: bind` 与 404 无关，是端口冲突。实测残留 23 个 java.exe 各占一个 chunk 端口（19979–19991），PID 与日志成功播放端口一一对应。v2.25 启动时按数据目录精确清理残留 JVM（对齐上游 `ProcessJob.adopt`），不再累积。会话内已手动清理现有残留，用户当前实例可立即恢复。
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
