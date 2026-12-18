@@ -619,6 +619,24 @@ interface DriveLoginConfig {
 
 /** 1:1 复制上游 _webLoginConfigs（只补 checkUrl 用于读取会话后校验）。 */
 const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
+  aliyun: {
+    provider: 'aliyun', name: '阿里云盘',
+    loginUrl: 'https://www.aliyundrive.com/', scope: 'https://www.aliyundrive.com',
+    authCookies: ['token'], cookieScopes: [], readyCookies: [],
+    checkUrl: '', checkReferer: 'https://www.aliyundrive.com/',
+    hint: '推荐「应用内扫码」：用阿里云盘 App 扫码即可自动获取 token；也可导入 Cookie',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
+  '115': {
+    provider: '115', name: '115 网盘',
+    loginUrl: 'https://115.com/', scope: 'https://115.com',
+    authCookies: ['UID', 'CID', 'SEID', 'KID'],
+    cookieScopes: ['https://115.com', 'https://webapi.115.com', 'https://proapi.115.com'],
+    readyCookies: ['UID', 'CID', 'SEID'],
+    checkUrl: '', checkReferer: 'https://115.com/',
+    hint: '在 115 网盘网页登录后复制 Cookie，粘贴到下方保存',
+    isolate: false, loginSelectors: [], hideSelectors: [], extraCss: '', useLocalStorageToken: false,
+  },
   quark: {
     provider: 'quark', name: '夸克网盘',
     loginUrl: 'https://pan.quark.cn/login', scope: 'https://pan.quark.cn',
