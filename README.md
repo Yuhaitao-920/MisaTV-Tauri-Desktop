@@ -59,6 +59,7 @@
 | v2.8 | `556f41e` | 网盘登录对齐上游：夸克/UC CAS 应用内真扫码 + 补齐 15 家服务商；前端轮询只认 CONFIRMED |
 | v2.8.1 | `a5f9831`→`ee0886d` | CAS 协议严格按上游单测校正：UUIDv4 request_id、ctoken 域隔离、__puus 补发只带 auth cookie；补齐 aliyun/115 登录配置 |
 | v2.8.2 | `ea103bb` | 根因修复：网盘 Cookie 按上游多通道注入加固壳（files/TV/.quarkcookie 等），扫码成功后不再报「还没有配置夸克 Cookie」 |
+| v2.8.3 | `512b5cb` | 根因修复：播放失败强制弹网盘登录框（hasDriveAccount 命中旧凭据不再静默放行），解决只显示 auth toast、扫码框弹不出 |
 
 ### 另一台电脑如何更新 / 迁移
 
@@ -298,7 +299,8 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - **真机日志暴露真正根因（v2.8.2 修复）**：用户二次发来的日志里，13:49 后连续 4 次点播都返回 `playerContent 115 字节` + `msg=[quark](auth) 还没有配置夸克 Cookie`。这句错误**与上游 `spider_env.dart` 文件头注释一字不差**——「桌面端不替它们写文件就会 playerContent 直接回『还没有配置夸克 Cookie』」。说明瓶颈不在 CAS 扫码，而在**扫码成功后凭据送不到加固壳**：桌面 `plugins/spider/src/desktop.rs::sync_drive` 旧实现只写 `<cache>/cookies.json` + 格式错误的 `seed.txt`（key=value），加固壳根本不读。
 - **v2.8.2（`ea103bb`）**：新增 `plugins/spider/src/drive_sync.rs`，1:1 移植上游 `spider_env.sync()` 的全部凭据通道：① `<cache>/files/TV/.quarkcookie` 裸 cookie（wex 主通道）①b `files/aowu/`（嗷呜系）② `<cache>/shared_prefs/seed.txt` 改为 `表名\t键\t值` 行格式、含 `Wex_quark_cookie` 等键与 `pan.thread_proxy_mode=java` ③ `<tmp>/tvbox-ext/TVBox/*.txt`（Pizazz/太太太硬了，JSON `{"cookie":…}`）⑤ `<dataDir>/TVBox/*.txt`（本地中继）；保留 cookies.json 兼容。JVM 已设 `-Dtvbox.spiderCacheDir=<spider_cache>`，写到该目录壳即可读。`cargo check --offline` 通过，CI run `50235931200` success。
 - **定位经验（重要）**：加固壳站点取链失败、错误文本是「还没有配置 XX Cookie」时，**先查凭据有没有写到壳读取的通道文件**（`files/TV/.quarkcookie`、`shared_prefs/seed.txt` 等），别只盯扫码流程本身。上游 `spider_env.dart` 注释直接点名错误文本，是最快的定位线索。
-- **待真机验证**：装 v2.8.2 后，夸克/UC App 扫码确认 → 回到「夸克原画」重播应能出链；若仍报 auth，查看运行日志确认扫码是否成功、以及 `%APPDATA%\com.misatv.rust\spider_cache\files\TV\.quarkcookie` 是否已写入非空内容。
+- **v2.8.3（`512b5cb`）**：用户三次发同一份日志，截图显示点「夸克原画」后**底部只有 auth toast、没有登录框**；日志里 14:44:10、14:44:53 各有**两次同秒** `resolve_play`（共 4 次），证明登录框被静默跳过。根因：`promptDriveLogin` 的 `hasDriveAccount(provider)` 命中旧凭据就 `return true` 放行——凭据会过期，「存过」不等于「能用」，于是变成 放行→同秒重试→再失败→只剩 toast，v2.8.2 修好的注入通道根本没机会拿到新 Cookie。修复：`promptDriveLogin(provider, message, force)` 增加 force 参数，`main.ts` 播放失败分支传 `force=true` 强制弹框重新登录；`save_netdisk` 已确认会 `retain` 掉同 provider 旧凭据再写入。`npm run build` 通过。
+- **待真机验证**：装 v2.8.3 后点「夸克原画」应**直接弹出登录框**（即使以前存过 Cookie）；用夸克 App 应用内扫码确认 → 自动重播应能出链。若扫码后仍失败，查看 `%APPDATA%\com.misatv.rust\spider_cache\files\TV\.quarkcookie` 是否写入非空内容，并把运行日志发来。
 
 ### 另一台电脑如何更新
 
