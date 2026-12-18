@@ -774,7 +774,8 @@ export function driveHint(text: string): string | null {
   if (!value) return null;
   if (/quark|夸克/i.test(value)) return 'quark';
   if (/baidu|百度/i.test(value)) return 'baidu';
-  if (/(^|[^a-z])uc([^a-z]|$)|优视/i.test(value)) return 'uc';
+  if (/aliyun|alipan|阿里(云)?盘/i.test(value)) return 'aliyun';
+  if (/(^|[^a-z])uc([^a-z]|$)|优视|优汐/i.test(value)) return 'uc';
   if (/^b\s*站|bilibili|(^|[^a-z])bili([^a-z]|$)|哔哩/i.test(value)) return 'bili';
   if (/(^|[^0-9])115([^0-9]|$)/.test(value)) return '115';
   if (/xunlei|thunder|迅雷/i.test(value)) return 'thunder';
