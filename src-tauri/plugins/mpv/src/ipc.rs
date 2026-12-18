@@ -20,6 +20,9 @@ use crate::{Error, Result};
 use interprocess::os::windows::named_pipe::{pipe_mode, DuplexPipeStream};
 
 static REQ_ID: AtomicU64 = AtomicU64::new(1);
+/// 每次新建 mpv 会话都换一条管道：旧会话被 kill 后命名管道可能短暂残留，
+/// 复用 `pid` 当管道名会让新 mpv 连到旧进程，画面黑屏且进度永远 0:00。
+static SESSION_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// 一条已建立的 mpv IPC 会话。
 pub struct MpvSession {
@@ -40,8 +43,13 @@ impl MpvSession {
         headers: &std::collections::HashMap<String, String>,
         wid: Option<isize>,
     ) -> Result<Self> {
-        let pipe_name = format!(r"\\.\pipe\misatv_mpv_{}", std::process::id());
+        let pipe_name = format!(
+            r"\\.\pipe\misatv_mpv_{}_{}",
+            std::process::id(),
+            SESSION_SEQ.fetch_add(1, Ordering::Relaxed)
+        );
         let pipe_arg = format!("--input-ipc-server={}", pipe_name);
+        log::info!("[Mpv] 新建会话 IPC={}", pipe_name);
 
         // 对齐 Kotlin 桌面版已验证的 mpv 参数：禁用外部配置 / 关 ytdl / 保留窗口 / 赤道参数用等号。
         let mut cmd = Command::new(mpv_exe);
@@ -140,9 +148,23 @@ impl MpvSession {
                 Err(_) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(120))
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    // mpv 可能已经启动但绑定管道失败；不能留下孤儿进程占着窗口/IPC。
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
             }
         }
+    }
+
+    /// 同步终止 mpv：绝不能只发 `quit` 后把 Child 丢掉。
+    /// 卡死时 `quit` 这条 IPC 本身会等 6 秒超时，旧的 destroy/create 随后
+    /// 立即新建同管道名会话，就会连到尚未退出的旧 mpv —— 表现为黑屏 0:00。
+    pub fn terminate(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        log::info!("[Mpv] 会话已终止 IPC={}", self.pipe_name);
     }
 
     #[allow(dead_code)]
@@ -220,6 +242,12 @@ impl MpvSession {
     pub fn set_property(&mut self, key: &str, value: Value) -> Result<()> {
         self.command(json!(["set_property", key, value]))?;
         Ok(())
+    }
+}
+
+impl Drop for MpvSession {
+    fn drop(&mut self) {
+        self.terminate();
     }
 }
 

@@ -668,11 +668,17 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (hostEl) hostEl.style.background = 'transparent';
     const loadable = !!ctx.url && /^(https?:|file:)/i.test(ctx.url);
     if (loadable) {
-      await mpv.loadFile(ctx.url, ctx.headers).catch(() => {});
-      // 视频输出创建后 window-id 才可用，这里再同步一次窗口层级与尺寸。
-      await mpv.syncVideo().catch(() => {});
+      // 关键：看门狗必须在 loadFile 之前武装。旧代码等 loadFile 成功才置
+      // started/watchdogStart；chunk 流卡住时 loadFile 的 IPC 会超时被 catch
+      // 吞掉，started 永远 false → 看门狗不触发 → 只能手动重启（日志里
+      // resolve_play 成功后就再无任何记录，正是这个现象）。
       started = true;
       watchdogStart = Date.now();
+      await mpv.loadFile(ctx.url, ctx.headers).catch((e) => {
+        console.warn('[Player] loadFile 失败，交给看门狗换源重取', e);
+      });
+      // 视频输出创建后 window-id 才可用，这里再同步一次窗口层级与尺寸。
+      await mpv.syncVideo().catch(() => {});
     }
     // 默认即 mpv 原生比例，无需主动设置 video-aspect-override；
     // 该属性在部分 libmpv 构建上对 "no" 会报 ErrorPropertyFormat 并触发 VideoReconfig。

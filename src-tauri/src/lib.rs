@@ -80,6 +80,7 @@ pub fn run() {
             commands::netdisk_providers,
             commands::netdisk_resolve,
             commands::save_netdisk,
+            commands::delete_netdisk,
             commands::webdav_list,
             commands::save_webdav,
             commands::parse_magnet,
@@ -105,6 +106,7 @@ pub fn run() {
             commands::window_minimize,
             commands::window_toggle_maximize,
             commands::window_close,
+            commands::window_start_drag,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

@@ -28,6 +28,7 @@ import {
   windowMinimize,
   windowToggleMaximize,
   windowClose,
+  windowStartDrag,
   probeSites,
   toggleFavorite,
   type AppSettings,
@@ -36,7 +37,7 @@ import {
   type VodCategory,
   type VodList,
 } from './api';
-import { bindNav, renderNav, type TabKey } from './components/nav';
+import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
 import { bindHome, renderHome } from './pages/home';
@@ -206,6 +207,35 @@ function bindTitleBar() {
       else if (action === 'close') void windowClose();
     });
   });
+}
+
+/**
+ * 所有页面顶部都可拖拽窗口：详情页 / 播放器会隐藏全局 titlebar，
+ * 二级、三级、四级页面虽然还留着 titlebar，但用户实际抓的是页面自己的标题区。
+ * 用事件委托覆盖所有动态重绘的页面，并显式排除按钮/输入框，避免抢走点击。
+ */
+const DRAG_HEADER_SELECTOR = [
+  // .titlebar 自带 data-tauri-drag-region，不需要再走 startDragging，避免双拖拽冲突
+  '.home-header', '.search-head', '.live-head', '.lib-head',
+  '.feat-head', '.set-head', '.detail-topbar', '.player-top', '.sub-head',
+  '.immersive-top', '.immersive-header', '.im-topbar', '.panel__head',
+].join(',');
+const NO_DRAG_SELECTOR = [
+  'button', 'a', 'input', 'select', 'textarea', '[role="button"]',
+  '[data-action]', '[data-feature]', '[data-set-page]', '[data-section-toggle]',
+  '[data-win]', '[data-close]', '[data-player-back]', '[data-sub-back]',
+  '.switch', '.search-bar', '.icon-btn', '.btn-primary', '.btn-ghost',
+].join(',');
+
+function bindDragHandles() {
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.pointerType === 'touch') return;
+    const target = e.target as HTMLElement | null;
+    if (!target || !target.closest(DRAG_HEADER_SELECTOR)) return;
+    if (target.closest(NO_DRAG_SELECTOR)) return;
+    e.preventDefault();
+    void windowStartDrag().catch(() => {});
+  }, true);
 }
 
 function renderEula() {
@@ -873,13 +903,33 @@ function openFeatureFromSettings(feature: string) {
   });
 }
 
+/**
+ * 底部导航常驻：只在第一次渲染时创建 DOM 并绑定事件，之后仅切 active / 指示器。
+ * 旧实现每次 renderTab 都 innerHTML 重建，且要等首页网络数据返回才执行到
+ * navSlot.innerHTML=...，所以切 Tab 时导航栏会短暂消失、看起来"加载慢"。
+ */
+function syncNav(visible: boolean) {
+  const navSlot = app.querySelector<HTMLElement>('#nav-slot')!;
+  if (!navSlot.firstElementChild) {
+    navSlot.innerHTML = renderNav(currentTab, () => {});
+    bindNav(navSlot, (key) => { currentTab = key; void renderTab(); });
+  }
+  navSlot.style.display = visible ? '' : 'none';
+  const idx = Math.max(0, tabs.findIndex((t) => t.key === currentTab));
+  navSlot.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.tab === currentTab);
+  });
+  const indicator = navSlot.querySelector<HTMLElement>('.navbar__indicator');
+  if (indicator) indicator.style.transform = `translateX(calc(${idx} * 100% + ${idx * 4}px))`;
+}
+
 async function renderTab() {
   const host = app.querySelector<HTMLElement>('#page-host')!;
-  const navSlot = app.querySelector<HTMLElement>('#nav-slot')!;
   renderBackButton();
+  // 先同步导航再加载页面数据，底部栏始终立即可见（对齐上游常驻 NavigationBar）。
+  syncNav(overlay === 'none');
 
   if (overlay === 'secondary' && secondary) {
-    navSlot.innerHTML = '';
     renderSecondary(host, secondary);
     return;
   }
@@ -909,14 +959,12 @@ async function renderTab() {
       onReload,
     };
     host.innerHTML = renderPlayer(playerCtx);
-    navSlot.innerHTML = '';
     await bindPlayer(host, playerCtx);
     return;
   }
 
   if (overlay === 'detail') {
     host.innerHTML = renderDetail(currentTitle, currentVod);
-    navSlot.innerHTML = '';
     bindDetail(
       host,
       (url) => openPlayer(currentTitle, url),
@@ -1177,14 +1225,6 @@ async function renderTab() {
     }
   }
 
-  navSlot.innerHTML = renderNav(currentTab, (key) => {
-    currentTab = key;
-    void renderTab();
-  });
-  bindNav(navSlot, (key) => {
-    currentTab = key;
-    void renderTab();
-  });
 }
 
 /** 站点展示名 → 配置 key。Vod.source 是站点名，用它定位蜘蛛实例。 */
@@ -1491,5 +1531,6 @@ async function bindRuntimeDownloadProgress() {
 
 await store.init();
 await applySafeArea();
+bindDragHandles();
 render();
 void bindRuntimeDownloadProgress();

@@ -1,8 +1,8 @@
 import {
-  netdiskQr, netdiskPoll, netdiskProviders, netdiskResolve, saveNetdisk,
+  netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin,
   openExternal, getState, webdavList, parseMagnet, probeRange,
   spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList, setBossKey,
-  type QrSession, type NetdiskProvider, type NetdiskAccount, type ShareFile,
+  type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type WebDavEntry, defaultSettings, type AppSettings,
 } from '../api';
 import { icons } from '../components/icons';
@@ -172,192 +172,202 @@ function dialog(title: string, body: string): HTMLDivElement {
   return el;
 }
 
-async function netdiskDialog(handlers: FeatureHandlers, initialTab: 'login' | 'cookie' | 'share' = 'login') {
+/** 对齐上游 driveProviderNames 的顺序与文案（截图里露出前 7 行，下面还有滚动区）。 */
+const NETDISK_ORDER = [
+  'quark', 'uc', 'baidu', '115', 'bili', 'thunder', 'guangya',
+  'pan189', 'pan123', 'pan139', 'pan1me', 'panlian', 'guanying', 'woniu',
+  'aliyun', // Tauri 端额外支持阿里云盘应用内扫码，放在上游列表之后
+];
+const NETDISK_NAMES: Record<string, string> = {
+  quark: '夸克网盘', uc: 'UC 网盘', baidu: '百度网盘', '115': '115 网盘',
+  bili: '哔哩哔哩', thunder: '迅雷云盘', guangya: '光鸭云盘',
+  pan189: '天翼云盘', pan123: '123 云盘', pan139: '移动云盘',
+  pan1me: '一号盘', panlian: '盘链', guanying: '挂载直链', woniu: '蜗牛 4K',
+  aliyun: '阿里云盘',
+};
+const WEB_LOGIN_PROVIDERS = new Set([
+  'quark', 'uc', 'baidu', '115', 'bili', 'thunder', 'guangya',
+]);
+
+function netdiskIcon(provider: string): string {
+  if (provider === '115' || provider === 'pan123' || provider === 'woniu') return icons.folder;
+  if (provider === 'bili') return icons.play;
+  if (provider === 'thunder') return icons.speed;
+  if (provider === 'pan189' || provider === 'pan139' || provider === 'guanying') return icons.devices;
+  return icons.cloud;
+}
+
+function netdiskToast(host: HTMLElement, msg: string) {
+  let tip = host.querySelector<HTMLElement>('.nd-toast');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.className = 'nd-toast';
+    host.appendChild(tip);
+  }
+  tip.textContent = msg;
+  tip.style.display = 'block';
+  window.setTimeout(() => { if (tip!.isConnected) tip!.style.display = 'none'; }, 2200);
+}
+
+async function loadDriveAccounts(): Promise<{ providers: NetdiskProvider[]; accounts: NetdiskAccount[] }> {
   let providers: NetdiskProvider[] = [];
-  try { providers = await netdiskProviders(); } catch { /* 预览环境忽略 */ }
   let accounts: NetdiskAccount[] = [];
+  try { providers = await netdiskProviders(); } catch { /* 预览环境忽略 */ }
   try { accounts = (await getState()).netdisks ?? []; } catch { /* 忽略 */ }
+  return { providers, accounts };
+}
 
-  const el = dialog('网盘 · 扫码登录与取流', `
-    <div class="nd-tabs">
-      <button class="nd-tab is-active" data-tab="login">扫码登录</button>
-      <button class="nd-tab" data-tab="cookie">Cookie 导入</button>
-      <button class="nd-tab" data-tab="share">分享取流</button>
-    </div>
+function accountOf(accounts: NetdiskAccount[], provider: string): NetdiskAccount | undefined {
+  return accounts.find((a) => a.provider === provider);
+}
 
-    <div class="nd-pane" data-pane="login">
-      <p>选择服务商，应用内获取二维码后用对应 App 扫码。阿里云盘支持自动获取凭据。</p>
-      <div class="setting-item"><span class="setting-item__label">服务商</span></div>
-      <select id="nd-provider" class="dialog-input">
-        ${providers.filter((p) => p.loginKind === 'qr' || p.loginKind === 'both').map((p) =>
-          `<option value="${esc(p.id)}">${esc(p.name)} · ${esc(p.note)}</option>`).join('') || '<option value="custom">自定义接口</option>'}
-      </select>
-      <div id="nd-custom" style="display:none;margin-top:8px">
-        <input id="nd-qr" class="dialog-input" placeholder="二维码接口 https://…/qr" />
-        <input id="nd-poll" class="dialog-input" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />
+function signedIn(a?: NetdiskAccount): boolean {
+  return Boolean(a && (a.cookie?.trim() || a.token?.trim() || a.session?.trim()));
+}
+
+/** 设置页「网盘账户」弹窗：1:1 对齐上游 settings_page.dart::_openDriveAccounts。 */
+async function netdiskAccountsDialog(handlers: FeatureHandlers) {
+  const loaded = await loadDriveAccounts();
+  let accounts = loaded.accounts;
+  const nameOf = (id: string) =>
+    loaded.providers.find((p) => p.id === id)?.name || NETDISK_NAMES[id] || id;
+
+  const el = document.createElement('div');
+  el.className = 'overlay overlay--netdisk';
+  el.innerHTML = `
+    <div class="dialog dialog--netdisk" role="dialog" aria-label="网盘账户">
+      <h2>网盘账户</h2>
+      <div class="nd-account-list" id="nd-rows"></div>
+      <p class="nd-note">凭据经本机系统加密后保存，仅用于蜘蛛源取流；换机备份时请勿泄露。</p>
+      <div class="nd-foot">
+        <button class="btn-ghost" data-nd-share>网盘免登录直链</button>
+        <button class="btn-primary" data-close>关闭</button>
       </div>
-      <div id="nd-account-list" style="margin-top:12px"></div>
-      <div id="nd-qr-result" style="margin-top:14px"></div>
-      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-go>获取二维码</button></div>
-    </div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = () => el.remove();
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.querySelector('[data-nd-share]')?.addEventListener('click', () => {
+    close();
+    void netdiskShareDialog(handlers);
+  });
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
 
-    <div class="nd-pane" data-pane="cookie" style="display:none">
-      <p>其余网盘需在浏览器登录后导入 Cookie。点「打开登录页」完成登录，再复制 Cookie 粘贴回来。</p>
-      <div class="setting-item"><span class="setting-item__label">服务商</span></div>
-      <select id="ck-provider" class="dialog-input">
-        ${providers.filter((p) => p.loginKind === 'cookie' || p.loginKind === 'both').map((p) =>
-          `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}
-      </select>
-      <button class="btn-ghost" id="ck-open" style="margin-top:8px;width:100%">打开登录页</button>
-      <div class="setting-item" style="margin-top:12px"><span class="setting-item__label">Cookie（key=value; 或每行 key: value）</span></div>
-      <textarea id="ck-value" class="dialog-input" rows="4" placeholder="粘贴浏览器中的 Cookie"></textarea>
-      <div id="ck-result" style="margin-top:10px;font-size:12px"></div>
-      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" id="ck-save">保存账户</button></div>
-    </div>
+  const rows = el.querySelector<HTMLElement>('#nd-rows')!;
+  const renderRows = () => {
+    rows.innerHTML = NETDISK_ORDER.map((id) => {
+      const a = accountOf(accounts, id);
+      const signed = signedIn(a);
+      const web = WEB_LOGIN_PROVIDERS.has(id);
+      const primary = signed
+        ? '<button class="nd-btn" data-nd-logout>退出</button>'
+        : `<button class="nd-btn nd-btn--primary" data-nd-login>${web ? '扫码登录' : '粘贴 Cookie'}</button>`;
+      const tv = id === 'uc'
+        ? '<button class="nd-btn" data-nd-tv>TV 扫码</button>'
+        : '';
+      const cookie = web
+        ? '<button class="nd-btn" data-nd-cookie>手动 Cookie</button>'
+        : '';
+      return `
+        <div class="nd-account${signed ? ' is-signed' : ''}" data-provider="${esc(id)}">
+          <span class="nd-account__icon">${netdiskIcon(id)}</span>
+          <span class="nd-account__name">${esc(nameOf(id))}</span>
+          <span class="nd-account__dot" title="${signed ? '已登录' : '未登录'}"></span>
+          <span class="nd-account__actions">${primary}${tv}${cookie}</span>
+        </div>`;
+    }).join('');
 
-    <div class="nd-pane" data-pane="share" style="display:none">
-      <p>粘贴夸克/UC 分享链接，使用已保存的 Cookie 解析直链（只取直链，不转存到你的网盘）。</p>
-      <div class="setting-item"><span class="setting-item__label">服务商</span></div>
-      <select id="sh-provider" class="dialog-input">
-        ${providers.filter((p) => p.direct).map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') || '<option value="quark">夸克网盘</option>'}
-      </select>
-      <input id="sh-url" class="dialog-input" placeholder="https://pan.quark.cn/s/…?pwd=…" style="margin-top:8px" />
-      <input id="sh-cookie" class="dialog-input" placeholder="Cookie（留空则使用已保存账户）" style="margin-top:8px" />
-      <div id="sh-result" style="margin-top:14px;max-height:260px;overflow:auto"></div>
-      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" id="sh-go">解析直链</button></div>
-    </div>
-  `);
-
-  // Tab 切换
-  el.querySelectorAll<HTMLElement>('.nd-tab').forEach((tab) => {
-    tab.addEventListener('click', () => {
-      el.querySelectorAll<HTMLElement>('.nd-tab').forEach((t) => t.classList.toggle('is-active', t === tab));
-      el.querySelectorAll<HTMLElement>('.nd-pane').forEach((p) => {
-        p.style.display = p.dataset.pane === tab.dataset.tab ? '' : 'none';
+    rows.querySelectorAll<HTMLElement>('.nd-account').forEach((row) => {
+      const id = row.dataset.provider!;
+      const name = nameOf(id);
+      const refresh = async () => {
+        accounts = (await loadDriveAccounts()).accounts;
+        renderRows();
+      };
+      const doLogin = async () => {
+        try {
+          const hasCas = id === 'quark' || id === 'uc' || id === 'aliyun';
+          const ok = await promptDriveLogin(id, `请先登录 ${name}`, true, true, !hasCas);
+          if (ok) { await refresh(); netdiskToast(el, `已绑定${name}`); }
+          else netdiskToast(el, '登录未完成');
+        } catch (e) { netdiskToast(el, `登录失败：${String(e)}`); }
+      };
+      row.querySelector('[data-nd-login]')?.addEventListener('click', () => void doLogin());
+      row.querySelector('[data-nd-cookie]')?.addEventListener('click', () => void doLogin());
+      row.querySelector('[data-nd-tv]')?.addEventListener('click', () => {
+        netdiskToast(el, '请用 UC App 扫码授权 TV 端');
+        void doLogin();
+      });
+      row.querySelector('[data-nd-logout]')?.addEventListener('click', () => {
+        const confirmEl = document.createElement('div');
+        confirmEl.className = 'overlay';
+        confirmEl.innerHTML = `
+          <div class="dialog">
+            <h2>退出 ${esc(name)}？</h2>
+            <p>只会删除本机保存的登录凭据，可随时重新扫码。</p>
+            <div class="dialog__actions">
+              <button class="btn-ghost" data-no>取消</button>
+              <button class="btn-primary" data-yes>退出</button>
+            </div>
+          </div>`;
+        document.body.appendChild(confirmEl);
+        confirmEl.querySelector('[data-no]')?.addEventListener('click', () => confirmEl.remove());
+        confirmEl.addEventListener('click', (e) => { if (e.target === confirmEl) confirmEl.remove(); });
+        confirmEl.querySelector('[data-yes]')?.addEventListener('click', async () => {
+          try {
+            await deleteNetdisk(id);
+            confirmEl.remove();
+            await refresh();
+            netdiskToast(el, `已退出${name}`);
+          } catch (e) { netdiskToast(el, `退出失败：${String(e)}`); }
+        });
       });
     });
-  });
-  el.querySelectorAll<HTMLElement>('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
-  if (initialTab !== 'login') {
-    el.querySelector<HTMLElement>(`.nd-tab[data-tab="${initialTab}"]`)?.click();
-  }
-
-  // 已登录账户列表
-  const list = el.querySelector<HTMLElement>('#nd-account-list')!;
-  const renderAccounts = () => {
-    list.innerHTML = accounts.length
-      ? `<div class="panel__title">已登录账户</div>` + accounts.map((a) => `
-          <div class="setting-item">
-            <span class="setting-item__label">${esc(providers.find((p) => p.id === a.provider)?.name ?? a.provider)}
-              ${a.nickname ? `<small>${esc(a.nickname)}</small>` : ''}</span>
-            <span class="setting-item__value" style="color:var(--accent)">已登录</span>
-          </div>`).join('')
-      : '';
   };
-  renderAccounts();
+  renderRows();
+}
 
-  // 服务商切换显示自定义接口
-  const providerSel = el.querySelector<HTMLSelectElement>('#nd-provider')!;
-  const customBox = el.querySelector<HTMLElement>('#nd-custom')!;
-  const syncCustom = () => { customBox.style.display = providerSel.value === 'custom' ? '' : 'none'; };
-  providerSel.addEventListener('change', syncCustom);
-  syncCustom();
-
-  // 扫码登录
-  el.querySelector('[data-go]')?.addEventListener('click', async () => {
-    const provider = providerSel.value;
-    const result = el.querySelector<HTMLElement>('#nd-qr-result')!;
-    let config: { provider: string; qrEndpoint?: string; pollEndpoint?: string };
-    if (provider === 'custom') {
-      const qrEndpoint = el.querySelector<HTMLInputElement>('#nd-qr')!.value.trim();
-      const pollEndpoint = el.querySelector<HTMLInputElement>('#nd-poll')!.value.trim();
-      if (!qrEndpoint) { result.textContent = '请填写二维码接口'; return; }
-      config = { provider, qrEndpoint, pollEndpoint };
-    } else {
-      config = { provider };
-    }
-    result.textContent = '获取二维码中…';
-    try {
-      const session: QrSession = await netdiskQr(config);
-      if (!session.qrDataUrl) { result.textContent = '二维码获取失败：服务端未返回可扫码内容'; return; }
-      result.innerHTML = `
-        <div style="text-align:center">
-          <img src="${esc(session.qrDataUrl)}" style="width:200px;height:200px;background:#fff;border-radius:12px" alt="扫码二维码" />
-          <div style="font-size:12px;color:var(--text-faint);margin-top:8px" id="nd-tip">${esc(session.tip || '请扫描二维码')}</div>
-          <div style="font-size:11px;color:var(--text-faint)">有效期 ${session.expiresIn}s</div>
-        </div>`;
-      const tip = el.querySelector<HTMLElement>('#nd-tip')!;
-      const timer = window.setInterval(async () => {
-        try {
-          const st = await netdiskPoll(config, session.state);
-          if (st.tip) tip.textContent = String(st.tip);
-          const status = String(st.status || '');
-          if (status === 'EXPIRED' || status === 'CANCELED') { clearInterval(timer); tip.textContent = String(st.tip || '二维码已失效'); }
-          if (status === 'CONFIRMED' || status === 'confirmed' || status === 'scanned') {
-            clearInterval(timer);
-            const account = st.account as NetdiskAccount | undefined;
-            if (account) {
-              await saveNetdisk(account);
-              accounts = accounts.filter((a) => a.provider !== account.provider);
-              accounts.push(account);
-              renderAccounts();
-              result.innerHTML += `<div style="margin-top:10px;font-size:12px;color:var(--accent)">登录成功，凭据已保存</div>`;
-            } else {
-              result.innerHTML += `<div style="margin-top:10px;font-size:12px">状态：${esc(status)}（自定义接口请在回调中保存凭据）</div>`;
-            }
-          }
-        } catch { /* 忽略轮询抖动 */ }
-      }, 2000);
-      window.setTimeout(() => clearInterval(timer), Math.max(session.expiresIn, 60) * 1000);
-    } catch (e) {
-      result.textContent = `失败：${String(e)}`;
-    }
-  });
-
-  // Cookie 导入
-  const ckSel = el.querySelector<HTMLSelectElement>('#ck-provider')!;
-  el.querySelector('#ck-open')?.addEventListener('click', async () => {
-    const p = providers.find((x) => x.id === ckSel.value);
-    if (p) await openExternal(p.loginUrl).catch(() => {});
-  });
-  const ckResult = el.querySelector<HTMLElement>('#ck-result')!;
-  el.querySelector('#ck-save')?.addEventListener('click', async () => {
-    const cookie = el.querySelector<HTMLTextAreaElement>('#ck-value')!.value.trim();
-    if (!cookie) { ckResult.textContent = '请先粘贴 Cookie'; return; }
-    try {
-      await saveNetdisk({ provider: ckSel.value, cookie });
-      accounts = accounts.filter((a) => a.provider !== ckSel.value);
-      accounts.push({ provider: ckSel.value, cookie });
-      ckResult.textContent = 'Cookie 已保存';
-      renderAccounts();
-    } catch (e) { ckResult.textContent = `保存失败：${String(e)}`; }
-  });
-
-  // 分享取流
-  const shResult = el.querySelector<HTMLElement>('#sh-result')!;
+/** 功能页「网盘免登录直链」：只解析分享直链，不转存到用户网盘。 */
+async function netdiskShareDialog(handlers: FeatureHandlers) {
+  const { providers, accounts } = await loadDriveAccounts();
+  const direct = providers.filter((p) => p.direct);
+  const el = dialog('网盘免登录直链', `
+    <p>粘贴夸克 / UC 分享链接，只解析直链，不转存到你的网盘。</p>
+    <select id="sh-provider" class="dialog-input">
+      ${direct.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') || '<option value="quark">夸克网盘</option>'}
+    </select>
+    <input id="sh-url" class="dialog-input" placeholder="https://pan.quark.cn/s/…?pwd=…" style="margin-top:8px" />
+    <input id="sh-cookie" class="dialog-input" placeholder="Cookie（留空则使用已保存账户）" style="margin-top:8px" />
+    <div id="sh-result" style="margin-top:14px;max-height:260px;overflow:auto"></div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" id="sh-go">解析直链</button></div>
+  `);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const result = el.querySelector<HTMLElement>('#sh-result')!;
   el.querySelector('#sh-go')?.addEventListener('click', async () => {
     const provider = el.querySelector<HTMLSelectElement>('#sh-provider')!.value;
     const url = el.querySelector<HTMLInputElement>('#sh-url')!.value.trim();
     let cookie = el.querySelector<HTMLInputElement>('#sh-cookie')!.value.trim();
-    if (!url) { shResult.textContent = '请填写分享链接'; return; }
-    if (!cookie) cookie = accounts.find((a) => a.provider === provider)?.cookie ?? '';
-    if (!cookie) { shResult.textContent = '请先导入该网盘的 Cookie'; return; }
-    shResult.textContent = '解析中…';
+    if (!url) { result.textContent = '请填写分享链接'; return; }
+    if (!cookie) cookie = signedIn(accountOf(accounts, provider))
+      ? (accountOf(accounts, provider)!.cookie || accountOf(accounts, provider)!.token || accountOf(accounts, provider)!.session || '')
+      : '';
+    if (!cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
+    result.textContent = '解析中…';
     try {
       const files: ShareFile[] = await netdiskResolve(provider, url, cookie);
-      shResult.innerHTML = files.length
+      result.innerHTML = files.length
         ? files.map((f) => `
             <div class="list-row" data-stream="${esc(f.downloadUrl)}" data-name="${esc(f.name)}">
               <div class="list-row__thumb">🎬</div>
               <div class="list-row__body"><div class="list-row__title">${esc(f.name)}</div><div class="list-row__sub">${formatSize(f.size)}</div></div>
             </div>`).join('')
         : '<div class="empty">未解析到可播放文件</div>';
-      shResult.querySelectorAll<HTMLElement>('[data-stream]').forEach((row) => {
+      result.querySelectorAll<HTMLElement>('[data-stream]').forEach((row) => {
         row.addEventListener('click', () => {
           if (handlers.onOpenUrl) { handlers.onOpenUrl(row.dataset.stream!, row.dataset.name!); el.remove(); }
         });
       });
-    } catch (e) { shResult.textContent = `解析失败：${String(e)}`; }
+    } catch (e) { result.textContent = `解析失败：${String(e)}`; }
   });
 }
 
@@ -589,8 +599,8 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
       // 卡片与其内部按钮共用 data-feature，阻止冒泡避免弹窗打开两次
       e.stopPropagation();
       switch (el.dataset.feature) {
-        case 'netdisk': void netdiskDialog(handlers); break;
-        case 'netdisk-share': void netdiskDialog(handlers, 'share'); break;
+        case 'netdisk': void netdiskAccountsDialog(handlers); break;
+        case 'netdisk-share': void netdiskShareDialog(handlers); break;
         case 'webdav': webdavDialog(handlers); break;
         case 'bt': btDialog(); break;
         case 'relay': relayDialog(); break;
@@ -625,7 +635,8 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
 /** 统一功能弹窗入口：供功能页与设置页「网盘与数据」分页复用。 */
 export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {}) {
   switch (feature) {
-    case 'netdisk': void netdiskDialog(handlers); break;
+    case 'netdisk': void netdiskAccountsDialog(handlers); break;
+    case 'netdisk-share': void netdiskShareDialog(handlers); break;
     case 'webdav': webdavDialog(handlers); break;
     case 'bt': btDialog(); break;
     case 'relay': relayDialog(); break;

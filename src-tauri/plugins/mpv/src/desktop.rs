@@ -118,10 +118,11 @@ impl<R: Runtime> Mpv<R> {
             .session
             .lock()
             .map_err(|_| Error::Ipc("lock poisoned".into()))?;
-        if guard.is_some() {
-            let _ = guard.as_mut().unwrap().command(json!(["quit"]));
-            *guard = None;
+        if let Some(old) = guard.as_mut() {
+            // 先同步 kill + wait，确认旧 mpv 与旧命名管道都已释放，再启动新会话。
+            old.terminate();
         }
+        *guard = None;
         // Windows：把 mpv 画面嵌进 Tauri 主窗口。主窗口 HWND 作为 --wid 传入，
         // mpv 会创建自己的视频子窗口；随后 sync_video_rect() 把它压到 WebView2 之下。
         #[cfg(windows)]
@@ -294,7 +295,7 @@ impl<R: Runtime> Mpv<R> {
             .lock()
             .map_err(|_| Error::Ipc("lock poisoned".into()))?;
         if let Some(s) = guard.as_mut() {
-            let _ = s.command(json!(["quit"]));
+            s.terminate();
         }
         *guard = None;
         Ok(())

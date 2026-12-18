@@ -884,6 +884,27 @@ pub fn save_netdisk(
     Ok(())
 }
 
+/// 网盘「退出」：删除本机凭据，并立刻把剩余凭据同步给蜘蛛壳，
+/// 避免加固壳仍从 `spider_cache` 旧 Cookie 读到已退出的账号。
+#[tauri::command]
+pub fn delete_netdisk(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    provider: String,
+) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.netdisks.retain(|a| a.provider != provider);
+    store.patch(serde_json::to_value(next.clone()).map_err(|e| e.to_string())?)?;
+    if let Ok(dir) = app.path().app_data_dir() {
+        let cache_dir = dir.join("spider_cache").to_string_lossy().to_string();
+        let seed: HashMap<String, String> = HashMap::new();
+        // 同步失败不能回滚删除：凭据已经从 state.json 移除，下次取链也会再同步。
+        let _ =
+            services::spider_runtime::sync_drive_accounts(&app, &next.netdisks, &seed, &cache_dir);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn webdav_list(
     config: services::webdav::WebDavConfig,
@@ -1125,6 +1146,14 @@ pub fn window_toggle_maximize(window: tauri::Window) {
 #[tauri::command]
 pub fn window_close(window: tauri::Window) {
     let _ = window.close();
+}
+
+/// 所有页面顶部拖拽：由前端在 pointerdown 时调用，覆盖详情 / 播放器 /
+/// 二级及以下页面——这些页面会隐藏全局标题栏，只靠 `data-tauri-drag-region`
+/// 无法覆盖到页面自己的顶栏。
+#[tauri::command]
+pub fn window_start_drag(window: tauri::Window) {
+    let _ = window.start_dragging();
 }
 
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------

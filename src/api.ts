@@ -627,6 +627,10 @@ export async function netdiskProviders(): Promise<NetdiskProvider[]> {
 export async function saveNetdisk(account: NetdiskAccount): Promise<void> {
   return invoke<void>('save_netdisk', { account });
 }
+/** 网盘账户「退出」：删除本机凭据并同步清空蜘蛛壳 Cookie 通道。 */
+export async function deleteNetdisk(provider: string): Promise<void> {
+  return invoke<void>('delete_netdisk', { provider });
+}
 export async function netdiskResolve(provider: string, shareUrl: string, cookie: string): Promise<ShareFile[]> {
   return invoke<ShareFile[]>('netdisk_resolve', { provider, shareUrl, cookie });
 }
@@ -879,9 +883,17 @@ async function hasDriveAccount(provider: string): Promise<boolean> {
  * - 支持应用内二维码的（阿里云盘 / 自定义接口）：显示二维码 + 轮询。
  * 登录成功后凭据写入 AppState.netdisks，下一次取链 resolve_play 会自动同步给蜘蛛壳。
  */
-export async function promptDriveLogin(provider: string, message = '', force = false): Promise<boolean> {
+export async function promptDriveLogin(
+  provider: string,
+  message = '',
+  force = false,
+  /** 设置页主动管理账号时传 true：哔哩也要能扫码/导入 Cookie，不能被"播放免登录"短路。 */
+  allowOptional = false,
+  /** 没有应用内 CAS 的服务商直接落到 Cookie 页，先打开官方网页登录。 */
+  preferCookie = false,
+): Promise<boolean> {
   // 哔哩的 Cookie 只是可选增强，没登录也能播低画质，不能弹窗拦住播放。
-  if (provider === 'bili') return true;
+  if (provider === 'bili' && !allowOptional) return true;
   const config = DRIVE_LOGINS[provider];
   if (!config) return false;
   // 已经登录过就不再打扰；但播放失败（force）时必须重新弹框：
@@ -1043,8 +1055,13 @@ export async function promptDriveLogin(provider: string, message = '', force = f
     el.querySelector('[data-dl-qrgo]')?.addEventListener('click', () => void startQr());
     el.addEventListener('click', (e) => { if (e.target === el) done(false); });
     document.body.appendChild(el);
-    // 默认自动获取二维码，用户打开即见码（对齐上游 CAS 扫码体验）
-    void startQr();
+    if (preferCookie) {
+      showPane('cookie');
+      void openExternal(config.loginUrl).catch(() => {});
+    } else {
+      // 默认自动获取二维码，用户打开即见码（对齐上游 CAS 扫码体验）
+      void startQr();
+    }
   });
 }
 export async function webdavList(config: WebDavConfig, path?: string): Promise<WebDavEntry[]> {
@@ -1122,3 +1139,5 @@ export async function saveWebdav(account: WebDavAccount): Promise<void> {
 export async function windowMinimize(): Promise<void> { return invoke<void>('window_minimize'); }
 export async function windowToggleMaximize(): Promise<void> { return invoke<void>('window_toggle_maximize'); }
 export async function windowClose(): Promise<void> { return invoke<void>('window_close'); }
+/** 页面顶部拖拽：详情 / 播放器 / 二级及以下页面隐藏全局标题栏时由前端调用。 */
+export async function windowStartDrag(): Promise<void> { return invoke<void>('window_start_drag'); }
