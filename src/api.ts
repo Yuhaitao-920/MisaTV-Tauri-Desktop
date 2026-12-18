@@ -141,6 +141,9 @@ export interface NetdiskAccount {
   token?: string;
   nickname?: string;
   avatar?: string;
+  username?: string;
+  /** 上游 DriveAccount.extra：UC TV 的 uctvToken / uctvDeviceId 等。 */
+  extra?: Record<string, string>;
 }
 
 export const defaultSettings: AppSettings = {
@@ -631,6 +634,41 @@ export async function saveNetdisk(account: NetdiskAccount): Promise<void> {
 export async function deleteNetdisk(provider: string): Promise<void> {
   return invoke<void>('delete_netdisk', { provider });
 }
+
+// ---------- UC TV 授权（对齐上游 uc_tv_token.dart / uc_tv_login_dialog.dart） ----------
+export interface UcTvSession {
+  reqId: string;
+  queryToken: string;
+  deviceId: string;
+  imageDataUrl: string;
+}
+export interface UcTvPoll {
+  state: 'wait' | 'ok' | 'expired' | 'error';
+  code?: string;
+  hint?: string;
+}
+export interface UcTvExchange {
+  ok: boolean;
+  token?: string;
+  hint?: string;
+}
+export async function ucTvCreate(deviceId?: string): Promise<UcTvSession> {
+  return invoke<UcTvSession>('uc_tv_create', { deviceId: deviceId || undefined });
+}
+export async function ucTvPoll(session: UcTvSession): Promise<UcTvPoll> {
+  return invoke<UcTvPoll>('uc_tv_poll', {
+    reqId: session.reqId,
+    queryToken: session.queryToken,
+    deviceId: session.deviceId,
+  });
+}
+export async function ucTvExchange(session: UcTvSession, code: string): Promise<UcTvExchange> {
+  return invoke<UcTvExchange>('uc_tv_exchange', {
+    reqId: session.reqId,
+    deviceId: session.deviceId,
+    code,
+  });
+}
 export async function netdiskResolve(provider: string, shareUrl: string, cookie: string): Promise<ShareFile[]> {
   return invoke<ShareFile[]>('netdisk_resolve', { provider, shareUrl, cookie });
 }
@@ -863,6 +901,101 @@ function escHtml(s: string): string {
   return (s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+// ---------- 手动 Cookie / Token 输入（1:1 移植上游 drive_cookie_input.dart） ----------
+const DRIVE_AUTH_COOKIE_NAMES: Record<string, string[]> = {
+  quark: ['__puus', '__pus', '__puuk', '__pusd'],
+  uc: ['PUVID', '__puus', '__pus', 'drive_uc'],
+  baidu: ['BDUSS'],
+  '115': ['UID', 'CID', 'SEID'],
+  bili: ['SESSDATA'],
+};
+const DRIVE_REQUIRED_COOKIE_NAMES: Record<string, string[]> = {
+  '115': ['UID', 'CID', 'SEID'],
+};
+const DRIVE_COOKIE_DOMAINS: Record<string, string> = {
+  quark: 'pan.quark.cn',
+  uc: 'drive.uc.cn',
+  baidu: 'pan.baidu.com',
+  '115': '115.com',
+  bili: 'bilibili.com',
+  thunder: 'pan.xunlei.com',
+  guangya: 'guangyapan.com',
+};
+const DRIVE_COOKIE_ATTRIBUTES = new Set([
+  'path', 'domain', 'expires', 'max-age', 'secure', 'httponly',
+  'samesite', 'priority', 'partitioned',
+]);
+function isTokenDriveProvider(provider: string): boolean {
+  return provider === 'thunder' || provider === 'guangya';
+}
+function normalizeDriveTokenInput(raw: string): string {
+  let value = (raw ?? '').trim();
+  if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+    value = value.slice(1, -1).trim();
+  }
+  if (value.toLowerCase().startsWith('bearer ')) value = value.slice(7).trim();
+  if (value.startsWith('{') && value.endsWith('}')) {
+    try {
+      const decoded = JSON.parse(value);
+      if (decoded && typeof decoded === 'object') {
+        for (const key of ['refresh_token', 'refreshToken', 'access_token', 'accessToken', 'token']) {
+          const candidate = (decoded as Record<string, unknown>)[key];
+          if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+        }
+      }
+    } catch { /* 非 JSON 原样返回 */ }
+  }
+  return value;
+}
+function normalizeDriveCookieInput(raw: string): string {
+  let text = (raw ?? '').trim();
+  if (!text) return '';
+  const prefix = text.toLowerCase().indexOf('cookie:');
+  if (prefix >= 0) text = text.slice(prefix + 7);
+  const quote = text.search(/['"]/);
+  if (quote >= 0) text = text.slice(0, quote);
+  text = text.replace(/\\\r?\n/g, ' ').replace(/\r/g, '\n');
+  const jar = new Map<string, string>();
+  for (const part of text.split(/[;\n]/)) {
+    const segment = part.trim();
+    const eq = segment.indexOf('=');
+    if (eq <= 0) continue;
+    const name = segment.slice(0, eq).trim();
+    const value = segment.slice(eq + 1).trim();
+    if (!name || !value || /[=;,\s]/.test(name) || DRIVE_COOKIE_ATTRIBUTES.has(name.toLowerCase())) continue;
+    jar.set(name, value);
+  }
+  return [...jar.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
+}
+function driveCookieNames(cookie: string): Set<string> {
+  const names = new Set<string>();
+  for (const part of (cookie || '').split(';')) {
+    const segment = part.trim();
+    const eq = segment.indexOf('=');
+    if (eq <= 0) continue;
+    names.add(segment.slice(0, eq).trim());
+  }
+  return names;
+}
+function driveCookieIsComplete(provider: string, cookie: string): boolean {
+  if (isTokenDriveProvider(provider)) return Boolean((cookie || '').trim());
+  const names = driveCookieNames(cookie);
+  const auth = DRIVE_AUTH_COOKIE_NAMES[provider] ?? [];
+  if (auth.length && !auth.some((n) => names.has(n))) return false;
+  const required = DRIVE_REQUIRED_COOKIE_NAMES[provider] ?? [];
+  return required.every((n) => names.has(n));
+}
+function driveCookieMissingHint(provider: string): string {
+  if (isTokenDriveProvider(provider)) return 'Token 为空';
+  const names = DRIVE_AUTH_COOKIE_NAMES[provider] ?? [];
+  if (!names.length) return 'Cookie 为空';
+  const required = DRIVE_REQUIRED_COOKIE_NAMES[provider] ?? [];
+  if (required.length > 1) {
+    return `Cookie 里没有找到完整的登录态字段（需要同时包含 ${required.join(' / ')}），请确认复制的是已登录状态下的完整 Cookie`;
+  }
+  return `Cookie 里没有找到登录态字段（${names.join(' / ')}），请确认复制的是已登录状态下的完整 Cookie`;
+}
+
 /** 该网盘是否已有可用凭据（对齐上游 app.hasDriveAccount），避免重复登录。 */
 async function hasDriveAccount(provider: string): Promise<boolean> {
   try {
@@ -896,6 +1029,21 @@ export async function promptDriveLogin(
   if (provider === 'bili' && !allowOptional) return true;
   const config = DRIVE_LOGINS[provider];
   if (!config) return false;
+  const tokenDrive = isTokenDriveProvider(provider);
+  const authFields = DRIVE_AUTH_COOKIE_NAMES[provider] ?? [];
+  const domain = DRIVE_COOKIE_DOMAINS[provider] ?? '网盘官网';
+  const optionalCookie = provider === 'bili';
+  const cookieTitle = tokenDrive ? `手动输入 Token · ${config.name}` : `手动输入 Cookie · ${config.name}`;
+  const cookieHint = tokenDrive
+    ? `在浏览器登录 ${domain} 后复制 refresh_token / access_token，支持 Bearer 前缀或 JSON。Token 等同于账号密码，只会保存在本机。`
+    : `在浏览器登录 ${domain} 后，打开开发者工具（F12）→ 应用 / 存储 → Cookies，复制该域名下的全部 Cookie；支持 a=b; c=d、每行一个、Cookie: 前缀或 cURL 复制。${optionalCookie ? '没有登录态也能播 360P / 480P，配上后才能拿高清与大会员画质；' : ''}${authFields.length ? `必须包含登录态字段：${authFields.join(' / ')}；` : ''}Cookie 等同于账号密码，只会保存在本机。`;
+  const cookiePlaceholder = tokenDrive
+    ? 'refresh_token=xxxx 或 {"refresh_token":"xxxx"}'
+    : provider === '115'
+      ? '例如：UID=xxxx; CID=yyyy; SEID=zzzz; ...'
+      : provider === 'bili'
+        ? '例如：SESSDATA=xxxx; bili_jct=yyyy; ...'
+        : '例如：__puus=xxxx; __pus=yyyy; ...';
   // 已经登录过就不再打扰；但播放失败（force）时必须重新弹框：
   // 凭据会过期，"存过"不等于"能用"，否则会静默放行→重试→再失败，看不到登录框。
   if (!force && await hasDriveAccount(provider)) return true;
@@ -950,12 +1098,14 @@ export async function promptDriveLogin(
             <div class="dl-agree">登录表示您已阅读并同意 <a href="#">服务协议</a> 和 <a href="#">隐私政策</a></div>
           </div>
           <div class="dl-cookie" data-dl-pane="cookie" style="display:none">
+            <h3 class="dl-cookie__title">${escHtml(cookieTitle)}</h3>
             <button class="btn-ghost" data-dl-open2 style="width:100%;margin:10px 0">打开 ${escHtml(config.name)} 官方登录页</button>
-            <div class="setting-item"><span class="setting-item__label">登录后复制 Cookie，粘贴到下方</span></div>
-            <textarea class="dialog-input" rows="4" id="dl-cookie" placeholder="key=value; key2=value2"></textarea>
+            <p class="dl-hint">${escHtml(cookieHint)}</p>
+            <textarea class="dialog-input" rows="5" id="dl-cookie" placeholder="${escHtml(cookiePlaceholder)}"></textarea>
             <div id="dl-result" style="font-size:12px;margin-top:8px;min-height:18px"></div>
+            <p class="dl-cookie__info">保存前会校验字段完整性；${optionalCookie ? '校验失败仍会保存（画质增强不阻断播放）' : '校验通过后凭据会同步给订阅里的蜘蛛源'}。</p>
             <div class="dialog__actions">
-              <button class="btn-primary" data-dl-save>保存并继续播放</button>
+              <button class="btn-primary" data-dl-save>校验并保存</button>
             </div>
           </div>
         </div>
@@ -989,8 +1139,25 @@ export async function promptDriveLogin(
     el.querySelector('[data-dl-wechat]')?.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {}));
     // Cookie 保存
     el.querySelector('[data-dl-save]')?.addEventListener('click', async () => {
-      const cookie = el.querySelector<HTMLTextAreaElement>('#dl-cookie')!.value.trim();
-      if (!cookie) { result.textContent = '请先粘贴 Cookie'; return; }
+      const raw = el.querySelector<HTMLTextAreaElement>('#dl-cookie')!.value;
+      if (tokenDrive) {
+        const token = normalizeDriveTokenInput(raw);
+        if (!token) { result.textContent = '请输入 Token'; return; }
+        result.textContent = '保存中…';
+        try {
+          await saveNetdisk({ provider, token, nickname: config.name });
+          done(true);
+        } catch (e) {
+          result.textContent = `保存失败：${String(e)}`;
+        }
+        return;
+      }
+      const cookie = normalizeDriveCookieInput(raw);
+      if (!cookie) { result.textContent = '请粘贴 Cookie，格式形如 a=b; c=d'; return; }
+      if (!driveCookieIsComplete(provider, cookie)) {
+        result.textContent = driveCookieMissingHint(provider);
+        return;
+      }
       result.textContent = '保存中…';
       try {
         await saveNetdisk({ provider, cookie, nickname: config.name });

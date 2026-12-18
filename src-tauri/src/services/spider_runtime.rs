@@ -87,11 +87,31 @@ pub fn sync_drive_accounts<R: Runtime>(
             (a.provider.clone(), value)
         })
         .collect();
+    // 上游 SpiderEnv.sync(seed:) 的 seed 来自 DriveAccount.extra，UC TV token
+    // 就走这里的 Wex_ucpan_token / Wex_ucpan_device_id 两个键。
+    let mut effective_seed = seed.clone();
+    for account in accounts {
+        for (key, value) in &account.extra {
+            if key.starts_with("Wex_") && !value.is_empty() {
+                effective_seed.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(token) = account.extra.get("uctvToken") {
+            if !token.is_empty() {
+                effective_seed.insert("Wex_ucpan_token".to_string(), token.clone());
+            }
+        }
+        if let Some(device_id) = account.extra.get("uctvDeviceId") {
+            if !device_id.is_empty() {
+                effective_seed.insert("Wex_ucpan_device_id".to_string(), device_id.clone());
+            }
+        }
+    }
     let res = app
         .spider()
         .sync_drive(SyncDriveArgs {
             cookies,
-            seed: seed.clone(),
+            seed: effective_seed,
             cache_dir: cache_dir.to_string(),
         })
         .map_err(|e| e.to_string())?;

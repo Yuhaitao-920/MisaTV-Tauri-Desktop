@@ -705,6 +705,13 @@ body:has(.player-page[data-ready="true"]) .page-host {
   padding: 7px 14px; border-radius: 10px; background: var(--outline); color: #fff;
   font-size: 11px; z-index: 3;
 }
+.dialog--uctv { max-width: 360px; text-align: center; }
+.uctv-body { display: flex; align-items: center; justify-content: center; min-height: 230px; }
+.uctv-body img { width: 230px; height: 230px; object-fit: contain; background: #fff; border-radius: 12px; padding: 8px; }
+.uctv-loading { color: var(--text-dim); font-size: 12px; }
+.uctv-status { font-size: 13px; font-weight: 700; color: var(--text); margin: 12px 0 4px; }
+.uctv-note { font-size: 11px; color: var(--text-faint); margin: 0; line-height: 1.5; }
+.uctv-error { font-size: 11px; color: #e5484d; margin: 8px 0 0; min-height: 14px; }
 .setting-item__label small { display: block; font-size: 10px; color: var(--text-faint); margin-top: 2px; }
 .toast {
   position: fixed; left: 50%; bottom: calc(96px + var(--safe-bottom));
@@ -765,6 +772,9 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .dl-foot-actions button { font-size: 12px; color: var(--text-dim); }
 .dl-foot-actions button:hover { color: var(--accent); }
 .dl-cookie .dl-input-label { font-size: 12px; color: var(--text-dim); margin-bottom: 6px; }
+.dl-cookie__title { font-size: 16px; font-weight: 800; color: var(--text); margin: 4px 0 8px; }
+.dl-hint { font-size: 12px; line-height: 1.6; color: var(--text-dim); margin: 0 0 12px; }
+.dl-cookie__info { font-size: 11px; line-height: 1.5; color: var(--text-faint); margin: 8px 0 0; }
 
 /* 首次运行时资源下载进度（播放器 / 加固壳运行时）*/
 .rtdl {

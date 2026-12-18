@@ -874,13 +874,21 @@ pub async fn netdisk_resolve(
 
 #[tauri::command]
 pub fn save_netdisk(
+    app: tauri::AppHandle,
     store: State<'_, StateStore>,
     account: crate::models::NetdiskAccount,
 ) -> Result<(), String> {
     let mut next = store.snapshot();
     next.netdisks.retain(|a| a.provider != account.provider);
     next.netdisks.push(account);
-    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    store.patch(serde_json::to_value(next.clone()).map_err(|e| e.to_string())?)?;
+    // 与 delete_netdisk 对齐：保存后立刻同步蜘蛛壳，UC TV token 也要立即生效。
+    if let Ok(dir) = app.path().app_data_dir() {
+        let cache_dir = dir.join("spider_cache").to_string_lossy().to_string();
+        let seed: HashMap<String, String> = HashMap::new();
+        let _ =
+            services::spider_runtime::sync_drive_accounts(&app, &next.netdisks, &seed, &cache_dir);
+    }
     Ok(())
 }
 
@@ -903,6 +911,31 @@ pub fn delete_netdisk(
             services::spider_runtime::sync_drive_accounts(&app, &next.netdisks, &seed, &cache_dir);
     }
     Ok(())
+}
+
+// ---------- UC TV 授权（对齐上游 uc_tv_token.dart） ----------
+
+#[tauri::command]
+pub fn uc_tv_create(device_id: Option<String>) -> Result<services::uc_tv::UcTvSession, String> {
+    services::uc_tv::create(device_id)
+}
+
+#[tauri::command]
+pub fn uc_tv_poll(
+    req_id: String,
+    query_token: String,
+    device_id: String,
+) -> Result<services::uc_tv::UcTvPoll, String> {
+    services::uc_tv::poll(&req_id, &query_token, &device_id)
+}
+
+#[tauri::command]
+pub fn uc_tv_exchange(
+    req_id: String,
+    device_id: String,
+    code: String,
+) -> Result<services::uc_tv::UcTvExchange, String> {
+    services::uc_tv::exchange(&req_id, &device_id, &code)
 }
 
 #[tauri::command]

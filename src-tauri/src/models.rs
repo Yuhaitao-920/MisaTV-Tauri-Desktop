@@ -130,6 +130,11 @@ pub struct NetdiskAccount {
     pub nickname: String,
     #[serde(default)]
     pub avatar: String,
+    #[serde(default)]
+    pub username: String,
+    /// 对齐上游 DriveAccount.extra：UC TV 的 uctvToken / uctvDeviceId 等。
+    #[serde(default)]
+    pub extra: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

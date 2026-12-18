@@ -1,9 +1,10 @@
 import {
-  netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin,
+  netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin, saveNetdisk,
+  ucTvCreate, ucTvPoll, ucTvExchange,
   openExternal, getState, webdavList, parseMagnet, probeRange,
   spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList, setBossKey,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
-  type WebDavEntry, defaultSettings, type AppSettings,
+  type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
 } from '../api';
 import { icons } from '../components/icons';
 
@@ -173,10 +174,10 @@ function dialog(title: string, body: string): HTMLDivElement {
 }
 
 /** 对齐上游 driveProviderNames 的顺序与文案（截图里露出前 7 行，下面还有滚动区）。 */
+// 与上游 driveProviderNames 的键顺序完全一致（阿里云盘是 Tauri 额外扫码能力，不进账户面板）。
 const NETDISK_ORDER = [
   'quark', 'uc', 'baidu', '115', 'bili', 'thunder', 'guangya',
   'pan189', 'pan123', 'pan139', 'pan1me', 'panlian', 'guanying', 'woniu',
-  'aliyun', // Tauri 端额外支持阿里云盘应用内扫码，放在上游列表之后
 ];
 const NETDISK_NAMES: Record<string, string> = {
   quark: '夸克网盘', uc: 'UC 网盘', baidu: '百度网盘', '115': '115 网盘',
@@ -207,6 +208,111 @@ function netdiskToast(host: HTMLElement, msg: string) {
   tip.textContent = msg;
   tip.style.display = 'block';
   window.setTimeout(() => { if (tip!.isConnected) tip!.style.display = 'none'; }, 2200);
+}
+
+/** UC TV 授权弹窗：对齐上游 showUcTvLoginDialog（扫码 + 2 秒轮询 + token 写回）。 */
+function ucTvLoginDialog(onBound: () => void) {
+  const el = document.createElement('div');
+  el.className = 'overlay overlay--netdisk';
+  el.innerHTML = `
+    <div class="dialog dialog--uctv" role="dialog" aria-label="UC TV 授权">
+      <h2>UC TV 授权</h2>
+      <div class="uctv-body" id="uctv-body"><div class="uctv-loading">正在获取二维码…</div></div>
+      <p class="uctv-status" id="uctv-status">正在获取二维码…</p>
+      <p class="uctv-note">授权后写回本机，供需要 UC 电视端令牌的源使用</p>
+      <p class="uctv-error" id="uctv-error"></p>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-uctv-close>关闭</button>
+        <button class="btn-primary" data-uctv-refresh>重新获取</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const bodyEl = el.querySelector<HTMLElement>('#uctv-body')!;
+  const statusEl = el.querySelector<HTMLElement>('#uctv-status')!;
+  const errorEl = el.querySelector<HTMLElement>('#uctv-error')!;
+  const refreshBtn = el.querySelector<HTMLButtonElement>('[data-uctv-refresh]')!;
+  let session: UcTvSession | null = null;
+  let timer = 0;
+  let polling = false;
+  let expired = false;
+
+  const close = () => {
+    if (timer) window.clearInterval(timer);
+    el.remove();
+  };
+  el.querySelector('[data-uctv-close]')?.addEventListener('click', close);
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
+
+  const poll = async () => {
+    const s = session;
+    if (!s || polling || expired) return;
+    polling = true;
+    try {
+      const r = await ucTvPoll(s);
+      if (!el.isConnected) return;
+      if (r.state === 'ok' && r.code) {
+        if (timer) window.clearInterval(timer);
+        const exchanged = await ucTvExchange(s, r.code);
+        if (!exchanged.ok) {
+          expired = true;
+          errorEl.textContent = exchanged.hint || 'UC TV 兑换失败';
+          return;
+        }
+        const loaded = await loadDriveAccounts();
+        const existing = accountOf(loaded.accounts, 'uc');
+        await saveNetdisk({
+          provider: 'uc',
+          cookie: existing?.cookie || '',
+          token: existing?.token || '',
+          session: existing?.session || '',
+          nickname: existing?.nickname || 'UC 网盘',
+          avatar: existing?.avatar || '',
+          username: existing?.username || '',
+          extra: {
+            ...(existing?.extra || {}),
+            uctvToken: exchanged.token || '',
+            uctvDeviceId: s.deviceId,
+          },
+        });
+        statusEl.textContent = 'UC TV 授权成功';
+        close();
+        onBound();
+      } else if (r.state === 'expired') {
+        if (timer) window.clearInterval(timer);
+        expired = true;
+        statusEl.textContent = r.hint || '二维码已过期，请刷新';
+        refreshBtn.textContent = '刷新二维码';
+      } else if (r.state === 'error') {
+        errorEl.textContent = r.hint || '轮询异常';
+      }
+    } catch (e) {
+      errorEl.textContent = String(e);
+    } finally {
+      polling = false;
+    }
+  };
+
+  const start = async () => {
+    if (timer) window.clearInterval(timer);
+    expired = false;
+    session = null;
+    errorEl.textContent = '';
+    statusEl.textContent = '正在获取二维码…';
+    refreshBtn.textContent = '重新获取';
+    bodyEl.innerHTML = '<div class="uctv-loading">正在获取二维码…</div>';
+    try {
+      const savedDeviceId = accountOf((await loadDriveAccounts()).accounts, 'uc')?.extra?.uctvDeviceId || '';
+      session = await ucTvCreate(savedDeviceId);
+      bodyEl.innerHTML = `<img src="${esc(session.imageDataUrl)}" alt="UC TV 授权二维码" />`;
+      statusEl.textContent = '请用 UC 浏览器或 UC 网盘 App 扫码授权';
+      timer = window.setInterval(() => void poll(), 2000);
+    } catch (e) {
+      statusEl.textContent = '二维码获取失败';
+      errorEl.textContent = String(e);
+    }
+  };
+  refreshBtn.addEventListener('click', () => void start());
+  void start();
 }
 
 async function loadDriveAccounts(): Promise<{ providers: NetdiskProvider[]; accounts: NetdiskAccount[] }> {
@@ -262,8 +368,9 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
       const primary = signed
         ? '<button class="nd-btn" data-nd-logout>退出</button>'
         : `<button class="nd-btn nd-btn--primary" data-nd-login>${web ? '扫码登录' : '粘贴 Cookie'}</button>`;
+      const tvBound = Boolean(accountOf(accounts, 'uc')?.extra?.uctvToken?.trim());
       const tv = id === 'uc'
-        ? '<button class="nd-btn" data-nd-tv>TV 扫码</button>'
+        ? `<button class="nd-btn" data-nd-tv title="UC TV 扫码授权，写入电视端令牌">${tvBound ? 'TV 已授权' : 'TV 扫码'}</button>`
         : '';
       const cookie = web
         ? '<button class="nd-btn" data-nd-cookie>手动 Cookie</button>'
@@ -286,7 +393,7 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
       };
       const doLogin = async () => {
         try {
-          const hasCas = id === 'quark' || id === 'uc' || id === 'aliyun';
+          const hasCas = id === 'quark' || id === 'uc';
           const ok = await promptDriveLogin(id, `请先登录 ${name}`, true, true, !hasCas);
           if (ok) { await refresh(); netdiskToast(el, `已绑定${name}`); }
           else netdiskToast(el, '登录未完成');
@@ -295,8 +402,10 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
       row.querySelector('[data-nd-login]')?.addEventListener('click', () => void doLogin());
       row.querySelector('[data-nd-cookie]')?.addEventListener('click', () => void doLogin());
       row.querySelector('[data-nd-tv]')?.addEventListener('click', () => {
-        netdiskToast(el, '请用 UC App 扫码授权 TV 端');
-        void doLogin();
+        ucTvLoginDialog(() => {
+          void refresh();
+          netdiskToast(el, 'UC TV 授权成功');
+        });
       });
       row.querySelector('[data-nd-logout]')?.addEventListener('click', () => {
         const confirmEl = document.createElement('div');

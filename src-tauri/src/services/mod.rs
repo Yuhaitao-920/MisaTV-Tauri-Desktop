@@ -17,5 +17,6 @@ pub mod site_health;
 pub mod spider;
 pub mod spider_runtime;
 pub mod sync;
+pub mod uc_tv;
 pub mod vod_parse;
 pub mod webdav;
