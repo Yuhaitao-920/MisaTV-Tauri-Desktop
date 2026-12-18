@@ -64,6 +64,7 @@
 | v2.9 | `b07058d` | 按截图 1:1 还原浅色桌面 UI：用户指定头像、自绘无边框标题栏、首页/详情/扫码弹窗/播放器控制栏 |
 | v2.10 | `e0b223e` | 其余页面继续对齐上游：功能页网盘卡片与免登录直链入口、底部导航「追剧」、设置页应用内运行日志查看 |
 | v2.11 | `b494db8` | 修复桌面播放器画面与 UI 分离：mpv 通过 `--wid` 嵌入 Tauri 主窗口，视频子窗口压到透明 WebView2 之下，共用同一窗口 |
+| v2.12 | `a9a7059` | 修复播放卡死：mpv 输出进运行日志；看门狗脱离被 IPC 阻塞的 tick；卡住时重新 `resolve_play` 获取新 chunk 会话 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -97,12 +98,33 @@
 - **交付文件**：`MisaTV-Tauri-v2.11-全内置离线版-x64.msi` / `-瘦包-x64.msi` / `-便携包.zip`。
 - **待真机验证**：播放任意影片时画面应与控制栏处于同一个窗口；拖动窗口边缘后视频随窗口缩放；返回详情页后透明层恢复。
 
+## 修复记录（v2.12 播放卡死，2026-12-18）
+
+用户反馈桌面端播放卡死并提供 `misatv-2026-12-18.log`。日志里 `playerContent`、`/chunk` 改写、预热、交给净化代理都成功，随后只有本机代理反复返回 206 与 `Connection reset by peer`，看不到 mpv 的任何报错。
+
+- **根因链**：
+  - `src-tauri/plugins/mpv/src/ipc.rs` 把 mpv 的 stdout/stderr 设为 `Stdio::null()`，真实 demuxer/取流错误全部丢弃，现场只剩「服务端成功、画面不动」。
+  - 旧看门狗写在 `tick()` 内，而 `tick()` 第一步 `await mpv.getState()`；播放器卡死时 IPC 命令逐个 6 秒超时，看门狗永远执行不到。
+  - 旧看门狗即使执行，也只是 `loadFile(ctx.url)` 把同一个失效 chunk URL 装回同一个卡死会话，不能恢复。
+- **修复**：
+  - mpv stdout/stderr 改为 `Stdio::piped()`，独立线程写入 `[MpvOut]` / `[MpvErr]` 运行日志，单会话最多记录前 120 行、每行 300 字符。
+  - `src/pages/player.ts` 把看门狗移出 `tick()`，改为独立 `watchdogTimer`：不调用 IPC，只看已缓存的 `lastPos`；8 秒内没有推进到 0.2 秒即判定卡住。
+  - `PlayerContext` 新增 `onReload`；`src/main.ts` 保存进入播放器前的原始选集地址，触发重载时先清理旧页面与 mpv 会话，再绕过进入锁重新 `doEnterPlayer()`，拿到全新的 chunk 会话。无 `onReload` 时仍走原来的销毁重建兜底。
+  - 清理函数统一 `clearInterval(watchdogTimer)`，避免退出页面后重复触发。
+- **本地校验**：`npx tsc --noEmit` 退出 0；`rustfmt --check src-tauri/plugins/mpv/src/ipc.rs` 通过。Windows 本地 `cargo check` 因缺少 `dlltool.exe` 无法跑完，按 README 约定以 GitHub Actions 云端真实构建为准。
+- **云端校验**（远端 commit `a9a70598a8b28ddfcd0aa84735012c8bb1c23974`，CI run `50293070068` **success**）：
+  - 全内置 MSI artifact `17225378955` 内层 181,051,551 B（SHA256 `0b4b7e1986eb3c8f78b127b98c957b331e33abb71f961ccd5fcf5e0893a05000`），MSI 头 `d0cf11e0`
+  - 瘦包 MSI artifact `17223344406` 内层 6,643,712 B（SHA256 `9646571cac9c0989cd777338509581f4524537ce490cdc0665288d6b70c67239`），MSI 头 `d0cf11e0`
+  - 便携包 artifact `17224851956` 内层 ZIP 10,869,164 B（SHA256 `93ecf1e8e0b4018f8c3c42ab1c67f62afc3282fb6c0ce6d6a76a60796c39e3dc`），内含瘦版 MSI + NSIS EXE
+- **交付文件**：`MisaTV-Tauri-v2.12-full-offline-x64.msi` / `-thin-x64.msi` / `-portable.zip`。
+- **待真机验证**：播放曾卡死的同一影片应在 8 秒内自动换源重取并继续播放；再次卡死时设置页「运行日志查看」应能看到 `[MpvErr]` / `[MpvOut]` 的具体错误，便于继续对照上游定位。
+
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.11 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.11`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.11-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.11-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.11-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.12 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.12`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.12-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.12-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.12-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
