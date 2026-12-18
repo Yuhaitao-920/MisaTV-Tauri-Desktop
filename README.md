@@ -4,6 +4,65 @@
 
 > 本项目由 `Yuhaitao-920/MisaTV-Rust`（Tauri 2 全功能版）的跨平台前后端移植而来：13 个前端页面模块 + 25 个 Rust 服务原样复用，把 Android 专用的 libmpv AAR 插件替换为**桌面内置 mpv.exe + JSON IPC**，并新增 Windows 桌面构建。
 
+## 接续开发须知（换电脑 / 新会话请先读这一节）
+
+> 本节是接手本仓库的固定入口。新会话、换电脑、隔几天回来，都先读它恢复上下文，再动手。仓库地址：`https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop`。
+
+### 这个项目是什么（别和别的仓库搞混）
+
+- 桌面版主线：**Rust 2021 + Tauri 2 + TypeScript/Vite（原生 DOM，无 React）+ 内置 mpv v0.42.0**，主程序 `misatv-rust.exe`。播放器走 mpv.exe + JSON IPC（Windows 命名管道），不是内嵌 WebView 帧。
+- 来源：由 `Yuhaitao-920/MisaTV-Rust`（Tauri 2 全功能版）的跨平台前后端移植而来——13 个前端页面模块 + 25 个 Rust 服务原样复用，把 Android 专用 libmpv AAR 换成桌面内置 mpv.exe + JSON IPC，并新增 Windows 桌面构建。
+- 与 `Yuhaitao-920/MisaTV-Compose`（安卓 Kotlin 主线）**是两个独立仓库、两条产品线**；这边只做 Windows 桌面，别把改动误提到那边。
+- 参照基准始终是上游 `yagami-hue/MisaTV`：界面结构、页面清单、交互与解析口径都以上游为准；不内置任何影视源/解析接口/直播源。
+
+### 用户协作方式（照这个来）
+
+- 反馈习惯：发**截图 + 简短中文描述**，常附当天运行日志。日志在 `%APPDATA%\com.misatv.rust\` 下按天文件（`logs/`），设置页可查看。
+- 交付方式：改完源码 → 提交推送 → 由 **GitHub Actions 云端编译** → 交付安装包，本机零工具链（本地 `cargo check` 常因缺 `dlltool.exe` 无法链接，以云端编译为准）。
+- 目标始终是「一个能用的桌面 APP」：定位根因 → 对照上游修 → 云端出包 → 写清交付校验。
+
+### 构建与产物
+
+- Workflow：`.github/workflows/build-desktop.yml`（`Build MisaTV Desktop (Tauri 2 / Windows)`）。改 `src/**`、`src-tauri/**`、`index.html`、`package*.json`、workflow 自动触发，也可 `workflow_dispatch` 手动触发。
+- runner：`windows-2022`；步骤：Node 22 + Rust stable(msvc) → 下载内置 mpv（**严格校验 123,703,808 字节**）→ `stage-jvm.ps1` 下载 JRE17 + shim/unidbg/dex2jar/maven 资源 → `npm ci` → `npx tauri build` → 打包上传。
+- 产物：portable ZIP / NSIS `*-setup.exe` / MSI，见各版本「交付校验」节的哈希；发布页标签如 `v2.4`。
+- 本地开发：`npm install`、`npm run dev`（dev 下播放器为原生插件、不可用）、`npx tauri dev`。
+
+### 关键约束与避坑（换电脑/改代码前必读）
+
+- **内置 mpv 不入库**：`mpv.exe` 123,703,808 B 超过 GitHub 单文件 100MB 限制，由 CI 下载并校验字节数一致性；别往仓库塞大二进制。
+- **JRE 必须 17**（class 版本 61）。随包资源：`resources/jvm/jre/`（JRE17）、`shims/` 10 jar、`native/` 18 jar（unidbg）、`d2j/` 23 jar（dex2jar 2.4）、`maven/` 9 jar；加固壳站点靠它们，缺一个就退回 `spider plugin is unavailable`。
+- **JVM 蜘蛛桥**：`plugins/spider/desktop_bridge.rs` 用 stdin 串行 + stdout reader 线程 + pending map；存活标志必须是跨线程 `Arc<AtomicBool>`，进程退出或写 stdin 失败（`os error 232`）要置 false 并自愈重启（`restart_engine()`），否则后续站点全报「管道已关闭」。对齐 Kotlin 桌面版 `SpiderHostBridge.kt` / `AppState.restartEngineBlocking`。
+- **蜘蛛方法第一参数必须是 `ext`**：对齐上游 `_callServeHost` 强制要求。SpiderPool 按 `(className, ext)` 复用实例，漏传会用影片 ID 初始化蜘蛛，详情返回 `{"vod_name":"404 Not Found"}`、无选集。首页/分类/搜索/详情/播放统一走 `spider_runtime.rs`。
+- **分类兼容对象与数组**：上游 `movie_parser.parseClasses` 同时接受 `class`/`classes` 的数组与对象形态；Tauri 后端 `services/vod_parse.rs` 已对齐，切分类/翻页响应不带 `class` 时不要清空已缓存分类（前端 `main.ts` 按站点缓存）。
+- **选集解析**：按上游拆 `$$$` 多线路、`#` 分集、第一个 `$` 分集名与地址；结构化 `vod_play_list` 归一化为标准播放串；裸地址也要显示为「第 N 集」（`detail.ts`）。
+- **隐藏 JVM 黑框**：`desktop_runtime.rs` 的 `no_window()` 用 Windows `creation_flags(0x08000000)`，覆盖 SpiderHost/dex2jar/DexJarRepair/版本探测；别去掉。
+- **Android job 冲突**：`tauri.conf.json` 的 `bundle.resources`（mpv.exe/jvm/）是 Windows 桌面专属，android.yml 构建前需剥离该段，否则 `resource path doesn't exist`。
+- **次要告警（暂不影响取数，别当主线 bug 折腾）**：Windows 无 `chmod` 的 stderr 噪声、`GoProxyManager` 资源大小不匹配、端口 9978 被占用（`os error 10048`）。真机持续异常再单独处理。
+
+### 版本脉络（便于定位问题属于哪一版）
+
+| 版本 | 关键提交 | 主题 |
+| --- | --- | --- |
+| v1 | `d7cf0b2`→`67b7118` | 首发，内置 mpv，桌面编译修复 |
+| v2 | `0353b56`→`b3c501d` | 内置 JVM 蜘蛛桥，加固壳站点恢复 |
+| v2.1 | `1cb1b56e929b` | JVM 桥自愈（存活标志 + 重启重试） |
+| v2.2 | `b4da1bcd4c46`、`fa6648aba00c`、`6e41e86b27ef` | 隐藏黑框 + 页面功能第一批 + Android 构建修复 |
+| v2.3 | `b781eacfd1`→`1c5ac97fcd` | 分类/选集根因（ext 第一参数 + 解析容错） |
+| v2.4 | `cf3fd7c468` | 老板键 + 站点体检/源审计导出 |
+
+### 另一台电脑如何更新 / 迁移
+
+见本 README v2.4 节的「另一台电脑如何更新」：用新版安装包覆盖安装；应用数据不随包走，在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录 `spider_cache/`、`logs/`；完整迁移用设置页「备份导出/导入」，或关闭程序后复制整个 `com.misatv.rust` 目录。
+
+### 仓库访问与提交（换电脑必读）
+
+- 仓库为**公开**，GitHub 连接器可直接读写；本机 `git clone/push` 若报 `SSL EOF` / `schannel: server closed abruptly`，属网络波动，用连接器或 Contents API 读写，提交前先读 sha、带 sha 覆盖以防冲突。
+- 推送后回到本机仍需 `git fetch origin main` 对齐；远端 main 是唯一真相源，**绝不强推覆盖**。
+- 新会话第一句：`继续 MisaTV-Tauri-Desktop 项目，仓库 https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop ，先读 README 的『接续开发须知』`。随后按老习惯发截图 + 日志 + 简短描述即可。
+
+---
+
 ## 页面（对齐上游）
 
 六个主 Tab（底部玻璃导航栏）：
