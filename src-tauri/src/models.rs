@@ -179,6 +179,30 @@ pub struct AppSettings {
     /// 老板键：暂停视频并隐藏到托盘 / 恢复；空串表示未设置，不占用全局热键。
     #[serde(default)]
     pub boss_key: String,
+    /// 主题色索引（对齐上游 accentPalette）
+    #[serde(default = "default_one_i32")]
+    pub accent_index: i32,
+    /// 台词轮换（沉浸观影）
+    #[serde(default = "default_true")]
+    pub immersive_subtitle_cycle: bool,
+    /// 沉浸观影每行集数
+    #[serde(default = "default_auto")]
+    pub immersive_line_wrap: String,
+    /// 自动换线
+    #[serde(default)]
+    pub auto_line_switch: bool,
+    /// 去广告
+    #[serde(default)]
+    pub ad_skip: bool,
+    /// 起播预缓冲秒数
+    #[serde(default = "default_one")]
+    pub buffer_min_sec: f64,
+    /// 最大预缓冲秒数
+    #[serde(default = "default_fifteen")]
+    pub buffer_max_sec: f64,
+    /// 边播缓存
+    #[serde(default)]
+    pub edge_cache: bool,
 }
 
 fn default_true() -> bool {
@@ -195,6 +219,15 @@ fn default_aspect() -> String {
 }
 fn default_columns() -> i32 {
     3
+}
+fn default_one_i32() -> i32 {
+    1
+}
+fn default_auto() -> String {
+    "自动".into()
+}
+fn default_fifteen() -> f64 {
+    15.0
 }
 
 impl Default for AppSettings {
@@ -214,6 +247,14 @@ impl Default for AppSettings {
             content_filter_enabled: true,
             incognito: false,
             boss_key: String::new(),
+            accent_index: 1,
+            immersive_subtitle_cycle: true,
+            immersive_line_wrap: "自动".into(),
+            auto_line_switch: false,
+            ad_skip: false,
+            buffer_min_sec: 1.0,
+            buffer_max_sec: 15.0,
+            edge_cache: false,
         }
     }
 }

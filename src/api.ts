@@ -68,6 +68,22 @@ export interface AppSettings {
   incognito?: boolean;
   /** 老板键：空串表示未设置，不占用全局热键 */
   bossKey?: string;
+  /** 主题色索引（对齐上游 accentPalette） */
+  accentIndex?: number;
+  /** 台词轮换（沉浸观影） */
+  immersiveSubtitleCycle?: boolean;
+  /** 沉浸观影每行集数 */
+  immersiveLineWrap?: string;
+  /** 自动换线 */
+  autoLineSwitch?: boolean;
+  /** 去广告 */
+  adSkip?: boolean;
+  /** 起播预缓冲秒数 */
+  bufferMinSec?: number;
+  /** 最大预缓冲秒数 */
+  bufferMaxSec?: number;
+  /** 边播缓存 */
+  edgeCache?: boolean;
 }
 
 export interface AppState {
@@ -142,6 +158,14 @@ export const defaultSettings: AppSettings = {
   contentFilterEnabled: true,
   incognito: false,
   bossKey: '',
+  accentIndex: 1,
+  immersiveSubtitleCycle: true,
+  immersiveLineWrap: '自动',
+  autoLineSwitch: false,
+  adSkip: false,
+  bufferMinSec: 1,
+  bufferMaxSec: 15,
+  edgeCache: false,
 };
 
 const fallback: AppState = {

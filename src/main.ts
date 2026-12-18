@@ -1074,10 +1074,24 @@ async function renderTab() {
       break;
     case 'settings': {
       const siteConfigs = store.state?.siteConfigs ?? [];
+      const st = store.state;
+      const activeSite = siteConfigs.find((s) => s.enabled !== false);
+      const netdisks = st?.netdisks ?? [];
+      const loggedDisks = netdisks.filter((a) => a.cookie || a.token || a.session).map((a) => a.nickname || a.provider);
       host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'light', viewMode, {
         page: settingsPage,
         siteCount: siteConfigs.length,
         usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
+        profileName: siteConfigs[0]?.name,
+        activeSiteName: activeSite?.name,
+        activeSiteKind: activeSite?.api?.includes('spider') || activeSite?.api?.includes('jar') ? 'JAR' : 'CMS',
+        liveCount: st?.liveChannels?.length ?? 0,
+        historyCount: st?.history?.length ?? 0,
+        favoriteCount: st?.favorites?.length ?? 0,
+        searchCount: st?.searchHistory?.length ?? 0,
+        netdiskSummary: loggedDisks.length ? `${loggedDisks.join(' / ')} 已登录` : '夸克网盘 / 百度网盘 未登录',
+        webdavCount: st?.webdavs?.length ?? 0,
+        bossKeyLabel: st?.settings?.bossKey ? '已设置' : '未设置',
       }), 'setting');
       bindSettings(host, {
         page: settingsPage,
@@ -1138,6 +1152,12 @@ async function renderTab() {
             const next = { ...s } as unknown as Record<string, boolean | string | number>;
             const cur = next[key as string];
             if (key === 'homeColumns') next[key] = ((Number(cur) % 3) + 1) as number;
+            else if (key === 'accentIndex') next[key] = ((Number(cur) % 5) + 1) as number;
+            else if (key === 'immersiveLineWrap') {
+              const opts = ['自动', '4', '6', '8'];
+              next[key] = opts[(opts.indexOf(String(cur)) + 1) % opts.length];
+            } else if (key === 'bufferMinSec') next[key] = Number(cur) >= 5 ? 0.5 : Number(cur) + 0.5;
+            else if (key === 'bufferMaxSec') next[key] = Number(cur) >= 60 ? 5 : Number(cur) + 5;
             else if (key === 'defaultRate') next[key] = Number(cur) >= 2 ? 0.75 : Number(cur) + 0.25;
             else if (key === 'aspectRatio') {
               const opts = ['默认', '16:9', '4:3', '填充', '裁剪'];

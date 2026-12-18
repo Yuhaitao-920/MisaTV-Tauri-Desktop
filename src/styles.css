@@ -1086,33 +1086,59 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .set-head__text { flex: 1; min-width: 0; }
 .set-title { font-family: var(--font-title); font-size: 22px; font-weight: 800; }
 .set-sub { font-size: 11px; color: var(--text-faint); margin-top: 3px; }
-.set-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; border-bottom: 1px solid var(--divider); margin-bottom: 16px; }
+/* 桌面玻璃胶囊分页（截图 1:1：4 个 tab 包在一个描边圆角容器里，选中态浅绿胶囊） */
+.set-tabs {
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  border: 1px solid var(--divider); border-radius: 14px; padding: 4px;
+  margin-bottom: 16px; background: var(--card);
+}
 .set-tabs::-webkit-scrollbar { display: none; }
 .set-tab {
-  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
-  padding: 12px 14px 10px; background: none; border: 0; border-bottom: 2px solid transparent;
-  color: var(--text-faint); font-size: 13px; font-weight: 500; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+  flex: 1 0 auto; padding: 9px 12px; background: none; border: 0; border-radius: 10px;
+  color: var(--text-faint); font-size: 12.5px; font-weight: 600; cursor: pointer;
 }
-.set-tab.is-active { color: var(--accent); font-weight: 700; border-bottom-color: var(--accent); }
+.set-tab.is-active { color: var(--accent); font-weight: 700; background: var(--accent-soft); }
 .set-tab__icon { display: inline-grid; place-items: center; }
-.set-tab__icon svg { width: 18px; height: 18px; }
-.set-body { display: flex; flex-direction: column; gap: 12px; }
+.set-tab__icon svg { width: 16px; height: 16px; }
+.set-body { display: flex; flex-direction: column; gap: 14px; }
 .set-section { background: var(--card); border: 1px solid var(--divider); border-radius: 18px; overflow: hidden; }
 .set-section__head {
-  display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 14px 14px; background: none; border: 0; color: var(--text); cursor: pointer; text-align: left;
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 15px 18px; background: none; border: 0; color: var(--text); cursor: pointer; text-align: left;
 }
-.set-section__icon { color: var(--accent); display: inline-grid; place-items: center; }
-.set-section__icon svg { width: 18px; height: 18px; }
-.set-section__title { flex: 1; font-size: 14px; font-weight: 700; }
-.set-section__trail { font-size: 11px; color: var(--text-faint); }
-.set-section__arrow { display: inline-grid; place-items: center; transition: transform .2s; }
+.set-section__icon { color: var(--accent); display: inline-grid; place-items: center; flex: 0 0 auto; }
+.set-section__icon svg { width: 19px; height: 19px; }
+.set-section__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.set-section__title { font-size: 14px; font-weight: 700; }
+.set-section__summary { font-size: 11px; color: var(--text-faint); line-height: 1.5; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.set-section__trail { font-size: 11px; color: var(--text-faint); flex: 0 0 auto; }
+.set-section__arrow { display: inline-grid; place-items: center; color: var(--text-faint); transition: transform .2s; flex: 0 0 auto; }
 .set-section__arrow svg { width: 16px; height: 16px; }
 .set-section.is-open .set-section__arrow { transform: rotate(90deg); }
-.set-section__body { display: none; padding: 0 14px 8px; }
+.set-section__body { display: none; padding: 0 18px 12px; }
 .set-section.is-open .set-section__body { display: block; }
 .set-section__body .setting-item { padding: 12px 0; border-bottom: 1px solid var(--divider); }
 .set-section__body .setting-item:last-child { border-bottom: 0; }
+/* 网盘账户 / WebDAV 二级跳转行 */
+.set-group { background: var(--card); border: 1px solid var(--divider); border-radius: 18px; overflow: hidden; }
+.set-nav-row {
+  display: flex; align-items: center; gap: 12px; padding: 15px 18px; cursor: pointer;
+  border-bottom: 1px solid var(--divider);
+}
+.set-nav-row:last-child { border-bottom: 0; }
+.set-nav-row:hover { background: var(--accent-soft); }
+.set-nav-row__text { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.set-nav-row__label { font-size: 14px; font-weight: 700; }
+.set-nav-row__hint { font-size: 11px; color: var(--text-faint); }
+.set-nav-row__arrow { color: var(--text-faint); font-size: 20px; }
+/* 关于页 */
+.set-about { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+.set-about__avatar { width: 42px; height: 42px; border-radius: 12px; object-fit: cover; }
+.set-about__meta { display: flex; flex-direction: column; gap: 3px; }
+.set-about__meta b { font-size: 14px; }
+.set-about__meta small { font-size: 11px; color: var(--text-faint); }
+.set-about__desc { font-size: 11px; line-height: 1.7; color: var(--text-faint); padding: 4px 0 10px; }
 .set-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
 .set-actions .btn-ghost { font-size: 12px; padding: 7px 10px; display: inline-flex; align-items: center; gap: 5px; }
 .set-actions .btn-ghost svg { width: 15px; height: 15px; }
