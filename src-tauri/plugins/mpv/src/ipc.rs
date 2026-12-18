@@ -50,6 +50,7 @@ type IpWriter = std::os::unix::net::UnixStream;
 
 /// 交给写线程的一项任务：写入一行 JSON，并把结果回送给 command()。
 struct WriteJob {
+    id: u64,
     line: String,
     ack: mpsc::Sender<std::io::Result<()>>,
 }
@@ -75,13 +76,29 @@ impl MpvSession {
         headers: &std::collections::HashMap<String, String>,
         wid: Option<isize>,
     ) -> Result<Self> {
-        let pipe_name = format!(
-            r"\\.\pipe\misatv_mpv_{}_{}",
-            std::process::id(),
-            SESSION_SEQ.fetch_add(1, Ordering::Relaxed)
-        );
+        let session_no = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pipe_name = format!(r"\\.\pipe\misatv_mpv_{}_{}", std::process::id(), session_no);
         let pipe_arg = format!("--input-ipc-server={}", pipe_name);
         log::info!("[Mpv] 新建会话 IPC={}", pipe_name);
+
+        // 【v2.21 深度诊断】让 mpv 自己把详细日志落盘。IPC 通道若整体停摆，
+        // 这是唯一还能看到 mpv 内部（demux/VO/IPC 读线程）状态的证据源。
+        // 落在 app 的 logs/ 目录（mpv.exe 在 data/mpv/ 下，logs 与 mpv 同级），
+        // 这样用户「导出运行日志」时会一并带出。
+        let mpv_dir = mpv_exe
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        let logs_dir = mpv_dir
+            .parent()
+            .map(|d| d.join("logs"))
+            .unwrap_or_else(|| mpv_dir.to_path_buf());
+        let _ = std::fs::create_dir_all(&logs_dir);
+        let mpv_log = logs_dir.join(format!(
+            "mpv-diag-{}-{}.log",
+            std::process::id(),
+            session_no
+        ));
+        log::info!("[Mpv] 诊断日志 -> {}", mpv_log.display());
 
         // 对齐 Kotlin 桌面版已验证的 mpv 参数：禁用外部配置 / 关 ytdl / 保留窗口 / 赤道参数用等号。
         let mut cmd = Command::new(mpv_exe);
@@ -90,7 +107,8 @@ impl MpvSession {
             .arg("--keep-open=yes")
             .arg("--force-window=yes")
             .arg("--idle=yes")
-            .arg("--msg-level=all=warn")
+            .arg("--msg-level=all=info")
+            .arg(format!("--log-file={}", mpv_log.display()))
             .arg(&pipe_arg);
 
         // Windows 桌面端：把 mpv 画面嵌进 Tauri 主窗口（Win32 HWND），
@@ -187,21 +205,43 @@ impl MpvSession {
         let (writer_tx, writer_rx) = mpsc::channel::<WriteJob>();
         std::thread::spawn(move || {
             let mut writer = writer;
+            let mut seq = 0u64;
+            log::info!("[MpvDiag] writer 线程启动");
             while let Ok(job) = writer_rx.recv() {
+                seq += 1;
+                log::info!(
+                    "[MpvDiag] writer recv seq={} id={} bytes={}",
+                    seq,
+                    job.id,
+                    job.line.len()
+                );
+                let t0 = Instant::now();
                 let r = writer
                     .write_all(job.line.as_bytes())
                     .and_then(|_| writer.write_all(b"\n"))
                     .and_then(|_| writer.flush());
-                if job.ack.send(r).is_err() {
-                    break; // command() 已超时放弃，写线程无意义，退出
-                }
+                log::info!(
+                    "[MpvDiag] writer write done seq={} id={} ms={} ok={}",
+                    seq,
+                    job.id,
+                    t0.elapsed().as_millis(),
+                    r.is_ok()
+                );
+                // 【v2.21 修复】旧代码在这里 `if ack.send(r).is_err() { break }`：
+                // command() 一旦写超时放弃，接收端 drop，本线程就永久退出，
+                // 之后所有命令的 writer_tx.send() 全部失败 —— 整条 IPC 写通道死亡。
+                // 改为：即使这个 ack 无人接收也继续服务后续命令。
+                let _ = job.ack.send(r);
             }
+            log::info!("[MpvDiag] writer 线程退出(writer_rx 断开)");
         });
 
         let (tx, rx) = mpsc::channel::<Value>();
         let reader_name = pipe_name.clone();
         std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
+            let mut seq = 0u64;
+            log::info!("[MpvDiag] reader 线程启动 {}", reader_name);
             loop {
                 let mut buf = String::new();
                 match reader.read_line(&mut buf) {
@@ -211,6 +251,16 @@ impl MpvSession {
                     }
                     Ok(_) => {
                         if let Ok(v) = serde_json::from_str::<Value>(buf.trim()) {
+                            seq += 1;
+                            if seq <= 40 {
+                                log::info!(
+                                    "[MpvDiag] reader msg seq={} rid={:?} err={:?} ev={:?}",
+                                    seq,
+                                    v.get("request_id").and_then(|x| x.as_u64()),
+                                    v.get("error").and_then(|e| e.as_str()),
+                                    v.get("event").and_then(|e| e.as_str())
+                                );
+                            }
                             if tx.send(v).is_err() {
                                 break; // 接收端已丢弃会话
                             }
@@ -260,15 +310,35 @@ impl MpvSession {
         let (ack_tx, ack_rx) = mpsc::channel::<std::io::Result<()>>();
         self.writer_tx
             .send(WriteJob {
+                id,
                 line: line.clone(),
                 ack: ack_tx,
             })
-            .map_err(|_| Error::Ipc("writer thread gone".into()))?;
+            .map_err(|_| {
+                log::warn!("[MpvDiag] writer_tx.send 失败 id={} —— 写线程已退出", id);
+                Error::Ipc("writer thread gone".into())
+            })?;
         match ack_rx.recv_timeout(IPC_TIMEOUT) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(Error::Io(e)),
             Err(_) => {
-                log::warn!("[Mpv] IPC 写超时 id={} cmd={} —— mpv 未读管道", id, line);
+                let alive = match self.child.try_wait() {
+                    Ok(None) => "alive",
+                    Ok(Some(status)) => {
+                        log::warn!("[MpvDiag] mpv 已退出 status={:?}", status.code());
+                        "exited"
+                    }
+                    Err(e) => {
+                        log::warn!("[MpvDiag] try_wait 错误 {}", e);
+                        "unknown"
+                    }
+                };
+                log::warn!(
+                    "[Mpv] IPC 写超时 id={} cmd={} —— mpv 未读管道 (mpv={})",
+                    id,
+                    line,
+                    alive
+                );
                 return Err(Error::Ipc("write timeout".into()));
             }
         }

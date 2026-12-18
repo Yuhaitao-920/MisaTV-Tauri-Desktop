@@ -260,8 +260,20 @@ impl<R: Runtime> Mpv<R> {
                 &payload.url,
                 payload.headers.len()
             );
+            // 【v2.21 心跳】loadfile 之前先发一条轻量 IPC。若这条就写超时，
+            // 说明 IPC 通道在 create 之后、loadfile 之前已经死了（与 loadfile 内容无关）；
+            // 若心跳成功而 loadfile 失败，则问题由 loadfile 命令本身触发。
+            let hb = s.command(json!(["get_property", "idle-active"]));
+            log::info!(
+                "[MpvDiag] loadfile 前心跳 idle-active={:?}",
+                hb.as_ref().map(|v| v.is_some())
+            );
+            let t0 = std::time::Instant::now();
             s.command(json!(["loadfile", payload.url, "replace"]))?;
-            log::info!("[Mpv] load_file: loadfile 命令返回");
+            log::info!(
+                "[Mpv] load_file: loadfile 命令返回 ms={}",
+                t0.elapsed().as_millis()
+            );
             // VO 在 loadfile 后可能重建子窗口、HWND 变化：刷新缓存 window-id。
             // 此 IPC 走 command()（4s 超时），绝不会像 create 里的第二次 IPC 那样
             // 无超时挂死；失败则保留 create 时的缓存，syncVideo 的 IsWindow 会兜底。
