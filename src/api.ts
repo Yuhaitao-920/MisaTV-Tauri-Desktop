@@ -738,33 +738,165 @@ export async function applySafeArea(): Promise<void> {
   }
 }
 
-/** 返回 true 表示已经具备凭据，可以继续播放。 */
+function escHtml(s: string): string {
+  return (s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/** 该网盘是否已有可用凭据（对齐上游 app.hasDriveAccount），避免重复登录。 */
+async function hasDriveAccount(provider: string): Promise<boolean> {
+  try {
+    const state = await getState();
+    return (state.netdisks ?? []).some(
+      (a) => a.provider === provider && Boolean(a.cookie || a.token || a.session),
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 详情页播放遇到需要登录的网盘时弹出登录框（对齐上游 promptDriveLogin）：
+ * - optional（哔哩）直接放行，绝不拦播放；
+ * - 已登录直接放行；
+ * - 网页扫码网盘：打开官方登录页 → 粘贴 Cookie；
+ * - 支持应用内二维码的（阿里云盘 / 自定义接口）：显示二维码 + 轮询。
+ * 登录成功后凭据写入 AppState.netdisks，下一次取链 resolve_play 会自动同步给蜘蛛壳。
+ */
 export async function promptDriveLogin(provider: string, message = ''): Promise<boolean> {
-  // 哔哩的 Cookie 只是可选增强，不能弹窗拦住播放。
+  // 哔哩的 Cookie 只是可选增强，没登录也能播低画质，不能弹窗拦住播放。
   if (provider === 'bili') return true;
   const config = DRIVE_LOGINS[provider];
   if (!config) return false;
-  let result: { ok: boolean; cookie: string; nickname: string; error: string } | undefined;
-  try {
-    result = await invoke<{ ok: boolean; cookie: string; nickname: string; error: string }>(
-      'plugin:sniff|drive_login',
-      { args: config },
-    );
-  } catch (e) {
-    // 权限被拒 / 插件未注册时不能让播放链路静默中断。
-    console.error('[drive-login] 调用失败', e);
-    return false;
-  }
-  if (!result?.ok || !result.cookie) {
-    console.warn('[drive-login] 未取得登录态', result?.error || '无 Cookie');
-    return false;
-  }
-  await saveNetdisk({
-    provider,
-    cookie: result.cookie,
-    nickname: result.nickname || provider,
+  // 已经登录过就不再打扰。
+  if (await hasDriveAccount(provider)) return true;
+  // 同一时刻只允许一个登录框，避免连点叠出多个。
+  if (document.querySelector('[data-drive-login]')) return false;
+
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    let pollTimer = 0;
+    let expireTimer = 0;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (pollTimer) window.clearInterval(pollTimer);
+      if (expireTimer) window.clearTimeout(expireTimer);
+      el.remove();
+      resolve(ok);
+    };
+
+    const canQr = provider === 'aliyun' || provider === 'custom';
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.setAttribute('data-drive-login', '1');
+    el.innerHTML = `
+      <div class="dialog">
+        <h2>${escHtml(config.name)} 需要登录</h2>
+        <p style="font-size:12px;color:var(--text-faint);line-height:1.6">
+          ${message ? escHtml(message) + '<br>' : ''}${escHtml(config.hint || '扫码登录成功后即可继续播放')}
+        </p>
+        <div class="nd-tabs">
+          <button class="nd-tab is-active" data-dl-tab="cookie">网页登录 · Cookie</button>
+          ${canQr ? '<button class="nd-tab" data-dl-tab="qr">应用内扫码</button>' : ''}
+        </div>
+        <div class="nd-pane" data-dl-pane="cookie">
+          <button class="btn-ghost" data-dl-open style="width:100%;margin:10px 0">打开 ${escHtml(config.name)} 官方登录页</button>
+          <div class="setting-item"><span class="setting-item__label">登录后复制 Cookie，粘贴到下方</span></div>
+          <textarea class="dialog-input" rows="4" id="dl-cookie" placeholder="key=value; key2=value2"></textarea>
+          <div id="dl-result" style="font-size:12px;margin-top:8px;min-height:18px"></div>
+          <div class="dialog__actions">
+            <button class="btn-ghost" data-dl-cancel>取消</button>
+            <button class="btn-primary" data-dl-save>保存并继续播放</button>
+          </div>
+        </div>
+        ${canQr ? `
+        <div class="nd-pane" data-dl-pane="qr" style="display:none">
+          ${provider === 'custom' ? `
+            <input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
+            <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />
+          ` : ''}
+          <button class="btn-ghost" data-dl-qrgo style="width:100%;margin:10px 0">获取二维码</button>
+          <div id="dl-qr-result" style="text-align:center"></div>
+        </div>` : ''}
+      </div>`;
+
+    const result = el.querySelector<HTMLElement>('#dl-result')!;
+    // Tabs
+    el.querySelectorAll<HTMLElement>('[data-dl-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        el.querySelectorAll<HTMLElement>('[data-dl-tab]').forEach((t) => t.classList.toggle('is-active', t === tab));
+        el.querySelectorAll<HTMLElement>('[data-dl-pane]').forEach((p) => {
+          p.style.display = p.dataset.dlPane === tab.dataset.dlTab ? '' : 'none';
+        });
+      });
+    });
+    // Cookie tab
+    el.querySelector('[data-dl-open]')?.addEventListener('click', () => {
+      void openExternal(config.loginUrl).catch(() => {});
+    });
+    el.querySelector('[data-dl-save]')?.addEventListener('click', async () => {
+      const cookie = el.querySelector<HTMLTextAreaElement>('#dl-cookie')!.value.trim();
+      if (!cookie) { result.textContent = '请先粘贴 Cookie'; return; }
+      result.textContent = '保存中…';
+      try {
+        await saveNetdisk({ provider, cookie, nickname: config.name });
+        done(true);
+      } catch (e) {
+        result.textContent = `保存失败：${String(e)}`;
+      }
+    });
+    el.querySelector('[data-dl-cancel]')?.addEventListener('click', () => done(false));
+    // QR tab
+    el.querySelector('[data-dl-qrgo]')?.addEventListener('click', async () => {
+      const qrResult = el.querySelector<HTMLElement>('#dl-qr-result')!;
+      const cfg: NetdiskConfig = { provider };
+      if (provider === 'custom') {
+        cfg.qrEndpoint = el.querySelector<HTMLInputElement>('#dl-qr')!.value.trim();
+        cfg.pollEndpoint = el.querySelector<HTMLInputElement>('#dl-poll')!.value.trim();
+        if (!cfg.qrEndpoint) { qrResult.textContent = '请填写二维码接口'; return; }
+      }
+      qrResult.textContent = '获取二维码中…';
+      try {
+        const session: QrSession = await netdiskQr(cfg);
+        if (!session.qrDataUrl) { qrResult.textContent = '二维码获取失败'; return; }
+        const tip = document.createElement('div');
+        tip.style.cssText = 'font-size:12px;color:var(--text-faint);margin-top:8px';
+        tip.textContent = session.tip || '请扫描二维码';
+        qrResult.innerHTML = `<img src="${escHtml(session.qrDataUrl)}" style="width:180px;height:180px;background:#fff;border-radius:12px" alt="扫码二维码" />`;
+        qrResult.appendChild(tip);
+        if (pollTimer) window.clearInterval(pollTimer);
+        if (expireTimer) window.clearTimeout(expireTimer);
+        pollTimer = window.setInterval(async () => {
+          try {
+            const st = await netdiskPoll(cfg, session.state);
+            if (st.tip) tip.textContent = String(st.tip);
+            const status = String(st.status || '');
+            if (status === 'EXPIRED' || status === 'CANCELED') {
+              window.clearInterval(pollTimer); tip.textContent = String(st.tip || '二维码已失效');
+            }
+            if (status === 'CONFIRMED' || status === 'confirmed' || status === 'scanned') {
+              window.clearInterval(pollTimer);
+              const account = st.account as NetdiskAccount | undefined;
+              if (account) {
+                await saveNetdisk(account);
+                done(true);
+              } else {
+                // 自定义接口：回调里已自行保存，回到 Cookie 页继续。
+                tip.textContent = '登录成功';
+                el.querySelector<HTMLElement>('[data-dl-tab="cookie"]')?.click();
+              }
+            }
+          } catch { /* 忽略轮询抖动 */ }
+        }, 2000);
+        expireTimer = window.setTimeout(() => window.clearInterval(pollTimer), Math.max(session.expiresIn, 60) * 1000);
+      } catch (e) {
+        qrResult.textContent = `失败：${String(e)}`;
+      }
+    });
+    el.addEventListener('click', (e) => { if (e.target === el) done(false); });
+    document.body.appendChild(el);
+    el.querySelector<HTMLTextAreaElement>('#dl-cookie')?.focus();
   });
-  return true;
 }
 export async function webdavList(config: WebDavConfig, path?: string): Promise<WebDavEntry[]> {
   return invoke<WebDavEntry[]>('webdav_list', { config, path: path ?? null });
