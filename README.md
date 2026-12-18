@@ -76,6 +76,7 @@
 | v2.20 | `9e6acd276f3` | create 第二处挂起修复：`sync_video_rect()` 内的第二次 IPC 写管道无超时；改为缓存 window-id + IsWindow，并把 IPC 写端改为独立线程 + 4s 硬超时 |
 | v2.21 | `0c938b0be9bc` | 深度诊断 + 修写线程确定性 bug：ack.send 失败即 break 导致整条写通道永久退出；writer/reader 全程打点、超时 try_wait 探针、loadfile 前心跳、mpv 自身 `--log-file` 落 logs/ 随导出带出 |
 | v2.22 | `f69c27948339` | **黑屏真根因根治**：v2.17~v2.21 把 IPC 读写拆成双线程且写端 `stream.try_clone()`（Windows DuplicateHandle），读写两句柄指向同一命名管道文件对象，reader 阻塞 read_line 独占句柄 → writer 的 WriteFile 被内核串行化永久阻塞；改为单 worker 线程持有同一句柄串行读写，`BufReader::get_mut()` 写，绝不 clone |
+| v2.23 | `4bd9e6c13728` | 控制栏全部失灵 + 全屏无效：IPC worker 把 mpv 命令级 error（`property unavailable`，查询未就绪属性的正常响应）当致命 → worker 退出 → 所有 mpv.* 按钮/getState 失效；改为仅真 IO 错误才退出。新增 `window_toggle_fullscreen` 命令，全屏按钮改调它（旧 `setOrientation` 桌面端空实现） |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -350,14 +351,34 @@ v2.15 修了「旧管道复连」、v2.16 修了网盘，但用户提供的新�
   - 瘦包 MSI `MisaTV-Tauri-v2.22-thin-x64.msi` 6,758,400 B，SHA256 `208bee4098d35afbca67203c09670562c9a2ef8c3cf21ed30269364718acf0c6`，头 `d0cf11e0`
   - 便携 ZIP `MisaTV-Tauri-v2.22-portable.zip` 11,065,108 B，SHA256 `661bd80e013684c771c61089afe86f1abd37151876a9163f4cb087ecbe97c498`，头 `504b0304`
 - **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.22
-- **待真机验证**：装 v2.22 后播放同一影片。日志应出现 `IPC worker 线程启动（单句柄串行读写）` → `worker write done seq=2 id=2` → `worker msg ... rid=2` → loadfile 返回 → 首帧状态；mpv 应从 idle 画面切到视频画面、进度正常走动。
+- **真机验证结论（用户 03:39 日志 `mpv-diag-21860-*.log`）**：v2.22 双句柄死锁根治生效，mpv 真正开始播放——`loadfile 返回成功`、03:39:36 `VO: [gpu-next] 3840x2160`、`hevc 3840x2160 25fps` 视频流、`Audio` 音轨全部读到，画面有了。**黑屏问题已解决。**
+
+## 修复记录（v2.23 控制栏全部失灵 + 桌面真全屏，2026-12-19）
+
+用户发回 v2.22 真机日志，暴露两个新的确定性 bug：
+
+- **问题1：控制栏按钮全部没效果**。日志铁证：会话6 里 `seq=5 id=577` mpv 返回 `err=Some("property unavailable")`（刚 loadfile 时查询尚未就绪属性的**正常**响应），紧接着 `IPC worker 线程退出`，之后所有 `job_tx.send 失败 id=... —— IPC worker 已退出`。根因：v2.22 的 worker 用 `result.is_err()` 判定致命，把 mpv 的**命令级 error** 也当成 worker 该退出的信号。后果：worker 退出后所有 `mpv.*` 命令（播放/暂停/倍速/选轨/音量/getState）全部失效 → 按钮没反应；getState 失效使 progress 恒 0 → watchdog 误判卡死反复换源（一次播放建了 6 个会话）。**修复**：worker 里区分两类错误——只有真正 IO 错误（EOF/读错误/写错误，`io_fatal=true`）才退出；命令级 error 只回传本次 `Err`（上层 `unwrap_or` 兜底），worker 继续存活。
+- **问题2：不能全屏播放**。旧全屏按钮调用 `mpv.setOrientation()`，桌面端 `desktop.rs::set_orientation` 是空实现 `Ok(())`，点了毫无效果。**修复**：新增 Tauri 命令 `window_toggle_fullscreen`（主窗口 `set_fullscreen`），前端全屏按钮改调它，切换后延迟 `syncVideo` 重新贴合 mpv 子窗口；按钮文案在「全屏/退出全屏」间切换。竖屏看剧入口保留在播放设置面板（对齐上游 Android），与全屏互不冲突。
+- **改动文件**：`src-tauri/plugins/mpv/src/ipc.rs`、`src-tauri/src/commands.rs`、`src-tauri/src/lib.rs`、`src/api.ts`、`src/pages/player.ts`。
+- **本地校验**：`rustfmt --check` 与 `npx tsc --noEmit` 均通过。
+
+### 交付校验（v2.23）
+
+- **代码提交**：`4bd9e6c13728c9476b4ad7d31d80e0c1789705ab`。
+- **云端构建**：Desktop run `50374507865` `completed success`。
+- **产物**（三个 artifact ZIP 均通过 `testzip()`）：
+  - 全内置 MSI `MisaTV-Tauri-v2.23-full-offline-x64.msi` 181,182,623 B，SHA256 `da504c03cb38e37fbeb379971de8878c95b363b7f52b41ceaba75e22cbc77264`，头 `d0cf11e0`
+  - 瘦包 MSI `MisaTV-Tauri-v2.23-thin-x64.msi` 6,758,400 B，SHA256 `d0445d81ce93b907a7e0a6d3d2e65fe2b2e03ea449da01e95728ea4b28c56dc0`，头 `d0cf11e0`
+  - 便携 ZIP `MisaTV-Tauri-v2.23-portable.zip` 11,070,220 B，SHA256 `a1106401bd2148be94a4811165c745ebd9594fd7e66404ef61b59f0fa78c968a`，头 `504b0304`
+- **Release**：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.23
+- **待真机验证**：装 v2.23 播放同一影片，控制栏按钮（播放/暂停/倍速/进度/选集）应全部有效、进度正常走动、不再反复换源；点全屏应铺满屏幕、再点退出。
 
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.22 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.22`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.22-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.22-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.22-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.23 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.23`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.23-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.23-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.23-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
