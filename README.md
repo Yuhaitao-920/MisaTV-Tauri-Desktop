@@ -136,7 +136,10 @@
   - `sync_drive` 检测到凭据指纹变化（扫码成功/改 Cookie）后：写完全部通道文件 → `bridge.shutdown()` 关闭旧 JVM + `instances.clear()` 清空蜘蛛实例；紧接着的 `play()` → `load_site()` → `load_spider()` 会走 `ensure_started` 重建 JVM、重新 `__warm__`/`init`，壳重新读到新 Cookie。
   - 正常播放不触发：指纹只在内容真变化时重启；首次无凭据仅记基线不重启。对齐上游"取链用干净 JVM 读最新凭据"的语义。
 - **本地校验**：代码经 rustc 语法解析通过；本机 `cargo check` 因缺 `dlltool.exe` 无法完成（历史约定，以 GitHub Actions 云端真实构建为准）。
-- **云端校验**（远端 commit `ab7459a23431cd96074ac3d7b6bb6cec488d3e53`）：构建中，产物哈希待回填。
+- **云端校验**（远端 commit `ab7459a23431cd96074ac3d7b6bb6cec488d3e53` + 设置页 `dd18df0`/`0f6c04c`，最终 CI run `50302101105` **success**）：
+  - 全内置 MSI artifact `17228429958` 内层 181,117,087 B（SHA256 `50d93d198c445d8699bbb4676ddddbe734e1df3bc53e26d8851345d647300b45`），MSI 头 `d0cf11e0`
+  - 瘦包 MSI artifact `17229736057` 内层 6,664,192 B（SHA256 `3f70e6ce8b61f99f4b8bd15df3ea58bc12f84309b7238e92072c7032712f6035`），MSI 头 `d0cf11e0`
+  - 便携包 artifact `17229089079` 内层 ZIP 10,900,681 B（SHA256 `c82ddd934be887bc3d9c995ca6225100a0849a27d709f344ed1754590926d768`），内含瘦版 MSI + NSIS EXE
 - **待真机验证**：点「夸克原画」→ 弹登录框 → 夸克 App 扫码确认 → 应自动重建引擎并重播出链；运行日志应出现 `[Spider] 网盘凭据已变化，重启解析引擎以重新读取 Cookie`。若扫码成功仍失败，先看该日志行是否出现，以及 `.quarkcookie` 是否刷新。
 
 ## 修复记录（v2.14 设置页四分页 1:1，2026-12-18）
@@ -150,15 +153,15 @@
 - **安全与关于**：隐私与快捷键（老板键状态）/ 关于（头像 + 版本 + 免责声明 + 检查更新 + 官方网站 / 官方群组按钮）。
 - **新增可持久化字段**：对齐上游 PlayerSettings，在 `AppSettings`（TS + Rust `models.rs`）补 `accentIndex` / `immersiveSubtitleCycle` / `immersiveLineWrap` / `autoLineSwitch` / `adSkip` / `bufferMinSec` / `bufferMaxSec` / `edgeCache`，均带默认值，`main.ts` 的循环切换逻辑同步补齐——不是假开关，设置能存能改。
 - **本地校验**：`npx tsc --noEmit` = 0 错。Rust 改动为数据结构加字段（serde default），云端编译为准。
-- **云端校验**（提交 `dd18df0`、`0f6c04c`）：构建中，产物哈希待回填。
+- **云端校验**：与 v2.13 同为 run `50302101105` success（设置页代码与扫码修复在同一批次构建），产物哈希见上方 v2.13 校验节。
 - **待真机验证**：四个分页的 section 文案、摘要、图标、胶囊选中态与截图一致；各开关点击后重启保持。
 
 ### 另一台电脑如何更新 / 迁移
 
-- **下载新版安装包**：打开 v2.12 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.12`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
-  - `MisaTV-Tauri-v2.12-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
-  - `MisaTV-Tauri-v2.12-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
-  - `MisaTV-Tauri-v2.12-portable.zip`（便携包，解压即用，不写注册表）。
+- **下载新版安装包**：打开 v2.14 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.14`，按需要下载三者之一（Release 用 ASCII 文件名，中文为显示标签）——
+  - `MisaTV-Tauri-v2.14-full-offline-x64.msi`（全内置离线版，约 173MB，mpv + JRE 随包，装完即用、离线可播，**推荐家里电脑用这个**）；
+  - `MisaTV-Tauri-v2.14-thin-x64.msi`（瘦包，约 6MB，首次用播放/加固壳站点时按需下载运行时，需联网）；
+  - `MisaTV-Tauri-v2.14-portable.zip`（便携包，解压即用，不写注册表）。
 - 双击 MSI 按提示覆盖安装即可；便携版解压后替换旧目录的程序文件。若 Releases 暂不可用，也可用本机工作区的中文名同名安装包（内容完全一致）。
 - **应用数据不随包走**：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧机「设置 → 备份导出」复制 JSON，到新机「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 - 版本以安装包文件名 / Release 标签为准；每次更新重复以上步骤。运行时资产固定走 Release `runtime-v1`，无需手动下载。
