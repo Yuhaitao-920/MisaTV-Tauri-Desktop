@@ -63,7 +63,7 @@
 | v2.8.4 | `4ed937a` | 最终根因：cookie 写入目录 `spider` → `spider_cache`（加固壳实际读取路径），扫完码仍报「没有配置夸克 Cookie」彻底解决 |
 | v2.9 | `b07058d` | 按截图 1:1 还原浅色桌面 UI：用户指定头像、自绘无边框标题栏、首页/详情/扫码弹窗/播放器控制栏 |
 | v2.10 | `e0b223e` | 其余页面继续对齐上游：功能页网盘卡片与免登录直链入口、底部导航「追剧」、设置页应用内运行日志查看 |
-| v2.11 | 待提交 | 修复桌面播放器画面与 UI 分离：mpv 通过 `--wid` 嵌入 Tauri 主窗口，视频子窗口压到透明 WebView2 之下，共用同一窗口 |
+| v2.11 | `b494db8` | 修复桌面播放器画面与 UI 分离：mpv 通过 `--wid` 嵌入 Tauri 主窗口，视频子窗口压到透明 WebView2 之下，共用同一窗口 |
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
@@ -90,6 +90,12 @@
   - 新增 `plugin:mpv|sync_video` 命令（含权限与 schema），播放器在 `create()`、`loadFile()` 后及窗口 `resize` 时调用。
   - 主窗口改为 `transparent: true` + `noRedirectionBitmap: true`，透明 WebView2 只画控制栏，视频从下层透出，二者共用一个窗口。
 - **本地校验**：`npm run build` 与 `cargo check --offline` 均通过（仅历史 warning）。
+- **云端校验**（远端 commit `b494db8`，CI run `50272804880` **success**）：
+  - 全内置 MSI artifact `17216303089` 内层 181,055,647 B（SHA256 `c90597a1304ee59b33315b7a145c7a490e679ea8300a824ef3f01ece58f36bbb`），MSI 头 `d0cf11e0`
+  - 瘦包 MSI artifact `17216651096` 内层 6,639,616 B（`da1fcd908de2fb49f067485f60355461d39ddad92ad3f87a7026121c0157a0ad`）
+  - 便携包 artifact `17216850657` 内层 ZIP 10,861,590 B（`14002dfe1154d4bbe1e2d2bc3c79aa24933c0e7d797fc4e55c5c8948db5feb4a`）
+- **交付文件**：`MisaTV-Tauri-v2.11-全内置离线版-x64.msi` / `-瘦包-x64.msi` / `-便携包.zip`。
+- **待真机验证**：播放任意影片时画面应与控制栏处于同一个窗口；拖动窗口边缘后视频随窗口缩放；返回详情页后透明层恢复。
 
 ### 另一台电脑如何更新 / 迁移
 
