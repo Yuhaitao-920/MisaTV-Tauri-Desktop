@@ -79,6 +79,15 @@
 | v2.23 | `4bd9e6c13728` | 控制栏全部失灵 + 全屏无效：IPC worker 把 mpv 命令级 error（`property unavailable`，查询未就绪属性的正常响应）当致命 → worker 退出 → 所有 mpv.* 按钮/getState 失效；改为仅真 IO 错误才退出。新增 `window_toggle_fullscreen` 命令，全屏按钮改调它（旧 `setOrientation` 桌面端空实现） |
 | v2.24 | `487f19303ea6` | 设置页「关于」版本号从上游遗留 `v1.5.1 · Flutter 轻量重构` 改为 `v2.24 · Tauri 2 桌面版`（三处硬编码统一为 `APP_VERSION` 常量）；修复「已登录还让扫码」：播放失败分支用 `force=true` 强制弹登录、且把线路名混进判定，导致夸克分享失效 HTTP 404 被误判为凭据过期。对齐上游 `detail_page.dart`——先查 `hasDriveAccount`，已登录直接放行并显示真实错误，只有本机没登录该网盘才弹扫码 |
 
+### 交付校验（v2.24，2026-12-19）
+
+- CI run `50379055018` success；代码 commit `6c75a0cadd61` + `487f19303ea6`，README `d968bfadff72`。
+- Release v2.24（id `488433089`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.24
+- 全内置 MSI `MisaTV-Tauri-v2.24-full.msi` 181,158,047 B，SHA256 `d0302a27e62fc4f3c6bd5a17a0415c4d8cfe734efec0ffa90ab4c77c140097dd`
+- 瘦包 MSI `MisaTV-Tauri-v2.24-thin.msi` 6,758,400 B，SHA256 `514b7e0151e211a473d3b90d1562e7c01779537aee0d0cdab740a1b8be070103`
+- 便携 ZIP `MisaTV-Tauri-v2.24-portable.zip` 11,070,962 B，SHA256 `192fdebb70812198b5d1210961960b6ff7bb60d549c9291bc35b1d02f3ecac02`
+- **404 定位结论**：用户随附日志 03:58–04:04 的 `[quark](download) 夸克接口异常：HTTP 404` 是**分享链接/源站真实失效**，不是桌面端 bug；v2.24 让这种情况不再误弹扫码，直接把真实错误提示给用户，提示换线路或到设置页更新 Cookie。
+
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
 用户要求按 4 张截图把主页、详情页、扫码弹窗、播放器控制栏按上游 1:1 还原，并指定新的猫耳女孩头像；随后要求「别的页面也改改，功能啥的都对齐」。
