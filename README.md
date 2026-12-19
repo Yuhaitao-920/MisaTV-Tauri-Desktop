@@ -88,7 +88,7 @@
 | v2.32 | `79854d2` | 外观页按截图/上游 `settings_page.dart` 1:1 重做：①去掉「主题模式」独立标题，改上游 `_ThemeModeTabs` 三等分 44px 整条 + brightness_auto / light_mode / dark_mode 图标，默认「跟随系统」；②「底部条模式」改上游原名「底部横条」、说明改正为「常驻时固定在底部」，与横条大小一起由整条分段改 `ChoiceChip` 自然宽度胶囊；③主题色圆点对齐 `_AccentDot`：38px、选中 3px 外圈 + 柔光 + 白勾，间距 12；④折叠 Section 对齐上游：展开态隐藏摘要、箭头由向右旋转 180° 变向上，外观页图标改调色板；⑤去掉各控件间多余分隔线；⑥补齐 Rust `AppSettings` 缺失字段（themeMode / bottomBarMode / barSize / playerStandalone 等 v2.30 新增项），让设置重启后真正保留；⑦版本号 v2.31→v2.32 |
 
 | v2.33 | `82a93cc` | 尝试修复「装了新版却显示旧布局」，当作 WebView 缓存问题处理：版本号 `0.1.0`→`2.33.0` + 版本变化时清一次 WebView 缓存。**事后证明此判断错误**——日志确认缓存清理成功、exe 内嵌新 JS/CSS、关于页显示 v2.33，但外观页仍居中。真正根因见 v2.34。 |
-| v2.34 | 待提交 | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
+| v2.34 | `0ec4d64` | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -748,12 +748,27 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 瘦包 MSI `MisaTV-Tauri-v2.33-thin-x64.msi` 6,791,168 B，SHA256 `aa1b279b72b01146e8e0a253434d343011f860d7b638697c1002f1bb336f634c`
 - 便携 ZIP `MisaTV-Tauri-v2.33-portable.zip` 11,119,447 B，SHA256 `d44be20972a801c9160e352b0eb345e6a6522bd25391d4d068a4807d73cff2df`
 - MSI 头均 `d0cf11e0`、便携包头 `504b0304`；三包已复制到工作区根目录。待真机验证：覆盖安装后关于页显示 v2.33、外观页为左对齐新布局、主题/横条/主题色切换后重启仍保留。
+- **事后更正**：v2.33 装后外观页仍居中，证明缓存判断错误。真正根因见 v2.34。
+
+### 交付校验（v2.34，2026-12-19，外观页居中真正修复）
+
+- 用户装 v2.33 后截图：关于页显示 **v2.33**（前端常量 `APP_VERSION`，证明 JS 是新的），但外观页仍居中。推翻 v2.33「WebView 缓存」判断：日志确认 `检测到版本变化 -> 2.33.0` + `WebView 缓存已清除: main`，安装 exe 内嵌新 JS/CSS 文件名，远端源码也新——缓存不是原因。
+- **真正根因（CSS bug）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），`.setting-item--stack` 只改 `flex-direction:column` 却没覆盖它；纵向 flex 下 `align-items:center` 让所有子控件**水平居中并收缩到内容宽度** → 主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中，与上游截图左对齐不符。v2.32 只改了 HTML 结构和 JS 类名，没动这个继承冲突，所以一直没生效。
+- 修复：`src/styles.css` 的 `.setting-item--stack` 显式加 `align-items:stretch`。全局审计确认无其它 stack 类继承 center。版本号三处 + Cargo.lock v2.33→v2.34。
+- **可视化验证（关键）**：esbuild bundle `settings.ts` → node 调 `renderSettings` 生成 HTML → 内联 dist CSS → 系统 Edge `--headless --screenshot` 实渲染。截图确认修复后主题模式整条三等分、主题色 / 底部横条 / 横条大小全部左对齐，与目标图 1e2478c9 一致（修复前是紧凑居中胶囊）。
+- 本地 `npm run build` + `cargo check --offline` 通过。本地提交 `0e05a99`，远端经 Git Data API 影子提交 `0ec4d64`（git push 因远端有 bbaf842 被拒）。
+- CI Desktop run `50461460313` success；构建日志确认 CSS `index-Cl_a3Rcb.css`（修复后）、JS `index-Ci2KCl3k.js`、编译 `misatv-rust v2.34.0`。
+- Release v2.34（id `488900083`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.34
+- 全内置 MSI `MisaTV-Tauri-v2.34-full-offline-x64.msi` 181,207,201 B，SHA256 `4af995d995a6977be5768255561c63e0e0ae63134eabe61c1cd5b9c46dc0b26a`
+- 瘦包 MSI `MisaTV-Tauri-v2.34-thin-x64.msi` 6,791,168 B，SHA256 `36bb4002a147476ecf37594d8c7ce4a1a1db88b7b8f5d97057489c7fca7f119f`
+- 便携 ZIP `MisaTV-Tauri-v2.34-portable.zip` 11,121,143 B，SHA256 `b5efad5486385af77cfe08ceaadeee5800aa5da49679465454dc2583a7ec28a7`
+- MSI 头均 `d0cf11e0`、便携包头 `504b0304`；三包已复制到工作区根目录。待真机验证：覆盖安装后外观页为左对齐布局（主题整条三等分、主题色/横条左对齐）。
 
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.33 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.33`，下载 `MisaTV-Tauri-v2.33-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.33-thin-x64.msi` 或 `MisaTV-Tauri-v2.33-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.34 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.34`，下载 `MisaTV-Tauri-v2.34-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.34-thin-x64.msi` 或 `MisaTV-Tauri-v2.34-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
