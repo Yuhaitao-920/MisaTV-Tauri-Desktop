@@ -59,6 +59,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
           </button>
         </div>
       </div>
+      <button class="lib-follow-entry" data-open-follow>${icons.analytics}<span>追剧中心</span><small>逐集标记 · 日历 · 成员 · 年度报告</small></button>
 
       <div class="lib-sub" id="lib-sub">${
         count ? `共 ${count} 条记录 · 进度保存在本机` : isHistory ? '播放记录只保存在本机' : '收藏记录只保存在本机'
@@ -135,11 +136,13 @@ export function bindLibrary(
     onTab: (tab: LibraryTab) => void;
     onOpen: (id: string, title: string) => void;
     onCleared: () => void;
+    onOpenFollow?: () => void;
   },
 ) {
   root.querySelectorAll<HTMLButtonElement>('[data-lib]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onTab(btn.dataset.lib as LibraryTab));
   });
+  root.querySelector<HTMLElement>('[data-open-follow]')?.addEventListener('click', () => handlers.onOpenFollow?.());
   root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onOpen(btn.dataset.open ?? '', btn.dataset.title ?? ''));
   });

@@ -31,6 +31,25 @@ export interface PlayerContext {
   resumeAt?: number;
   /** 直播模式：对齐上游 live_player_page.dart 的专用控制栏与交互。 */
   live?: LivePlayerInfo;
+  // ==== 对齐上游 1.7.0 播放工具 ====
+  /** 作品稳定 key（workKey），用于按剧记住倍速/字幕偏移/书签。 */
+  workKey?: string;
+  /** 保存书签（对齐上游 playback bookmark）。 */
+  onSaveBookmark?: (positionMs: number, label: string) => void;
+  /** 查询本作品已保存的书签（跳转用）。 */
+  bookmarks?: Array<{ id: string; episodeName: string; positionMs: number; label: string }>;
+  /** 观看事件上报（对齐上游 ViewingEvent，用于年度报告）。 */
+  onViewingEvent?: (activeMs: number) => void;
+  /** 读取按剧记住的倍速（对齐上游 per-title speed）。 */
+  savedRate?: number;
+  /** 保存按剧倍速。 */
+  onSaveRate?: (rate: number) => void;
+  /** 读取字幕偏移秒数（对齐上游 subtitle_shift）。 */
+  savedSubShift?: number;
+  /** 保存字幕偏移秒数。 */
+  onSaveSubShift?: (sec: number) => void;
+  /** 截图（对齐上游 frame_capture）。 */
+  onScreenshot?: (path: string) => void;
 }
 
 /** 直播频道的一条线路（对齐上游 LiveLine）。 */
@@ -156,6 +175,8 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn" id="btn-volume-toggle" title="音量：点按静音，上下拖动调节">${icons.volume}</button>
           </div>
           <div class="player-row__right">
+            <button class="icon-btn player-text-btn" id="btn-bookmark" title="书签（对齐上游 playback bookmark）">${icons.pin}<span class="player-text-btn__label">书签</span></button>
+            <button class="icon-btn player-text-btn" id="btn-screenshot" title="画面截图（对齐上游 frame_capture）">${icons.crop}<span class="player-text-btn__label">截图</span></button>
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
             <button class="icon-btn player-text-btn" id="btn-skip" title="音轨">${icons.audio}<span class="player-text-btn__label">音轨</span></button>
             <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
@@ -346,6 +367,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let lastPos = 0;
   let controlsTimer = 0;
   let started = false;
+  // 观看统计累计（对齐上游 ViewingSessionTracker，离开页面时上报）。
+  let viewingActiveMs = 0;
+  let viewingStartedAt = 0;
   // 卡死看门狗：夸克 /chunk 流偶发 demuxer 读不出索引，time-pos 一直 0。
   // 对齐上游「读不出索引→换源重取」：真正有效的是重新 resolve_play 拿一条新 chunk
   // 会话（见 main.ts 的 onReload），而不是把同一个失效地址 loadFile 回同一会话。
@@ -528,16 +552,43 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     toast('跳过片头尾：在播放设置中调整');
   });
 
-  // 倍速
+  // 倍速（对齐上游：按剧记住倍速 per-title speed）
   const rates = [1, 1.25, 1.5, 2, 0.75];
-  let rate = s.defaultRate;
+  let rate = (s.rememberRatePerTitle !== false && ctx.savedRate) ? ctx.savedRate : s.defaultRate;
   const rateBtn = root.querySelector<HTMLButtonElement>('#btn-rate');
   rateBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     rate = rates[(rates.indexOf(rate) + 1) % rates.length];
     setLabel(rateBtn, `${rate.toFixed(2).replace(/0$/, '')}×`);
     mpv.setRate(rate).catch(() => {});
-    toast(`倍速 ${rate}×`);
+    ctx.onSaveRate?.(rate);
+    toast(`倍速 ${rate}×${ctx.workKey ? '（已按剧记住）' : ''}`);
+  });
+  // 应用按剧记住的倍速到内核。
+  if (rate !== s.defaultRate) mpv.setRate(rate).catch(() => {});
+
+  // 字幕时间偏移（对齐上游 subtitle_shift）：从按剧保存值恢复。
+  let subShift = s.rememberRatePerTitle !== false ? (ctx.savedSubShift ?? 0) : 0;
+  const applySubShift = () => { mpv.setProperty('sub-delay', String(subShift)).catch(() => {}); };
+  if (subShift !== 0) applySubShift();
+
+  // 书签（对齐上游 playback bookmark）：保存当前进度。
+  root.querySelector<HTMLButtonElement>('#btn-bookmark')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try {
+      const st = await mpv.getProperty('time-pos');
+      const pos = Math.max(0, Number(st) || 0) * 1000;
+      const epName = ctx.episodes?.[currentEpisode]?.name ?? ctx.title;
+      ctx.onSaveBookmark?.(pos, '');
+      toast(`已保存书签：${epName} ${fmt(pos / 1000)}`);
+    } catch { toast('书签保存失败：无法读取当前进度'); }
+  });
+
+  // 截图（对齐上游 frame_capture）：复用 mpv screenshot。
+  root.querySelector<HTMLButtonElement>('#btn-screenshot')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    try { const p = await mpv.screenshot(); ctx.onScreenshot?.(p); toast('画面已保存'); }
+    catch { toast('截图失败'); }
   });
 
   // 画面比例（对齐上游：比例选项收进「播放设置」面板，不再单独占一个底部按钮）
@@ -582,6 +633,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '音轨 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
       <div class="panel__title">字幕</div>
       ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '字幕 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无字幕轨，可在设置中加载外挂字幕</div>'}
+      <div class="panel__title">字幕时间偏移<small>对齐上游 subtitle_shift</small></div>
+      <div class="setting-chips">
+        <button class="setting-chip" data-subshift="-5">-5s</button>
+        <button class="setting-chip" data-subshift="-1">-1s</button>
+        <button class="setting-chip is-active" data-subshift="0">${subShift.toFixed(1)}s</button>
+        <button class="setting-chip" data-subshift="1">+1s</button>
+        <button class="setting-chip" data-subshift="5">+5s</button>
+      </div>
+      ${(ctx.bookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${ctx.bookmarks!.length} 个</small></div>
+      ${ctx.bookmarks!.map((b) => `<div class="setting-item" data-jump-bm="${b.positionMs}"><span class="setting-item__label">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}</span><span class="setting-item__value">${b.label ? esc(b.label) : '跳转 ›'}</span></div>`).join('')}` : ''}
       <div class="panel__title">播放方向</div>
       <div class="setting-chips">
         <button class="setting-chip" data-orient="landscape">横屏</button>
@@ -611,6 +672,22 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       el.addEventListener('click', () => {
         mpv.selectTrack('sid', Number(el.dataset.sid)).catch(() => {});
         sheet.style.display = 'none'; toast('已切换字幕');
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-subshift]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const delta = Number(el.dataset.subshift);
+        subShift = delta === 0 ? 0 : Math.round((subShift + delta) * 10) / 10;
+        applySubShift();
+        ctx.onSaveSubShift?.(subShift);
+        const mid = sheet.querySelector('[data-subshift="0"]');
+        if (mid) mid.textContent = `${subShift.toFixed(1)}s`;
+        toast(`字幕偏移 ${subShift > 0 ? '+' : ''}${subShift.toFixed(1)}s`);
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-jump-bm]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const pos = Number(el.dataset.jumpBm) / 1000;
+        mpv.setProperty('time-pos', String(pos)).catch(() => {});
+        sheet.style.display = 'none'; toast(`已跳转到 ${fmt(pos)}`);
       }));
   };
 
@@ -1027,6 +1104,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // 卡死检测已移到独立看门狗定时器（见 watchdogTimer）：
       // 这里只更新 lastPos/playing 缓存，不再依赖 getState 成功后才能判断卡死。
 
+      // 观看统计（对齐上游 ViewingSessionTracker）：仅在真实播放时累计有效观看秒数。
+      if (realPlaying && started && !looksLive) {
+        viewingActiveMs += 1000;
+        viewingStartedAt ||= Date.now() - 1000;
+      }
       // 进度记忆（无痕模式不写观看历史/断点，对齐上游 incognito）
       if (s.progressMemory && !s.incognito && ctx.vod && started && lastPos > 3) {
         await recordHistory(ctx.vod, ratio);
@@ -1278,6 +1360,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(dmTimer);
     clearTimeout(clickTimer);
     cancelHold(); // 离开页面时恢复倍速并清掉长按定时器
+    // 上报本次有效观看时长（对齐上游 ViewingEvent，用于年度报告）。
+    if (viewingActiveMs > 0) ctx.onViewingEvent?.(viewingActiveMs);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeyDown);
     clearSleep();

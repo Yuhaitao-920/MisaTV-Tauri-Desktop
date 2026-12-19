@@ -45,6 +45,137 @@ pub struct AppState {
     /// 多端同步设置。
     #[serde(default)]
     pub sync_settings: SyncSettings,
+    // ==== 对齐上游 1.7.0：8 大功能组 ====
+    /// 家庭档案成员列表（对齐上游 ViewerProfile）。
+    #[serde(default)]
+    pub viewer_profiles: Vec<ViewerProfile>,
+    /// 当前成员 ID（对齐上游 active member；空=默认成员）。
+    #[serde(default)]
+    pub active_viewer_id: String,
+    /// 追剧中心：逐集已看/未看标记（对齐上游 follow center watched overrides）。
+    #[serde(default)]
+    pub follow_watched: std::collections::HashMap<String, bool>,
+    /// 追剧中心：分组归属 workId -> groupName。
+    #[serde(default)]
+    pub follow_groups: std::collections::HashMap<String, String>,
+    /// 追剧中心：更新提醒开关 workId -> bool。
+    #[serde(default)]
+    pub follow_reminders: std::collections::HashMap<String, bool>,
+    /// 线路偏好：按成员隔离，画质偏好/屏蔽源/屏蔽线路（对齐上游 SourceQualityPrefs）。
+    #[serde(default)]
+    pub source_quality: SourceQualityPrefs,
+    /// 观看事件（对齐上游 ViewingEvent，用于年度报告/观看统计）。
+    #[serde(default)]
+    pub viewing_events: Vec<ViewingEvent>,
+    /// 视频书签（对齐上游 playback bookmark）。
+    #[serde(default)]
+    pub bookmarks: Vec<Bookmark>,
+    /// 按剧记住倍速 workKey -> rate（对齐上游 per-title speed）。
+    #[serde(default)]
+    pub per_title_rates: std::collections::HashMap<String, f64>,
+    /// 字幕时间偏移秒数 workKey -> seconds（对齐上游 subtitle_shift）。
+    #[serde(default)]
+    pub subtitle_shifts: std::collections::HashMap<String, f64>,
+    /// 直播频道上次线路记忆 channelId -> lineUrl（对齐上游 live channel line memory）。
+    #[serde(default)]
+    pub live_channel_lines: std::collections::HashMap<String, String>,
+}
+
+/// 家庭档案成员（对齐上游 family_profile_models.FamilyMember / viewer_identity.ViewerProfile）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerProfile {
+    pub id: String,
+    pub name: String,
+    /// 内置头像键：avatar_builtin_default/star/cat/leaf/moon/bolt。
+    #[serde(default)]
+    pub avatar_key: String,
+    /// 儿童档案（对齐上游 ViewerKind.child）。
+    #[serde(default)]
+    pub child: bool,
+    /// 是否默认成员（不可删除，对齐上游 isDefaultMember）。
+    #[serde(default)]
+    pub is_default: bool,
+    /// 内容分级上限 0/6/12/16/18（18=不限）。
+    #[serde(default = "default_rating_18")]
+    pub max_rating: i32,
+    #[serde(default = "default_true")]
+    pub allow_search: bool,
+    #[serde(default = "default_true")]
+    pub allow_downloads: bool,
+}
+
+/// 线路偏好（对齐上游 source_ranking.SourceQualityPrefs），按成员隔离的键存在 map 中。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceQualityPrefs {
+    /// auto / high1080 / uhd4k（对齐上游 QualityPreference）。
+    #[serde(default = "default_auto")]
+    pub prefer_quality: String,
+    #[serde(default)]
+    pub strict_quality_filter: bool,
+    /// 屏蔽的源 siteKey 列表。
+    #[serde(default)]
+    pub blocked_sources: Vec<String>,
+    /// 屏蔽的线路标识列表（profileId|siteKey|flag）。
+    #[serde(default)]
+    pub blocked_lines: Vec<String>,
+}
+
+impl Default for SourceQualityPrefs {
+    fn default() -> Self {
+        Self {
+            prefer_quality: "auto".into(),
+            strict_quality_filter: false,
+            blocked_sources: Vec::new(),
+            blocked_lines: Vec::new(),
+        }
+    }
+}
+
+/// 一条观看事件（对齐上游 ViewingEvent，用于年度报告/观看统计）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewingEvent {
+    pub id: String,
+    /// 成员 ID。
+    #[serde(default)]
+    pub member_id: String,
+    /// 作品 ID（跨线路稳定）。
+    pub work_id: String,
+    #[serde(default)]
+    pub work_title: String,
+    #[serde(default)]
+    pub episode_id: String,
+    /// 有效观看毫秒数。
+    pub active_ms: i64,
+    /// 起始时间戳（毫秒）。
+    pub started_at_ms: i64,
+    /// 本地时区偏移分钟。
+    #[serde(default)]
+    pub utc_offset_minutes: i32,
+    /// 无痕事件不计入统计。
+    #[serde(default)]
+    pub incognito: bool,
+}
+
+/// 视频书签（对齐上游 playback bookmark：按剧+集+时间点）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: String,
+    pub work_key: String,
+    pub title: String,
+    pub episode_name: String,
+    pub position_ms: i64,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub created_at: i64,
+}
+
+fn default_rating_18() -> i32 {
+    18
 }
 
 /// 媒体服务器（Emby / Jellyfin）。
@@ -290,6 +421,31 @@ pub struct AppSettings {
         deserialize_with = "deserialize_hold_rate"
     )]
     pub hold_to_speed_rate: f64,
+    // ==== 对齐上游 1.7.0 播放工具 ====
+    /// 音量标准化（对齐上游 audio_loudness_capability）。
+    #[serde(default)]
+    pub loudness_normalize: bool,
+    /// 时间轴预览开关（对齐上游 timeline_preview）。
+    #[serde(default)]
+    pub timeline_preview: bool,
+    /// 内嵌字幕优先（对齐上游 embedded subtitle）。
+    #[serde(default)]
+    pub embedded_subtitle: bool,
+    /// 连播预取下一集（对齐上游 preloadNext / prefetch）。
+    #[serde(default = "default_true")]
+    pub prefetch_next: bool,
+    /// 按剧记住倍速（对齐上游 per-title speed）。
+    #[serde(default = "default_true")]
+    pub remember_rate_per_title: bool,
+    /// 追剧更新提醒总开关（对齐上游 follow reminder）。
+    #[serde(default = "default_true")]
+    pub follow_reminder_enabled: bool,
+    /// 画质偏好（对齐上游 QualityPreference：auto/high1080/uhd4k）。
+    #[serde(default = "default_auto")]
+    pub prefer_quality: String,
+    /// 跨源续播开关（对齐上游 episode_continuation）。
+    #[serde(default = "default_true")]
+    pub cross_source_resume: bool,
 }
 
 fn default_true() -> bool {
@@ -399,6 +555,14 @@ impl Default for AppSettings {
             danmaku_api_count: 1,
             mpv_ext_installed: false,
             hold_to_speed_rate: 1.5,
+            loudness_normalize: false,
+            timeline_preview: false,
+            embedded_subtitle: false,
+            prefetch_next: true,
+            remember_rate_per_title: true,
+            follow_reminder_enabled: true,
+            prefer_quality: "auto".into(),
+            cross_source_resume: true,
         }
     }
 }
@@ -547,6 +711,26 @@ impl Default for AppState {
             local_media_dirs: Vec::new(),
             download_records: Vec::new(),
             sync_settings: SyncSettings::default(),
+            viewer_profiles: vec![ViewerProfile {
+                id: "viewer-default".into(),
+                name: "默认成员".into(),
+                avatar_key: "avatar_builtin_default".into(),
+                child: false,
+                is_default: true,
+                max_rating: 18,
+                allow_search: true,
+                allow_downloads: true,
+            }],
+            active_viewer_id: String::new(),
+            follow_watched: std::collections::HashMap::new(),
+            follow_groups: std::collections::HashMap::new(),
+            follow_reminders: std::collections::HashMap::new(),
+            source_quality: SourceQualityPrefs::default(),
+            viewing_events: Vec::new(),
+            bookmarks: Vec::new(),
+            per_title_rates: std::collections::HashMap::new(),
+            subtitle_shifts: std::collections::HashMap::new(),
+            live_channel_lines: std::collections::HashMap::new(),
         }
     }
 }

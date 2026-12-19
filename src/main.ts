@@ -53,6 +53,7 @@ import {
 import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
+import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
 import { bindFeatures, renderFeatures, openFeatureDialog } from './pages/features';
 import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
 import { bindDetail, parseEpisodes, renderDetail } from './pages/detail';
@@ -84,6 +85,7 @@ type SecondaryState =
   | { kind: 'media'; tab: MediaTab }
   | { kind: 'downloads' }
   | { kind: 'sync' }
+  | { kind: 'follow'; view: FollowView }
   | { kind: 'live-player'; ctx: LiveCtx };
 let secondary: SecondaryState | null = null;
 
@@ -1021,6 +1023,146 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
 
 /** 沉浸式模式：把常规页内容套进上游 ImmersiveShell 的大屏外壳。 */
 /** 打开一个二级独立页（记录来源 Tab，返回时回到原页）。 */
+/** 追剧中心二级页：渲染 + 全部交互（对齐上游 1.7.0 follow center）。 */
+function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>) {
+  host.innerHTML = renderFollow(store.state, state.view);
+  bindFollow(host, {
+    onView: (view) => { state.view = view; renderFollowPage(host, state); },
+    onPlay: (id, title) => {
+      const works = buildFollowWorks(store.state);
+      const w = works.find((x) => x.id === id);
+      if (w) openDetail(id, title, null);
+      else showToast('未找到该作品，请从收藏进入详情播放');
+    },
+    onToggleWatched: (workId, epId) => {
+      const cur = store.state?.followWatched ?? {};
+      void store.patch({ followWatched: { ...cur, [`${workId}|${epId}`]: !(cur[`${workId}|${epId}`] ?? false) } })
+        .then(() => renderFollowPage(host, state));
+    },
+    onToggleReminder: (workId) => {
+      const cur = store.state?.followReminders ?? {};
+      void store.patch({ followReminders: { ...cur, [workId]: !(cur[workId] ?? false) } })
+        .then(() => renderFollowPage(host, state));
+    },
+    onSetGroup: (workId, group) => {
+      const cur = store.state?.followGroups ?? {};
+      void store.patch({ followGroups: { ...cur, [workId]: group } })
+        .then(() => renderFollowPage(host, state));
+    },
+    onSwitchMember: (id) => {
+      void store.patch({ activeViewerId: id }).then(() => {
+        showToast('已切换成员，历史与收藏按成员隔离');
+        renderFollowPage(host, state);
+      });
+    },
+    onAddMember: () => openMemberDialog(host, state, null),
+    onEditMember: (id) => {
+      const m = (store.state?.viewerProfiles ?? []).find((p) => p.id === id);
+      if (m) openMemberDialog(host, state, m);
+    },
+    onToggleBlockSource: (key) => {
+      const q = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+      const set = new Set(q.blockedSources ?? []);
+      if (set.has(key)) set.delete(key); else set.add(key);
+      void store.patch({ sourceQuality: { ...q, blockedSources: [...set] } }).then(() => renderFollowPage(host, state));
+    },
+    onToggleBlockLine: (key) => {
+      const q = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+      const set = new Set(q.blockedLines ?? []);
+      if (set.has(key)) set.delete(key); else set.add(key);
+      void store.patch({ sourceQuality: { ...q, blockedLines: [...set] } }).then(() => renderFollowPage(host, state));
+    },
+    onSetQuality: (v) => {
+      const q = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+      void store.patch({ sourceQuality: { ...q, preferQuality: v } }).then(() => renderFollowPage(host, state));
+    },
+    onDeleteBookmark: (id) => {
+      const list = (store.state?.bookmarks ?? []).filter((b) => b.id !== id);
+      void store.patch({ bookmarks: list }).then(() => renderFollowPage(host, state));
+    },
+    onJumpBookmark: (b) => {
+      // 书签跳转：用 workKey 里的 url 无法还原，提示从作品详情按分集名定位。
+      showToast(`请到「${b.title}」详情播放 ${b.episodeName}（${Math.floor(b.positionMs / 1000)}s）`);
+    },
+    onRunDiagnosis: () => runDiagnosis(host),
+  });
+}
+
+/** 成员档案新增/编辑弹窗（对齐上游 family_profiles）。 */
+function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>, edit: any) {
+  const box = document.createElement('div');
+  box.className = 'dlg-mask';
+  const avatarKeys = ['avatar_builtin_default', 'avatar_builtin_star', 'avatar_builtin_cat', 'avatar_builtin_leaf', 'avatar_builtin_moon', 'avatar_builtin_bolt'];
+  const glyph: Record<string, string> = { avatar_builtin_default: '🙂', avatar_builtin_star: '⭐', avatar_builtin_cat: '🐱', avatar_builtin_leaf: '🍃', avatar_builtin_moon: '🌙', avatar_builtin_bolt: '⚡' };
+  box.innerHTML = `<div class="dlg-card">
+    <div class="dlg-title">${edit ? '编辑成员' : '添加成员'}</div>
+    <div class="dlg-field"><label>名称</label><input id="mf-name" type="text" value="${edit ? escapeHtml(edit.name) : ''}" placeholder="成员名称"></div>
+    <div class="dlg-field"><label>头像</label><div class="mf-avatars">${avatarKeys.map((k) => `<button class="mf-avatar ${(edit?.avatarKey ?? avatarKeys[0]) === k ? 'is-active' : ''}" data-avatar="${k}">${glyph[k]}</button>`).join('')}</div></div>
+    <div class="dlg-field"><label>类型</label><select id="mf-kind"><option value="standard" ${!edit?.child ? 'selected' : ''}>普通</option><option value="child" ${edit?.child ? 'selected' : ''}>儿童档案</option></select></div>
+    <div class="dlg-field"><label>分级上限</label><select id="mf-rating">${[0, 6, 12, 16, 18].map((r) => `<option value="${r}" ${(edit?.maxRating ?? 18) === r ? 'selected' : ''}>${r === 18 ? '不限 (18)' : `${r}+`}</option>`).join('')}</select></div>
+    <div class="dlg-actions"><button class="btn-tonal" data-mf-cancel>取消</button><button class="btn-primary" data-mf-save>保存</button></div>
+  </div>`;
+  document.body.appendChild(box);
+  let picked = edit?.avatarKey ?? avatarKeys[0];
+  box.querySelectorAll<HTMLElement>('[data-avatar]').forEach((el) => el.addEventListener('click', () => {
+    picked = el.dataset.avatar!;
+    box.querySelectorAll('[data-avatar]').forEach((x) => x.classList.remove('is-active'));
+    el.classList.add('is-active');
+  }));
+  box.querySelector('[data-mf-cancel]')?.addEventListener('click', () => box.remove());
+  box.querySelector('[data-mf-save]')?.addEventListener('click', () => {
+    const name = (box.querySelector('#mf-name') as HTMLInputElement).value.trim();
+    if (!name) { showToast('请输入成员名称'); return; }
+    const child = (box.querySelector('#mf-kind') as HTMLSelectElement).value === 'child';
+    const maxRating = Number((box.querySelector('#mf-rating') as HTMLSelectElement).value);
+    const members = [...(store.state?.viewerProfiles ?? [])];
+    if (edit) {
+      const i = members.findIndex((m) => m.id === edit.id);
+      if (i >= 0) members[i] = { ...members[i], name, avatarKey: picked, child, maxRating };
+    } else {
+      members.push({
+        id: `viewer-${Date.now().toString(16)}`, name, avatarKey: picked, child,
+        isDefault: false, maxRating, allowSearch: true, allowDownloads: !child,
+      });
+    }
+    void store.patch({ viewerProfiles: members }).then(() => { box.remove(); renderFollowPage(host, state); });
+  });
+}
+
+/** 播放诊断报告（对齐上游 play_diagnosis：运行时状态 + 日志探测）。 */
+async function runDiagnosis(host: HTMLElement) {
+  const result = host.querySelector<HTMLElement>('#diag-result');
+  if (!result) return;
+  result.textContent = '正在采集诊断信息…';
+  const lines: string[] = [];
+  const st = store.state;
+  const ok = (label: string, cond: boolean, detail = '') =>
+    lines.push(`${cond ? '●' : '○'} ${label}${detail ? ` — ${detail}` : ''}`);
+  ok('状态已加载', !!st);
+  ok('站点已配置', (st?.sites?.length ?? 0) > 0, `${st?.sites?.length ?? 0} 个站点`);
+  ok('网盘凭据', (st?.netdisks ?? []).some((n) => n.cookie || n.token || n.session), `${(st?.netdisks ?? []).length} 个账户`);
+  ok('追剧收藏', (st?.favorites?.length ?? 0) > 0, `${st?.favorites?.length ?? 0} 部`);
+  const s = st?.settings;
+  ok('取流代理/边播缓存', !!s?.edgeCache, s?.edgeCache ? '已开启' : '未开启（可用直连）');
+  ok('自动换线', !!s?.autoLineSwitch);
+  ok('跨源续播', s?.crossSourceResume !== false);
+  try {
+    const logs = await readLogs();
+    const errs = (logs ?? '').split('\n').filter((l) => /error|失败|timeout|超时|404|bind/i.test(l)).slice(-5);
+    if (errs.length) {
+      lines.push('');
+      lines.push('最近日志异常：');
+      errs.forEach((l) => lines.push(`  · ${l.slice(0, 160)}`));
+    } else {
+      lines.push('');
+      lines.push('最近日志无异常记录');
+    }
+  } catch { lines.push('（日志读取不可用）'); }
+  result.innerHTML = lines.map((l) => l.startsWith('●')
+    ? `<span class="diag-ok">${escapeHtml(l)}</span>`
+    : l.startsWith('○') ? `<span class="diag-bad">${escapeHtml(l)}</span>` : escapeHtml(l)).join('<br>');
+}
+
 function openSecondary(state: SecondaryState) {
   if (overlay !== 'secondary') pushHistory();
   secondary = state;
@@ -1054,6 +1196,9 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
     case 'sync':
       host.innerHTML = renderSync(store.state);
       bindSync(host, back);
+      break;
+    case 'follow':
+      renderFollowPage(host, state);
       break;
     case 'live-player':
       host.innerHTML = renderLivePlayer(state.ctx);
@@ -1093,6 +1238,7 @@ function openFeatureFromSettings(feature: string) {
       case 'local-media': openSecondary({ kind: 'media', tab: 'local' }); return;
       case 'downloads': openSecondary({ kind: 'downloads' }); return;
       case 'sync': openSecondary({ kind: 'sync' }); return;
+      case 'follow': openSecondary({ kind: 'follow', view: 'works' }); return;
     }
   }
   // 设置页专属二级项（对齐截图，均落到本机设置或提示）
@@ -1255,6 +1401,7 @@ async function renderTab() {
       // 直接走 doEnterPlayer 重新 resolve_play 拿新的 chunk id。
       void doEnterPlayer(currentTitle, src, false);
     };
+    const workKey = currentVod?.id || currentTitle;
     const playerCtx = {
       title: currentTitle,
       url: currentPlayUrl,
@@ -1264,9 +1411,40 @@ async function renderTab() {
       headers: currentPlayHeaders,
       resumeAt: pendingResumeAt,
       live: currentLive ?? undefined,
+      workKey,
+      savedRate: (store.state?.perTitleRates ?? {})[workKey],
+      savedSubShift: (store.state?.subtitleShifts ?? {})[workKey],
+      bookmarks: (store.state?.bookmarks ?? []).filter((b) => b.workKey === workKey),
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
+      onSaveBookmark: (positionMs: number, label: string) => {
+        const epName = currentEpisodes[0]?.name ?? currentTitle;
+        const bm = {
+          id: `bm-${Date.now().toString(16)}`, workKey, title: currentTitle,
+          episodeName: epName, positionMs, label, createdAt: Date.now(),
+        };
+        void store.patch({ bookmarks: [...(store.state?.bookmarks ?? []), bm] });
+      },
+      onSaveRate: (rate: number) => {
+        void store.patch({ perTitleRates: { ...(store.state?.perTitleRates ?? {}), [workKey]: rate } });
+      },
+      onSaveSubShift: (sec: number) => {
+        void store.patch({ subtitleShifts: { ...(store.state?.subtitleShifts ?? {}), [workKey]: sec } });
+      },
+      onViewingEvent: (activeMs: number) => {
+        if (activeMs <= 0) return;
+        const ev = {
+          id: `ve-${Date.now().toString(16)}`,
+          memberId: store.state?.activeViewerId || 'viewer-default',
+          workId: workKey, workTitle: currentTitle, episodeId: '',
+          activeMs, startedAtMs: Date.now() - activeMs,
+          utcOffsetMinutes: -new Date().getTimezoneOffset(),
+          incognito: store.state?.settings?.incognito ?? false,
+        };
+        void store.patch({ viewingEvents: [...(store.state?.viewingEvents ?? []), ev] });
+      },
+      onScreenshot: () => { /* mpv 已落盘到应用数据目录，截图路径可在日志查看 */ },
     };
     // 续播起点只消费一次。
     pendingResumeAt = 0;
@@ -1436,6 +1614,7 @@ async function renderTab() {
           openDetail(id, title, found ? { id, name: title, cover: found.cover } : null);
         },
         onCleared: () => void renderTab(),
+        onOpenFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
       });
       break;
     case 'features':
@@ -1564,6 +1743,18 @@ async function renderTab() {
                 (v) => {
                   const rate = HOLD_RATE_CHOICES[labels.indexOf(v)];
                   void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), holdToSpeedRate: rate } }).then(() => void renderTab());
+                });
+              return;
+            }
+            if (key === 'preferQuality') {
+              const labels = ['自动', '优先 1080P', '优先 4K'];
+              const values = ['auto', 'high1080', 'uhd4k'];
+              const cur = values.indexOf(store.state?.settings?.preferQuality ?? 'auto');
+              renderChoiceDialog('画质偏好', '按画质偏好与近期线路表现选源；具体屏蔽在追剧中心 → 线路里管理',
+                labels, labels[cur < 0 ? 0 : cur],
+                (v) => {
+                  const q = values[labels.indexOf(v)];
+                  void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), preferQuality: q } }).then(() => void renderTab());
                 });
               return;
             }
@@ -1877,6 +2068,8 @@ async function enterLivePlayer(
       lineIndex,
       groups,
       onSwitchLine: (line) => {
+        // 记住该频道上次选择的线路（对齐上游 live channel line memory）。
+        void store.patch({ liveChannelLines: { ...(store.state?.liveChannelLines ?? {}), [title]: line.url } });
         void enterLivePlayer(title, line.url, line.ua, line.referer, line.origin, srcName, all);
       },
       onSwitchChannel: (ch) => {

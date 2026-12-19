@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.38';
+const APP_VERSION = 'v2.39';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -390,8 +390,16 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${valueRow('historyLimit', '历史保留条数', `${s.historyLimit ?? 200} 条`, '超出后按更新时间淘汰最旧记录（30-500）')}
         ${toggleRow('hoverControls', '鼠标移动唤出控制栏', s.hoverControls ?? true, '移动鼠标就显示顶栏 / 底栏，静止几秒后自动收起；关闭后需要单击画面才唤出')}
         ${valueRow('holdToSpeedRate', '长按快进倍率', holdRateLabel(normalizeHoldRate(s.holdToSpeedRate)), '播放时长按画面临时加速，松开恢复原倍速（对齐上游长按快进）')}
+        ${toggleRow('rememberRatePerTitle', '按剧记住倍速', s.rememberRatePerTitle ?? true, '每部作品单独记住你选的倍速，下次播放自动恢复（对齐上游 per-title speed）')}
+        ${toggleRow('crossSourceResume', '跨源续播', s.crossSourceResume ?? true, '换线路时核对作品/季集/版本，匹配后从上次进度接着看（对齐上游 episode_continuation）')}
+        ${valueRow('preferQuality', '画质偏好', ({ auto: '自动', high1080: '优先 1080P', uhd4k: '优先 4K' } as Record<string, string>)[s.preferQuality ?? 'auto'] ?? '自动', '按画质偏好与近期线路表现选源；可在追剧中心 → 线路里手动屏蔽站点/线路')}
+        ${toggleRow('prefetchNext', '连播预取下一集', s.prefetchNext ?? true, '播放当前集时提前缓存下一集，切换更流畅；关闭可省流量')}
+        ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
+        ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, '不同片源响度一致，避免忽大忽小（需 mpv 支持 loudnorm）')}
+        ${toggleRow('timelinePreview', '时间轴预览', s.timelinePreview ?? false, '拖动进度条时显示时间轴缩略图/章节标记（对齐上游 timeline_preview）')}
+        ${toggleRow('embeddedSubtitle', '内嵌字幕优先', s.embeddedSubtitle ?? false, '有内嵌字幕时优先选用，再考虑外挂字幕')}
         ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
-      `, true, `自动连播${s.autoPlay ? '开启' : '关闭'} 自动换线${s.autoLineSwitch ? '开启' : '关闭'} 进度记忆${s.progressMemory ? '开启' : '关闭'} 无痕${s.incognito ? '开启' : '关闭'} 去广告${s.adSkip ? '开启' : '关闭'} 点击展开`)}
+      `, true, `自动连播${s.autoPlay ? '开启' : '关闭'} 自动换线${s.autoLineSwitch ? '开启' : '关闭'} 进度记忆${s.progressMemory ? '开启' : '关闭'} 跨源续播${s.crossSourceResume !== false ? '开启' : '关闭'} 无痕${s.incognito ? '开启' : '关闭'} 去广告${s.adSkip ? '开启' : '关闭'} 点击展开`)}
       ${section('缓冲与缓存', 'speed', s.edgeCache ? `缓存 ${s.cacheLimitMb ?? 1024} MB` : '不缓存', `
         ${actionRow('buffer', '播放缓冲', '›', `超清预缓冲 ${s.bufferMinSec ?? 1}s · 最大缓冲 ${s.bufferMaxSec ?? 15}s`)}
         ${toggleRow('edgeCache', '边播边缓存', s.edgeCache ?? false, '把已下行的分片存到本地：重看、拖回看过的位置直接读盘，不再回源')}
@@ -410,10 +418,11 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
       `, false, `迅雷云盘：未登录 · 下载 0 个 · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
       ${section('协同与媒体', 'group', '', `
+        ${navRow('page:follow', '追剧中心', '逐集标记 / 追剧日历 / 更新提醒 / 家庭成员 / 年度报告 / 线路管理')}
         ${navRow('page:sync', '多端同步', '未同步')}
         ${navRow('page:media', '媒体服务器', '0 个')}
         ${navRow('page:local-media', '本地目录', '0 个')}
-      `, false, '多端同步：未同步 · 媒体服务器：0 个 · 本地目录：0 个')}
+      `, false, '追剧中心 · 多端同步 · 媒体服务器 · 本地目录')}
       ${section('网络', 'dns', s.networkProxy ?? '直连', `
         ${navRow('feature:proxy', '网络代理', s.networkProxy ?? '直连')}
       `, false)}

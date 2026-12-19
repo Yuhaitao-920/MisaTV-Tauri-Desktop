@@ -144,6 +144,67 @@ export interface AppSettings {
   mpvExtInstalled?: boolean;
   /** 长按画面快进倍率：0=关闭，档位见 HOLD_RATE_CHOICES，默认 1.5（对齐上游 holdToSpeedRate） */
   holdToSpeedRate?: number;
+  // ==== 对齐上游 1.7.0 播放工具 ====
+  /** 音量标准化（对齐上游 audioLoudness） */
+  loudnessNormalize?: boolean;
+  /** 时间轴预览（对齐上游 timelinePreview） */
+  timelinePreview?: boolean;
+  /** 内嵌字幕优先 */
+  embeddedSubtitle?: boolean;
+  /** 连播预取下一集（默认开） */
+  prefetchNext?: boolean;
+  /** 按剧记住倍速（默认开） */
+  rememberRatePerTitle?: boolean;
+  /** 追剧更新提醒总开关（默认开） */
+  followReminderEnabled?: boolean;
+  /** 画质偏好：auto/high1080/uhd4k */
+  preferQuality?: string;
+  /** 跨源续播（默认开） */
+  crossSourceResume?: boolean;
+}
+
+/** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
+export interface ViewerProfile {
+  id: string;
+  name: string;
+  avatarKey: string;
+  child: boolean;
+  isDefault: boolean;
+  maxRating: number;
+  allowSearch: boolean;
+  allowDownloads: boolean;
+}
+
+/** 线路偏好（对齐上游 SourceQualityPrefs）。 */
+export interface SourceQualityPrefs {
+  preferQuality: string;
+  strictQualityFilter: boolean;
+  blockedSources: string[];
+  blockedLines: string[];
+}
+
+/** 一条观看事件（对齐上游 ViewingEvent，用于年度报告）。 */
+export interface ViewingEvent {
+  id: string;
+  memberId: string;
+  workId: string;
+  workTitle: string;
+  episodeId: string;
+  activeMs: number;
+  startedAtMs: number;
+  utcOffsetMinutes: number;
+  incognito: boolean;
+}
+
+/** 视频书签（对齐上游 playback bookmark）。 */
+export interface Bookmark {
+  id: string;
+  workKey: string;
+  title: string;
+  episodeName: string;
+  positionMs: number;
+  label: string;
+  createdAt: number;
 }
 
 /** 长按快进倍率档位（对齐上游 kHoldToSpeedRateChoices）。 */
@@ -182,6 +243,18 @@ export interface AppState {
   localMediaDirs?: string[];
   downloadRecords?: DownloadRecord[];
   syncSettings?: SyncSettings;
+  // ==== 对齐上游 1.7.0 ====
+  viewerProfiles?: ViewerProfile[];
+  activeViewerId?: string;
+  followWatched?: Record<string, boolean>;
+  followGroups?: Record<string, string>;
+  followReminders?: Record<string, boolean>;
+  sourceQuality?: SourceQualityPrefs;
+  viewingEvents?: ViewingEvent[];
+  bookmarks?: Bookmark[];
+  perTitleRates?: Record<string, number>;
+  subtitleShifts?: Record<string, number>;
+  liveChannelLines?: Record<string, string>;
 }
 
 export interface ParseConfig {
@@ -269,6 +342,14 @@ export const defaultSettings: AppSettings = {
   danmakuApiCount: 1,
   mpvExtInstalled: false,
   holdToSpeedRate: 1.5,
+  loudnessNormalize: false,
+  timelinePreview: false,
+  embeddedSubtitle: false,
+  prefetchNext: true,
+  rememberRatePerTitle: true,
+  followReminderEnabled: true,
+  preferQuality: 'auto',
+  crossSourceResume: true,
 };
 
 const fallback: AppState = {

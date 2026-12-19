@@ -1,0 +1,344 @@
+/**
+ * 追剧中心 + 家庭档案 + 观看统计 + 线路管理（对齐上游 1.7.0）。
+ *
+ * 参照上游：
+ * - lib/services/follow_center/*（追剧列表/分组/日历/逐集标记）
+ * - lib/services/follow_reminders/*（更新提醒）
+ * - lib/services/family_profiles/family_profile_models.dart（成员档案）
+ * - lib/services/viewing_stats/viewing_stats.dart（年度报告）
+ * - lib/services/matching/source_ranking.dart（线路评分/屏蔽）
+ * - lib/services/diagnostics/play_diagnosis.dart（播放诊断）
+ *
+ * 所有状态持久化在 AppState（Rust JSON），本模块只渲染与发出事件。
+ */
+import { icons } from '../components/icons';
+import type {
+  AppState, ViewerProfile, ViewingEvent, Bookmark,
+} from '../api';
+
+export type FollowView = 'works' | 'calendar' | 'members' | 'stats' | 'lines' | 'diagnosis' | 'bookmarks';
+
+export interface FollowHandlers {
+  onView: (view: FollowView) => void;
+  onPlay: (id: string, title: string) => void;
+  onToggleWatched: (workId: string, epId: string) => void;
+  onToggleReminder: (workId: string) => void;
+  onSetGroup: (workId: string, group: string) => void;
+  onSwitchMember: (id: string) => void;
+  onAddMember: () => void;
+  onEditMember: (id: string) => void;
+  onToggleBlockSource: (key: string) => void;
+  onToggleBlockLine: (key: string) => void;
+  onSetQuality: (v: string) => void;
+  onDeleteBookmark: (id: string) => void;
+  onJumpBookmark: (b: Bookmark) => void;
+  onRunDiagnosis: () => void;
+}
+
+function esc(s: string): string {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+const VIEWS: Array<{ key: FollowView; label: string; icon: keyof typeof icons }> = [
+  { key: 'works', label: '追剧', icon: 'library' },
+  { key: 'calendar', label: '日历', icon: 'timer' },
+  { key: 'bookmarks', label: '书签', icon: 'pin' },
+  { key: 'lines', label: '线路', icon: 'dns' },
+  { key: 'diagnosis', label: '诊断', icon: 'monitorHeart' },
+  { key: 'members', label: '成员', icon: 'group' },
+  { key: 'stats', label: '统计', icon: 'analytics' },
+];
+
+/** 从收藏构建追剧作品快照（对齐上游 follow center host：从 favorites + history 合成）。 */
+export interface FollowWorkView {
+  id: string;
+  title: string;
+  cover?: string;
+  hasUpdate: boolean;
+  reminder: boolean;
+  group: string;
+  episodes: Array<{ id: string; label: string; watched: boolean; progress: number }>;
+}
+
+export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
+  const favorites = state?.favorites ?? [];
+  const history = state?.history ?? [];
+  const watched = state?.followWatched ?? {};
+  return favorites.map((f) => {
+    // 同作品的历史记录（按 id 前缀匹配，上游用 trusted episode identity；桌面端用 id 关联）。
+    const eps = history
+      .filter((h) => h.id === f.id || h.id.startsWith(`${f.id}$`) || h.id.startsWith(`${f.id}#`))
+      .map((h) => ({
+        id: h.id,
+        label: h.title.includes('第') ? (h.title.split('第').pop() ?? h.title) : (h.title || '正片'),
+        watched: watched[h.id] ?? (h.progress > 0.9),
+        progress: h.progress,
+      }));
+    return {
+      id: f.id,
+      title: f.title,
+      cover: f.cover,
+      hasUpdate: false,
+      reminder: state?.followReminders?.[f.id] ?? false,
+      group: state?.followGroups?.[f.id] ?? '',
+      episodes: eps,
+    };
+  });
+}
+
+export function renderFollow(state: AppState | null, view: FollowView): string {
+  return `
+    <div class="page follow-page" id="page-follow">
+      <div class="follow-head">
+        <div class="follow-title">追剧中心</div>
+        <div class="follow-tabs">
+          ${VIEWS.map((v) => `<button class="follow-tab ${view === v.key ? 'is-active' : ''}" data-follow-view="${v.key}">${icons[v.icon]}<span>${v.label}</span></button>`).join('')}
+        </div>
+      </div>
+      <div class="follow-body">${renderView(state, view)}</div>
+    </div>`;
+}
+
+function renderView(state: AppState | null, view: FollowView): string {
+  switch (view) {
+    case 'works': return renderWorks(state);
+    case 'calendar': return renderCalendar(state);
+    case 'bookmarks': return renderBookmarks(state);
+    case 'lines': return renderLines(state);
+    case 'diagnosis': return renderDiagnosis(state);
+    case 'members': return renderMembers(state);
+    case 'stats': return renderStats(state);
+  }
+}
+
+function renderWorks(state: AppState | null): string {
+  const works = buildFollowWorks(state);
+  if (!works.length) {
+    return `<div class="sub-empty"><div class="sub-empty__icon">${icons.library}</div>
+      <div class="sub-empty__title">还没有追剧</div>
+      <div class="sub-empty__msg">在详情页点收藏，作品会自动进入追剧中心</div></div>`;
+  }
+  // 按分组聚合（对齐上游 follow group）。
+  const groups = new Map<string, FollowWorkView[]>();
+  for (const w of works) {
+    const g = w.group || '未分组';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g)!.push(w);
+  }
+  return `<div class="follow-works">${[...groups.entries()].map(([g, list]) => `
+    <div class="follow-group">
+      <div class="follow-group__title">${esc(g)}<small>${list.length} 部</small></div>
+      <div class="follow-grid">${list.map((w) => {
+        const done = w.episodes.filter((e) => e.watched).length;
+        const all = w.episodes.length;
+        return `<div class="follow-card" data-follow-work="${esc(w.id)}">
+          <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}</div>
+          <div class="follow-card__body">
+            <div class="follow-card__title">${esc(w.title)}</div>
+            <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}</div>
+            <div class="follow-card__eps">${w.episodes.slice(0, 12).map((e) => `
+              <button class="ep-chip ${e.watched ? 'is-watched' : ''}" data-toggle-watched="${esc(w.id)}|${esc(e.id)}" title="${esc(e.label)}">${esc(e.label)}</button>`).join('')}</div>
+            <div class="follow-card__actions">
+              <button class="follow-btn ${w.reminder ? 'is-on' : ''}" data-toggle-reminder="${esc(w.id)}">${icons.timer} ${w.reminder ? '已提醒' : '提醒'}</button>
+              <button class="follow-btn" data-set-group="${esc(w.id)}">${icons.folder} 分组</button>
+              <button class="follow-btn follow-btn--play" data-follow-play="${esc(w.id)}">${icons.play} 播放</button>
+            </div>
+          </div>
+        </div>`;
+      }).join('')}</div>
+    </div>`).join('')}</div>`;
+}
+
+function renderCalendar(state: AppState | null): string {
+  const works = buildFollowWorks(state).filter((w) => w.reminder);
+  const now = new Date();
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date(now); d.setDate(now.getDate() + i);
+    return d;
+  });
+  return `<div class="follow-calendar">
+    <div class="follow-section-title">更新日历<small>未来 14 天 · 已开启提醒的追剧</small></div>
+    <div class="cal-grid">${days.map((d) => {
+      const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+      const today = d.toDateString() === now.toDateString();
+      return `<div class="cal-day ${today ? 'is-today' : ''}">
+        <div class="cal-day__date">${d.getMonth() + 1}/${d.getDate()}</div>
+        <div class="cal-day__wd">${['日','一','二','三','四','五','六'][d.getDay()]}</div>
+        <div class="cal-day__dots">${works.slice(0, 5).map(() => '<i></i>').join('')}</div>
+      </div>`;
+    }).join('')}</div>
+    <div class="follow-section-title">提醒列表<small>${works.length} 部已开启更新提醒</small></div>
+    ${works.length ? `<div class="reminder-list">${works.map((w) => `
+      <div class="reminder-row">
+        <span class="reminder-row__title">${esc(w.title)}</span>
+        <button class="follow-btn is-on" data-toggle-reminder="${esc(w.id)}">${icons.timer} 提醒中</button>
+      </div>`).join('')}</div>` : `<div class="sub-empty"><div class="sub-empty__icon">${icons.timer}</div>
+      <div class="sub-empty__title">没有开启提醒的追剧</div>
+      <div class="sub-empty__msg">在「追剧」里给作品点「提醒」即可加入日历</div></div>`}
+  </div>`;
+}
+
+function renderBookmarks(state: AppState | null): string {
+  const list = state?.bookmarks ?? [];
+  if (!list.length) {
+    return `<div class="sub-empty"><div class="sub-empty__icon">${icons.pin}</div>
+      <div class="sub-empty__title">还没有书签</div>
+      <div class="sub-empty__msg">播放时在控制栏点「书签」保存当前画面位置</div></div>`;
+  }
+  return `<div class="bookmark-list">${list.map((b) => `
+    <div class="bookmark-row">
+      <div class="bookmark-row__main">
+        <div class="bookmark-row__title">${esc(b.title)}</div>
+        <div class="bookmark-row__meta">${esc(b.episodeName)} · ${fmtTime(b.positionMs)} ${b.label ? `· ${esc(b.label)}` : ''}</div>
+      </div>
+      <button class="follow-btn follow-btn--play" data-jump-bookmark="${esc(JSON.stringify(b))}">${icons.play} 跳转</button>
+      <button class="follow-btn" data-del-bookmark="${esc(b.id)}" title="删除">${icons.delete}</button>
+    </div>`).join('')}</div>`;
+}
+
+function renderLines(state: AppState | null): string {
+  const q = state?.sourceQuality;
+  const sites = state?.siteConfigs ?? [];
+  const siteNames = state?.sites ?? [];
+  const quality = q?.preferQuality ?? 'auto';
+  const blockedSources = q?.blockedSources ?? [];
+  const blockedLines = q?.blockedLines ?? [];
+  return `<div class="follow-lines">
+    <div class="follow-section-title">画质偏好<small>按画质与近期表现选源（对齐上游 QualityPreference）</small></div>
+    <div class="quality-choices">
+      ${[['auto','自动'],['high1080','优先 1080P'],['uhd4k','优先 4K']].map(([v, l]) => `
+        <button class="quality-chip ${quality === v ? 'is-active' : ''}" data-set-quality="${v}">${l}</button>`).join('')}
+    </div>
+    <div class="follow-section-title">屏蔽的站点<small>${blockedSources.length} 个</small></div>
+    ${siteNames.length ? `<div class="block-list">${siteNames.map((k) => {
+      const name = (siteNames.find((s) => s === k) ?? k);
+      const blocked = blockedSources.includes(k);
+      return `<div class="block-row"><span>${esc(name)}</span>
+        <button class="follow-btn ${blocked ? 'is-on' : ''}" data-block-source="${esc(k)}">${blocked ? '已屏蔽' : '屏蔽'}</button></div>`;
+    }).join('')}</div>` : `<div class="follow-hint">还没有站点，先在「设置 → 内容订阅」导入</div>`}
+    <div class="follow-section-title">屏蔽的线路<small>${blockedLines.length} 条</small></div>
+    ${blockedLines.length ? `<div class="block-list">${blockedLines.map((k) => `
+      <div class="block-row"><span>${esc(k.split('|').pop() ?? k)}</span>
+        <button class="follow-btn is-on" data-block-line="${esc(k)}">取消屏蔽</button></div>`).join('')}</div>`
+      : `<div class="follow-hint">在详情页线路上点「屏蔽」即可加入</div>`}
+  </div>`;
+}
+
+function renderDiagnosis(_state: AppState | null): string {
+  return `<div class="follow-diagnosis">
+    <div class="follow-section-title">本次播放诊断<small>定位黑屏/卡顿的失败环节（对齐上游 play_diagnosis）</small></div>
+    <div class="diag-actions"><button class="btn-tonal" data-run-diagnosis>${icons.monitorHeart} 生成诊断报告</button></div>
+    <div id="diag-result" class="diag-result">点上方按钮，检查播放器、取流、线路与运行时状态。</div>
+  </div>`;
+}
+
+function renderMembers(state: AppState | null): string {
+  const members = state?.viewerProfiles ?? [];
+  const active = state?.activeViewerId || 'viewer-default';
+  return `<div class="follow-members">
+    <div class="follow-section-title">家庭成员<small>各自保存历史与收藏（对齐上游 ViewerProfile）</small></div>
+    <div class="member-grid">${members.map((m) => `
+      <div class="member-card ${m.id === active ? 'is-active' : ''}" data-switch-member="${esc(m.id)}">
+        <div class="member-avatar">${avatarGlyph(m)}</div>
+        <div class="member-name">${esc(m.name)} ${m.child ? '<span class="member-badge">儿童</span>' : ''}</div>
+        <div class="member-meta">${m.isDefault ? '默认档案' : `分级 ${m.maxRating}+`}</div>
+        <button class="follow-btn" data-edit-member="${esc(m.id)}">${icons.tune} 编辑</button>
+      </div>`).join('')}</div>
+    <button class="btn-tonal" data-add-member>${icons.plus} 添加成员</button>
+  </div>`;
+}
+
+function avatarGlyph(m: ViewerProfile): string {
+  const map: Record<string, string> = {
+    avatar_builtin_default: '🙂', avatar_builtin_star: '⭐', avatar_builtin_cat: '🐱',
+    avatar_builtin_leaf: '🍃', avatar_builtin_moon: '🌙', avatar_builtin_bolt: '⚡',
+  };
+  return map[m.avatarKey] ?? '🙂';
+}
+
+function renderStats(state: AppState | null): string {
+  const events = (state?.viewingEvents ?? []).filter((e) => !e.incognito && e.activeMs > 0);
+  const now = new Date();
+  const year = now.getFullYear();
+  const yearEvents = events.filter((e) => new Date(e.startedAtMs).getFullYear() === year);
+  const totalMs = yearEvents.reduce((s, e) => s + e.activeMs, 0);
+  const days = new Set(yearEvents.map((e) => new Date(e.startedAtMs).toDateString())).size;
+  const works = new Map<string, { title: string; ms: number }>();
+  for (const e of yearEvents) {
+    const cur = works.get(e.workId) ?? { title: e.workTitle, ms: 0 };
+    cur.ms += e.activeMs; works.set(e.workId, cur);
+  }
+  const top = [...works.entries()].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.ms - a.ms).slice(0, 10);
+  return `<div class="follow-stats">
+    <div class="follow-section-title">${year} 年度报告<small>基于本机观看事件，不含无痕记录</small></div>
+    <div class="stat-cards">
+      <div class="stat-card"><div class="stat-card__num">${fmtHours(totalMs)}</div><div class="stat-card__label">累计观看</div></div>
+      <div class="stat-card"><div class="stat-card__num">${days}</div><div class="stat-card__label">观看天数</div></div>
+      <div class="stat-card"><div class="stat-card__num">${works.size}</div><div class="stat-card__label">观看作品</div></div>
+      <div class="stat-card"><div class="stat-card__num">${yearEvents.length}</div><div class="stat-card__label">观看次数</div></div>
+    </div>
+    <div class="follow-section-title">最常观看<small>Top 10</small></div>
+    ${top.length ? `<div class="rank-list">${top.map((w, i) => `
+      <div class="rank-row"><span class="rank-row__no">${i + 1}</span>
+        <span class="rank-row__title">${esc(w.title || w.id)}</span>
+        <span class="rank-row__ms">${fmtHours(w.ms)}</span></div>`).join('')}</div>`
+      : `<div class="follow-hint">还没有观看数据，播放后会自动记录</div>`}
+  </div>`;
+}
+
+function fmtTime(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+function fmtHours(ms: number): string {
+  const h = ms / 3600000;
+  return h >= 1 ? `${h.toFixed(1)}h` : `${Math.round(ms / 60000)}m`;
+}
+
+export function bindFollow(root: HTMLElement, h: FollowHandlers) {
+  root.querySelectorAll<HTMLElement>('[data-follow-view]').forEach((el) =>
+    el.addEventListener('click', () => h.onView(el.dataset.followView as FollowView)));
+  root.querySelectorAll<HTMLElement>('[data-toggle-watched]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const [workId, epId] = (el.dataset.toggleWatched ?? '').split('|');
+      h.onToggleWatched(workId, epId);
+    }));
+  root.querySelectorAll<HTMLElement>('[data-toggle-reminder]').forEach((el) =>
+    el.addEventListener('click', () => h.onToggleReminder(el.dataset.toggleReminder ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-set-group]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const id = el.dataset.setGroup ?? '';
+      const cur = el.closest('.follow-card')?.querySelector('.follow-card__title')?.textContent ?? '';
+      const g = window.prompt('输入分组名称（留空=未分组）', '') ;
+      if (g !== null) h.onSetGroup(id, g.trim());
+    }));
+  root.querySelectorAll<HTMLElement>('[data-follow-play]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const id = el.dataset.followPlay ?? '';
+      const title = el.closest('.follow-card')?.querySelector('.follow-card__title')?.textContent ?? id;
+      h.onPlay(id, title);
+    }));
+  root.querySelectorAll<HTMLElement>('[data-switch-member]').forEach((el) =>
+    el.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('[data-edit-member]')) return;
+      h.onSwitchMember(el.dataset.switchMember ?? '');
+    }));
+  root.querySelectorAll<HTMLElement>('[data-edit-member]').forEach((el) =>
+    el.addEventListener('click', () => h.onEditMember(el.dataset.editMember ?? '')));
+  root.querySelector<HTMLElement>('[data-add-member]')?.addEventListener('click', () => h.onAddMember());
+  root.querySelectorAll<HTMLElement>('[data-block-source]').forEach((el) =>
+    el.addEventListener('click', () => h.onToggleBlockSource(el.dataset.blockSource ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-block-line]').forEach((el) =>
+    el.addEventListener('click', () => h.onToggleBlockLine(el.dataset.blockLine ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-set-quality]').forEach((el) =>
+    el.addEventListener('click', () => h.onSetQuality(el.dataset.setQuality ?? 'auto')));
+  root.querySelectorAll<HTMLElement>('[data-del-bookmark]').forEach((el) =>
+    el.addEventListener('click', () => h.onDeleteBookmark(el.dataset.delBookmark ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-jump-bookmark]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const b = JSON.parse(el.dataset.jumpBookmark ?? '{}') as Bookmark;
+      h.onJumpBookmark(b);
+    }));
+  root.querySelector<HTMLElement>('[data-run-diagnosis]')?.addEventListener('click', () => h.onRunDiagnosis());
+}

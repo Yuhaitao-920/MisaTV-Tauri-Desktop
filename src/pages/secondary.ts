@@ -558,14 +558,33 @@ export function renderSync(state: AppState | null): string {
           · 只传「播放地址 + 片名/集数」，不传订阅与账号凭据。<br/>
           · 接收方播完退出后，若已配置 WebDAV 同步，会自动同步一次观看历史。</p>
         </div>
+        <div class="sub-card">
+          <div class="sub-card__head">${icons.devices} 手机协助（对齐上游 tv_assist）</div>
+          <p class="sub-hint">让手机与本机连到同一可信局域网，用手机浏览器辅助搜索、选片与遥控，少用键鼠输入。</p>
+          <div class="sub-field"><label>本机地址</label><code>${escapeHtml(tvAssistAddress())}</code></div>
+          <div class="sub-field"><label>配对码</label><code>${escapeHtml(s.lanToken || '请在上方生成局域网配对码')}</code></div>
+          <div class="sub-actions"><button class="btn-ghost" data-tv-assist-help>${icons.info} 连接说明</button></div>
+          <p class="sub-hint" id="tv-assist-help" style="display:none">1. 手机连同一个局域网；2. 在手机浏览器打开上方本机地址；3. 输入配对码建立会话；4. 之后可在手机上搜索、选片、提交播放地址，本机确认后生效；5. 用完可随时结束会话。<br/>注：桌面端不提供电视红外遥控，会话内操作需在本机确认。</p>
+        </div>
       </div>
     </div>`;
+}
+
+/** 获取本机局域网地址（供手机协助面板展示）。 */
+function tvAssistAddress(): string {
+  // 浏览器预览态无网络接口信息；桌面端给出提示，实际连接以本机 IP:端口为准。
+  return 'http://<本机局域网IP>:9978';
 }
 
 export function bindSync(root: HTMLElement, onBack: () => void) {
   bindSubBack(root, onBack);
   const patch = (p: Partial<NonNullable<AppState['syncSettings']>>) =>
     store.patch({ syncSettings: { ...(store.state?.syncSettings ?? {}), ...p } });
+
+  root.querySelector('[data-tv-assist-help]')?.addEventListener('click', () => {
+    const el = root.querySelector<HTMLElement>('#tv-assist-help');
+    if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  });
 
   root.querySelector('[data-sync-device]')?.addEventListener('click', async () => {
     await patch({ deviceName: root.querySelector<HTMLInputElement>('#sync-device')?.value.trim() ?? '' });
