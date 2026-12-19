@@ -56,7 +56,7 @@ import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
 import { bindFeatures, renderFeatures, openFeatureDialog } from './pages/features';
 import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
-import { bindDetail, parseEpisodes, renderDetail } from './pages/detail';
+import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
 import { bindPlayer, renderPlayer, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
   renderDavBrowse, bindDavBrowse,
@@ -1074,7 +1074,10 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
     },
     onSetQuality: (v) => {
       const q = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
-      void store.patch({ sourceQuality: { ...q, preferQuality: v } }).then(() => renderFollowPage(host, state));
+      void store.patch({
+        sourceQuality: { ...q, preferQuality: v },
+        settings: { ...(store.state?.settings ?? {} as AppSettings), preferQuality: v },
+      }).then(() => renderFollowPage(host, state));
     },
     onDeleteBookmark: (id) => {
       const list = (store.state?.bookmarks ?? []).filter((b) => b.id !== id);
@@ -1410,6 +1413,7 @@ async function renderTab() {
       episodes: currentEpisodes,
       headers: currentPlayHeaders,
       resumeAt: pendingResumeAt,
+      resumeRatio: pendingResumeAt > 0 ? 0 : crossSourceResumeRatio(currentTitle, currentVod?.id || currentTitle),
       live: currentLive ?? undefined,
       workKey,
       savedRate: (store.state?.perTitleRates ?? {})[workKey],
@@ -1453,7 +1457,8 @@ async function renderTab() {
   }
 
   if (overlay === 'detail') {
-    host.innerHTML = renderDetail(currentTitle, currentVod);
+    const blockedLines = store.state?.sourceQuality?.blockedLines ?? [];
+    host.innerHTML = renderDetail(currentTitle, currentVod, blockedLines);
     bindDetail(
       host,
       (url) => openPlayer(currentTitle, url),
@@ -1465,6 +1470,17 @@ async function renderTab() {
         showToast('收藏状态已更新');
       },
       currentVod,
+      blockedLines,
+      (key) => {
+        const q = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+        const set = new Set(q.blockedLines ?? []);
+        const wasBlocked = set.has(key);
+        if (wasBlocked) set.delete(key); else set.add(key);
+        void store.patch({ sourceQuality: { ...q, blockedLines: [...set] } }).then(() => {
+          showToast(wasBlocked ? '已恢复该线路' : '已屏蔽该线路，可在追剧中心 → 线路恢复');
+          void renderTab();
+        });
+      },
     );
     host.querySelectorAll<HTMLButtonElement>('[data-actor]').forEach((btn) => {
       btn.addEventListener('click', () => requestSearch(btn.dataset.actor ?? ''));
@@ -1752,8 +1768,12 @@ async function renderTab() {
               renderChoiceDialog('画质偏好', '按画质偏好与近期线路表现选源；具体屏蔽在追剧中心 → 线路里管理',
                 labels, labels[cur < 0 ? 0 : cur],
                 (v) => {
-                  const q = values[labels.indexOf(v)];
-                  void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), preferQuality: q } }).then(() => void renderTab());
+                  const quality = values[labels.indexOf(v)];
+                  const sq = store.state?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+                  void store.patch({
+                    settings: { ...(store.state?.settings ?? {} as AppSettings), preferQuality: quality },
+                    sourceQuality: { ...sq, preferQuality: quality },
+                  }).then(() => void renderTab());
                 });
               return;
             }
@@ -1885,10 +1905,28 @@ function siteKeyOf(source: string | null | undefined): string {
   return sites.find((s) => s.name === source)?.key ?? '';
 }
 
+/** 跨源续播：同标题、不同作品 ID 的历史进度比例（上游缺版本/片长元数据，按近似比例续播）。 */
+function crossSourceResumeRatio(title: string, currentId: string): number {
+  const s = store.state?.settings;
+  if (!s?.crossSourceResume || s.incognito) return 0;
+  const hit = (store.state?.history ?? []).find(
+    (h) => h.title === title && h.id !== currentId && h.progress > .05 && h.progress < .95,
+  );
+  return hit?.progress ?? 0;
+}
+
+/** 取首条未屏蔽线路的选集；全部被屏蔽时退回第一条，保证仍能播。 */
+function playableEpisodes(vod: Vod | null) {
+  const blocked = store.state?.sourceQuality?.blockedLines ?? [];
+  const lines = parseLines(vod);
+  const usable = lines.find((l) => !blocked.includes(lineBlockKey(vod, l.name)));
+  return usable?.episodes ?? lines[0]?.episodes ?? [];
+}
+
 function openDetail(id: string, title: string, vod: Vod | null = null) {
   currentTitle = title;
   currentVod = vod ?? { id, name: title };
-  currentEpisodes = parseEpisodes(currentVod);
+  currentEpisodes = playableEpisodes(currentVod);
   // 无痕模式：不记录观看历史（对齐上游 playerSettings.incognito）
   if (!store.state?.settings?.incognito) {
     void recordHistory(currentVod, 0).then(() => store.init());
@@ -1899,12 +1937,12 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
 
   // 蜘蛛站点的首页/搜索结果通常不带选集，异步补一次 detailContent。
   const key = siteKeyOf(currentVod.source);
-  if (key && !parseEpisodes(currentVod).length) {
+  if (key && !playableEpisodes(currentVod).length) {
     void fetchDetail(key, currentVod.id, currentVod)
       .then((full) => {
         if (overlay !== 'detail' || currentVod?.id !== full.id) return;
         currentVod = full;
-        currentEpisodes = parseEpisodes(full);
+        currentEpisodes = playableEpisodes(full);
         void renderTab();
       })
       .catch(() => {});

@@ -885,6 +885,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .btn-play svg { width: 16px; height: 16px; vertical-align: -2px; }
 [data-theme="light"] .detail-panel { background: rgba(255,255,255,.94); }
 .detail-line-chip.is-active { background: var(--accent-soft); }
+.detail-line-row { display: inline-flex; align-items: center; gap: 4px; }
+.detail-line-row.is-blocked .detail-line-chip { opacity: .45; text-decoration: line-through; }
+.detail-line-block { border: 1px solid var(--border); background: transparent; color: var(--text-faint); border-radius: 8px; padding: 3px 7px; font-size: 11px; cursor: pointer; }
+.detail-line-block:hover { color: var(--accent); border-color: var(--accent); }
 /* 选集按钮显示完整文件名：横向拉伸、3 列、单行省略 */
 .episode-grid--names { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .episode--name {

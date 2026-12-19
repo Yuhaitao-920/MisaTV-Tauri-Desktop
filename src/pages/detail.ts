@@ -48,9 +48,20 @@ export function parseEpisodes(vod: Vod | null): Episode[] {
   return parseLines(vod)[0]?.episodes ?? [];
 }
 
-export function renderDetail(title: string, vod: Vod | null): string {
+/** 线路屏蔽的稳定键：作品 ID + 线路名，供详情页与追剧中心共用。 */
+export function lineBlockKey(vod: Vod | null, lineName: string): string {
+  return `${vod?.id || vod?.name || ''}|${lineName}`;
+}
+
+function firstUsableLine(lines: Array<{ name: string; episodes: Episode[] }>, vod: Vod | null, blocked: string[]): number {
+  const idx = lines.findIndex((l) => !blocked.includes(lineBlockKey(vod, l.name)));
+  return idx >= 0 ? idx : 0;
+}
+
+export function renderDetail(title: string, vod: Vod | null, blockedLines: string[] = []): string {
   const lines = parseLines(vod);
-  const episodes = lines[0]?.episodes ?? [];
+  const initialLine = firstUsableLine(lines, vod, blockedLines);
+  const episodes = lines[initialLine]?.episodes ?? [];
   const cover = relayImageUrl(vod?.cover);
   const tags = [vod?.year, vod?.area, vod?.typeName].filter(Boolean) as string[];
   return `
@@ -93,7 +104,14 @@ export function renderDetail(title: string, vod: Vod | null): string {
         ${
           lines.length > 1
             ? `<div class="chips detail-lines">
-            ${lines.map((l, i) => `<button class="chip detail-line-chip ${i === 0 ? 'is-active' : ''}" data-line="${i}">${i === 0 ? '✓ ' : ''}${escapeHtml(l.name)}${i === 0 ? ' 🔓' : ''}</button>`).join('')}
+            ${lines.map((l, i) => {
+              const key = lineBlockKey(vod, l.name);
+              const blocked = blockedLines.includes(key);
+              return `<div class="detail-line-row ${blocked ? 'is-blocked' : ''}">
+                <button class="chip detail-line-chip ${i === initialLine ? 'is-active' : ''}" data-line="${i}" ${blocked ? 'disabled' : ''}>${i === initialLine ? '✓ ' : ''}${escapeHtml(l.name)}${blocked ? '（已屏蔽）' : ''}</button>
+                <button class="detail-line-block" data-block-line="${escapeHtml(key)}" title="${blocked ? '取消屏蔽此线路' : '屏蔽此线路'}">${blocked ? '恢复' : '屏蔽'}</button>
+              </div>`;
+            }).join('')}
           </div>`
             : ''
         }
@@ -141,10 +159,12 @@ export function bindDetail(
   onBack: () => void,
   onFavorite: () => void,
   vod: Vod | null = null,
+  blockedLines: string[] = [],
+  onBlockLine: (key: string) => void = () => {},
 ) {
   let lines = parseLines(vod);
-  let lineIndex = 0;
-  let episodes = lines[0]?.episodes ?? [];
+  let lineIndex = firstUsableLine(lines, vod, blockedLines);
+  let episodes = lines[lineIndex]?.episodes ?? [];
   let selectedUrl = episodes[0]?.url ?? '';
   const epGrid = root.querySelector<HTMLElement>('#episode-grid');
   const epName = root.querySelector<HTMLElement>('#detail-epname');
@@ -229,7 +249,10 @@ export function bindDetail(
         </div>`;
       el.querySelector('[data-dlg-close]')?.addEventListener('click', () => el.remove());
       el.querySelectorAll<HTMLButtonElement>('[data-dlg-line]').forEach((b) => b.addEventListener('click', () => {
-        lineIndex = Number(b.dataset.dlgLine ?? 0);
+        const idx = Number(b.dataset.dlgLine ?? 0);
+        const line = lines[idx];
+        if (!line || blockedLines.includes(lineBlockKey(vod, line.name))) return;
+        lineIndex = idx;
         episodes = lines[lineIndex]?.episodes ?? [];
         selectedUrl = episodes[0]?.url ?? '';
         render(0);
@@ -251,11 +274,20 @@ export function bindDetail(
     document.body.appendChild(el);
   };
   root.querySelectorAll<HTMLButtonElement>('[data-all-episodes]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openAllEpisodes(); }));
+  root.querySelectorAll<HTMLButtonElement>('[data-block-line]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onBlockLine(btn.dataset.blockLine ?? '');
+    });
+  });
   root.querySelectorAll<HTMLButtonElement>('[data-line]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.line ?? 0);
+      const line = lines[idx];
+      if (!line || blockedLines.includes(lineBlockKey(vod, line.name))) return;
       root.querySelectorAll('[data-line]').forEach((b) => b.classList.remove('is-active'));
       btn.classList.add('is-active');
-      lineIndex = Number(btn.dataset.line ?? 0);
+      lineIndex = idx;
       renderEpisodes();
     });
   });

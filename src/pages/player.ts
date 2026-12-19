@@ -29,6 +29,8 @@ export interface PlayerContext {
   onReload?: (resumeAt: number) => void;
   /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
   resumeAt?: number;
+  /** 跨源续播：同标题历史进度比例（0~1），在时长就绪后按近似时间点续播。 */
+  resumeRatio?: number;
   /** 直播模式：对齐上游 live_player_page.dart 的专用控制栏与交互。 */
   live?: LivePlayerInfo;
   // ==== 对齐上游 1.7.0 播放工具 ====
@@ -370,6 +372,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 观看统计累计（对齐上游 ViewingSessionTracker，离开页面时上报）。
   let viewingActiveMs = 0;
   let viewingStartedAt = 0;
+  let resumeRatioApplied = false;
   // 卡死看门狗：夸克 /chunk 流偶发 demuxer 读不出索引，time-pos 一直 0。
   // 对齐上游「读不出索引→换源重取」：真正有效的是重新 resolve_play 拿一条新 chunk
   // 会话（见 main.ts 的 onReload），而不是把同一个失效地址 loadFile 回同一会话。
@@ -1104,6 +1107,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // 卡死检测已移到独立看门狗定时器（见 watchdogTimer）：
       // 这里只更新 lastPos/playing 缓存，不再依赖 getState 成功后才能判断卡死。
 
+      // 跨源续播（对齐上游 cross-source episode continuation）：本机已有同标题
+      // 其它源的历史进度时，按历史比例在时长就绪后近似续播；上游要求版本/片长
+      // 强阳性才自动，这里缺元数据，故只在比例合理且尚未播放时生效一次。
+      if (!resumeRatioApplied && ctx.resumeRatio && !looksLive && started && duration > 30 && lastPos < 3) {
+        const ratio = Math.min(.95, Math.max(.05, ctx.resumeRatio));
+        const target = Math.min(duration * ratio, Math.max(0, duration - 5));
+        if (target > 5) {
+          resumeRatioApplied = true;
+          onUserSeek(`跨源续播 ${Math.round(ratio * 100)}%`);
+          void mpv.setProperty('time-pos', String(target)).catch(() => {});
+          toast(`已从其它源续播至 ${fmt(target)}`);
+        }
+      }
       // 观看统计（对齐上游 ViewingSessionTracker）：仅在真实播放时累计有效观看秒数。
       if (realPlaying && started && !looksLive) {
         viewingActiveMs += 1000;
