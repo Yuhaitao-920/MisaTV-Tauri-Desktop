@@ -87,6 +87,8 @@
 | v2.31 | `db9600d` | 直播页按用户截图对齐上游 live_page.dart + 导入源胶囊化：①**根因**：运行时 `state.liveChannels` 存的是两条**订阅源**（Kimentanm / 综合直播），旧前端把订阅源当频道渲染（显示「2 条线路·1 个分组」+两个 tile），缺了上游「展开订阅→分组→频道网格」这一层；且后端 `parse_subscription` 只认 `#EXTGRP`、不认主流 M3U 的 `group-title="央视IPV4"`，展开后全归「默认」组。②后端 `live.rs` 新增 `extract_attr` 解析 `#EXTINF ... group-title="..."`，兼容 EXTGRP；③`live.ts` 重写为上游 `_DesktopBody` 结构：顶部「直播线路」订阅源胶囊切换（选中带勾）+ 左侧 200px 分组竖排（选中淡绿底/加粗/数量）+ 右侧频道网格（48×48 方块首字母 + 频道名 + N 条线路 + 播放箭头），点订阅源异步 `fetchLiveSubscription` 展开，验证 120 频道/4 分组（央视28/卫视37/4K8K11/春晚44）与截图一致；④设置页「导入源」按钮由圆形改上游 `FilledButton.tonalIcon` 胶囊式（`.btn-tonal` 浅色底+图标+文字）；⑤设置页版本号 v2.30→v2.31 |
 | v2.32 | `79854d2` | 外观页按截图/上游 `settings_page.dart` 1:1 重做：①去掉「主题模式」独立标题，改上游 `_ThemeModeTabs` 三等分 44px 整条 + brightness_auto / light_mode / dark_mode 图标，默认「跟随系统」；②「底部条模式」改上游原名「底部横条」、说明改正为「常驻时固定在底部」，与横条大小一起由整条分段改 `ChoiceChip` 自然宽度胶囊；③主题色圆点对齐 `_AccentDot`：38px、选中 3px 外圈 + 柔光 + 白勾，间距 12；④折叠 Section 对齐上游：展开态隐藏摘要、箭头由向右旋转 180° 变向上，外观页图标改调色板；⑤去掉各控件间多余分隔线；⑥补齐 Rust `AppSettings` 缺失字段（themeMode / bottomBarMode / barSize / playerStandalone 等 v2.30 新增项），让设置重启后真正保留；⑦版本号 v2.31→v2.32 |
 
+| v2.33 | `82a93cc` | 修复「装了新版却显示旧布局」：**根因**——`tauri.conf.json` / `Cargo.toml` 版本号长期停在 `0.1.0` 从未变过，覆盖安装时 WebView2 复用旧的资源缓存，导致关于页读 Rust 显示新版本号、但界面仍是上一版前端（外观页居中旧布局）；①两处版本号 `0.1.0`→`2.33.0`（CI 用 `*.msi` 通配符，不受文件名影响）；②`lib.rs` setup 加版本变化检测：标记文件 `webview-cache-version` 记录上次版本，仅当版本变化时对每个 webview 窗口调 `clear_all_browsing_data()` 清一次缓存（不影响正常使用、不清 cookie），并记录日志；③前端 `APP_VERSION` v2.32→v2.33；④本地 `npm run build` + `cargo check` 通过；⑤逐一检查 10 个页面（home/search/live/detail/library/player/settings/features/immersive/secondary），渲染结构与事件绑定完整、无 TODO/空 handler/前端报错。 |
+
 ### 交付校验（v2.24，2026-12-19）
 
 - CI run `50379055018` success；代码 commit `6c75a0cadd61` + `487f19303ea6`，README `d968bfadff72`。
@@ -734,11 +736,23 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.32-portable.zip` 11,114,625 B，SHA256 `bb81599f849c3bb3b9d74ba211dab03c817f4372c883dcb1ce19fe71cb154bf7`
 - MSI 头均 `d0cf11e0`、便携包头 `504b0304`；三包已复制到工作区根目录。待真机验证：外观页与截图逐项一致、主题/横条/主题色切换后重启仍保留。
 
+### 交付校验（v2.33，2026-12-19）
+
+- 用户发关于页截图并纠正「自己看什么版本的」，确认装的是 **v2.32**（不是旧版）；对比两张截图（1280×800 居中旧布局 vs 960×744 左对齐目标布局）后定位根因不在前端源码，而在覆盖安装时 WebView2 复用旧资源缓存：`tauri.conf.json` / `Cargo.toml` 版本号长期停在 `0.1.0` 从未变过，关于页读 Rust 显示新版本号、界面仍是上一版 JS/CSS。
+- 修复：两处版本号 `0.1.0`→`2.33.0`；`lib.rs` setup 加版本变化检测，标记文件 `webview-cache-version` 记录上次版本，仅版本变化时对每个 webview 窗口 `clear_all_browsing_data()` 清一次（不每次启动清 cookie）；前端 `APP_VERSION` v2.32→v2.33。
+- 本地校验：`npm run build` 通过；`cargo check --offline` 通过；逐一检查 10 个页面（home/search/live/detail/library/player/settings/features/immersive/secondary），渲染结构与事件绑定完整，无 TODO/空 handler/前端报错。
+- CI Desktop run `50455068911` success；构建日志前端 hash `index-CpudbRfR.js`（v2.32 是 `index-DrBqsNYS.js`），证明新前端进包；远端 commit `82a93cc`（本地等价 `6795b2f`）。
+- Release v2.33（id `488860261`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.33
+- 全内置 MSI `MisaTV-Tauri-v2.33-full-offline-x64.msi` 181,199,009 B，SHA256 `3eda63b76eaf8709763a926324ca1f52816000265a222f787e7851ae4e50c6bd`
+- 瘦包 MSI `MisaTV-Tauri-v2.33-thin-x64.msi` 6,791,168 B，SHA256 `aa1b279b72b01146e8e0a253434d343011f860d7b638697c1002f1bb336f634c`
+- 便携 ZIP `MisaTV-Tauri-v2.33-portable.zip` 11,119,447 B，SHA256 `d44be20972a801c9160e352b0eb345e6a6522bd25391d4d068a4807d73cff2df`
+- MSI 头均 `d0cf11e0`、便携包头 `504b0304`；三包已复制到工作区根目录。待真机验证：覆盖安装后关于页显示 v2.33、外观页为左对齐新布局、主题/横条/主题色切换后重启仍保留。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.20 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.20`，下载 `MisaTV-Tauri-v2.20-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.20-thin-x64.msi` 或 `MisaTV-Tauri-v2.20-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.33 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.33`，下载 `MisaTV-Tauri-v2.33-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.33-thin-x64.msi` 或 `MisaTV-Tauri-v2.33-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
