@@ -112,6 +112,25 @@
 - 便携 ZIP `MisaTV-Tauri-v2.26-portable.zip` 11,072,557 B，SHA256 `52a92cc87b18a0938ae1fc83a0ec768402132fc71e3c1de7906341cb3bf9abc6`
 - MSI 头均 `d0cf11e0`，便携包头 `504b0304`。**待真机验证**：双击画面进入/退出全屏、缩放窗口视频跟随；单击仍是播放/暂停且不被双击误触发。
 
+### 交付校验（v2.27 / v2.28，2026-12-19）
+
+- v2.27 控制栏按上游修复：用户反馈「音量调不了、键盘按键调不了、暂停播放显示错误、点个别按钮视频重新播放」。根因与修复：
+  - 音量条是竖直条（CSS `height`），旧 `setVolume` 改 `width` 无效且竖条无任何拖动绑定 → 改为按 Y 坐标 pointer 拖动 + 鼠标滚轮；补静音（点音量图标 / M 键）与 `volumeOff`/`volumeDown` 图标。
+  - 桌面版完全没有键盘监听 → 补齐上游 `playerKeyActionOf` 的普通语义：空格播放/暂停、↑↓ 音量±5%、←→ seek±10s、F 全屏、M 静音、Esc 返回、H/F1 按键帮助面板。
+  - 播放/暂停图标旧逻辑 `if (playing) { playing = !st.paused }` 门控，本地态一旦为 false 就再不同步 → 截图里视频在播却显示「▶」。改为无条件以 mpv 真实 `paused` 为准、乐观更新失败回滚。
+  - 「循环」图标按钮旧绑 `loadFile(ctx.url)` 重新加载同一地址 → 视频从头播。改为切 mpv `loop-file`（inf/no），不再重新取流。
+  - CI run `50424605991` success；代码 commit `10ad7b30`。`npm run build` 通过。
+- v2.28 主页三修：用户随截图反馈「点设置却跳回主页、主页多一条加载提醒、主页加载慢」，并提供当天日志 `misatv-2026-12-19.log`。日志铁证：09:27:46 启动 → 09:27:53 首页完成（7 秒起 JVM），且 `首页缓存命中: 1904 条数据, 保存于 74141 秒前`。根因与修复：
+  - **点设置跳回主页**：`renderTab()` 首页 case 的 `await fetchHomeCached/fetchHome` 耗时数秒，期间用户切到设置页并同步渲染，旧 renderTab 从 await 恢复后仍 `paintHome()` 覆盖成主页。所有 await 后加 `currentTab/overlay/generation` 守卫，切走即放弃。
+  - **多条加载提醒**：删掉 `renderHome` 里常驻的 `.updating-row`「正在更新…」装饰行（保留真正 loading 态的横幅）。
+  - **加载慢**：`ensureDefaultSite()` 总给 `activeSiteKey` 赋值，使缓存分支条件 `cached?.list.length && !activeSiteKey` 永远为 false —— 缓存命中 1904 条却不用，每次冷启动重新起 JVM 抓 16 条。去掉 `!activeSiteKey`，命中缓存即本地秒开、后台静默刷新。
+  - CI run `50425932828` success；代码 commit `fcc3f7b6`。`npm run build` 通过。
+- Release v2.28：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.28
+- 全内置 MSI `MisaTV-Tauri-v2.28-full-offline-x64.msi` 181,174,431 B，SHA256 `f219ab2a82052e6d753f0889277b1f4c545501baa4c001fccb281d44a3ac390c`
+- 瘦包 MSI `MisaTV-Tauri-v2.28-thin-x64.msi` 6,762,496 B，SHA256 `b042483499bf105d351f26cbd8c0d643d5d3cd0d1421bc264902ef8e587b1ed9`
+- 便携 ZIP `MisaTV-Tauri-v2.28-portable.zip` 11,074,392 B，SHA256 `de95cc46cfbdcb8e0bc0274f4d4ea157e4db0717d09432cecdb4049daae36ee7`
+- MSI 头均 `d0cf11e0`，便携包头 `504b0304`。**待真机验证**：音量条拖动/滚轮/静音、键盘快捷键、播放图标随真实状态、循环按钮不再重播；点设置不再跳回主页、主页无多余提醒且秒开。
+
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
 用户要求按 4 张截图把主页、详情页、扫码弹窗、播放器控制栏按上游 1:1 还原，并指定新的猫耳女孩头像；随后要求「别的页面也改改，功能啥的都对齐」。
