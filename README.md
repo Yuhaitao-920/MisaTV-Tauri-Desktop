@@ -848,11 +848,21 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 坑：推送 `Cargo.lock`（127KB）时遇到 `WinError 10053` 网络抖动，未在远端留下半成品提交；给 Git Data API 调用加重试后一次成功。全内置 artifact 24 段并发下载 8 分钟，`testzip()` 通过。
 - 待真机验证：详情页屏蔽线路后播放自动换线、追剧中心可恢复；设置页改画质偏好后追剧中心同步；跨源续播 Toast 与落点合理。
 
+### 交付校验（v2.42，2026-12-19，离线下载真功能）
+
+- 静态审计发现 v2.39 承诺的「离线下载/媒体库」「手机协助」仍是空壳：播放器根本没有下载按钮，下载管理页文案却写着"在播放器底栏点下载按钮"；`downloadRecords` 从未被写入（只有清空），边播缓存写死「已缓存 0 B」；`syncSettings.lanToken` 只被读取、从未生成，本机地址是写死的占位符。
+- 上游契约：下载对齐 `video_download_manager.dart` / `video_download_record.dart`，状态 `queued/downloading/paused/cancelled/completed/failed`，失败码 `network/http/diskFull/unsupportedLive/other`，`.part` 临时文件 + HTTP Range 断点续传；手机协助对齐 `tv_assist`。
+- Rust 新增 `services/download.rs`：`download_start/pause/resume/cancel/remove/local_ip/open_dir` 七个命令，单流 Range 续传、进度经 `download-progress` 事件推送、文件只落在受控的 `app_data/downloads` 目录、拒绝 HLS/直播流（上游 `unsupportedLive`）。前端 `api.ts` 扩展 `DownloadRecord`（receivedBytes/totalBytes/progress/failureCode/path/headers）与下载 API，`main.ts` 全局监听进度：频繁事件只改内存 + 局部刷新下载页 DOM，终态才写盘，避免每分片写 state.json。
+- 播放器底栏新增「下载」按钮，同分集复用稳定 ASCII id（中文标题会被引擎压成 `_` 导致冲突，故按标题找已有任务复用 id）；下载管理页显示真实状态/进度/失败提示，支持暂停/继续/取消/删除/打开目录；手机协助可一键生成 6 位配对码并异步显示本机真实局域网 IP。
+- 详情页选集按上游 `detail_page.dart` 还原：①修复「点集数没反应」——原 `data-ep` 点击只选中高亮、不播放，必须再点顶部播放键；现改为点集数立即 `_playEpisode` 播放（对齐上游 `_EpisodeTile.onTap`）。②补上 50 集分段 chips（`1-50`/`51-100`/…，对齐上游 `_EpisodeGrid._pageSize=50` 与 `_RangeChip`），切段纯 UI、集数点击直播；切换线路重置到第 0 段。
+- 本地 `npm run build` 通过（`index-D6DCu7ei.js`）；Rust 本地 `cargo check` 因缺 `dlltool.exe`（getrandom 构建脚本，历史环境问题）未能完成，改用 `rustfmt --check` 校验语法 + CI 真编译。代码 commit `5e7062abd66c`（下载功能）+ 详情页选集修复提交。CI run `50503027404`（下载）/ 后续重跑。
+- 待真机验证：播放器点下载后下载页出现任务并跑进度、暂停后续传不重下、完成文件在下载目录可打开、HLS 线路点下载给出不支持提示、手机协助生成配对码与本机地址正确。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.41 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.41`，下载 `MisaTV-Tauri-v2.41-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.41-thin.msi` 或 `MisaTV-Tauri-v2.41-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.42 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.42`，下载 `MisaTV-Tauri-v2.42-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.42-thin.msi` 或 `MisaTV-Tauri-v2.42-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。

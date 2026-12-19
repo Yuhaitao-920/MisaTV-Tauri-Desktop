@@ -889,6 +889,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .detail-line-row.is-blocked .detail-line-chip { opacity: .45; text-decoration: line-through; }
 .detail-line-block { border: 1px solid var(--border); background: transparent; color: var(--text-faint); border-radius: 8px; padding: 3px 7px; font-size: 11px; cursor: pointer; }
 .detail-line-block:hover { color: var(--accent); border-color: var(--accent); }
+/* 选集分段 chips（对齐上游 _EpisodeGrid._RangeChip：1-50 / 51-100 / …） */
+#episode-ranges { margin-bottom: 12px; }
+#episode-ranges .chips { flex-wrap: wrap; overflow: visible; }
+.episode-range-chip { padding: 7px 14px; font-size: 12px; }
 /* 选集按钮显示完整文件名：横向拉伸、3 列、单行省略 */
 .episode-grid--names { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
 .episode--name {

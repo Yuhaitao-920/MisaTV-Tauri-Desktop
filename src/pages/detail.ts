@@ -11,6 +11,44 @@ export interface Episode {
   url: string;
 }
 
+/** 单页最多显示的集数（对齐上游 _EpisodeGrid._pageSize = 50）。 */
+const EPISODE_PAGE_SIZE = 50;
+
+/** 分段 chip 文案：1-50 / 51-100 / …（对齐上游 _RangeChip label）。 */
+export function episodeRangeLabel(page: number, total: number): string {
+  const start = page * EPISODE_PAGE_SIZE + 1;
+  const end = Math.min((page + 1) * EPISODE_PAGE_SIZE, total);
+  return `${start}-${end}`;
+}
+
+/** 集数分段总数（至少 1 段）。 */
+export function episodePageCount(total: number): number {
+  return total === 0 ? 1 : Math.ceil(total / EPISODE_PAGE_SIZE);
+}
+
+/** 渲染某一分页的集数按钮（对齐上游 _EpisodeTile，点击直接播放）。 */
+function episodeButtons(episodes: Episode[], page: number, activeIndex = 0): string {
+  const start = page * EPISODE_PAGE_SIZE;
+  const end = Math.min(start + EPISODE_PAGE_SIZE, episodes.length);
+  const slice: string[] = [];
+  for (let i = start; i < end; i++) {
+    const ep = episodes[i];
+    slice.push(
+      `<button class="episode episode--name ${i === activeIndex ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${escapeHtml(ep.name || `第 ${i + 1} 集`)}</button>`,
+    );
+  }
+  return slice.join('');
+}
+
+/** 渲染分段 chips（对齐上游 _RangeChip；>1 段才显示）。 */
+function rangeChips(total: number, activePage = 0): string {
+  const pages = episodePageCount(total);
+  if (pages <= 1) return '';
+  return `<div class="chips episode-ranges">${Array.from({ length: pages }, (_, p) =>
+    `<button class="chip episode-range-chip ${p === activePage ? 'is-active' : ''}" data-range="${p}">${episodeRangeLabel(p, total)}</button>`,
+  ).join('')}</div>`;
+}
+
 /**
  * 解析 TVBox play_url：$$$ 分线路、# 分集、第一个 $ 分集名与地址。
  * 对齐上游 MovieParser.parseEpisodes——不能按所有 '$' 切开，否则多线路和带
@@ -115,13 +153,9 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
           </div>`
             : ''
         }
+        <div id="episode-ranges">${rangeChips(episodes.length, 0)}</div>
         <div class="episode-grid episode-grid--names" id="episode-grid">
-          ${episodes
-            .map(
-              (ep, i) =>
-                `<button class="episode episode--name ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${escapeHtml(ep.name || `第 ${i + 1} 集`)}</button>`,
-            )
-            .join('')}
+          ${episodeButtons(episodes, 0, 0)}
         </div>
         <div class="detail-epname" id="detail-epname">${escapeHtml(episodes[0]?.name ?? '')}</div>
       </div>`
@@ -165,36 +199,50 @@ export function bindDetail(
   let lines = parseLines(vod);
   let lineIndex = firstUsableLine(lines, vod, blockedLines);
   let episodes = lines[lineIndex]?.episodes ?? [];
-  let selectedUrl = episodes[0]?.url ?? '';
+  let selectedIndex = 0;
+  let page = 0;
+  let selectedUrl = episodes[selectedIndex]?.url ?? '';
   const epGrid = root.querySelector<HTMLElement>('#episode-grid');
+  const epRanges = root.querySelector<HTMLElement>('#episode-ranges');
   const epName = root.querySelector<HTMLElement>('#detail-epname');
 
+  /**
+   * 渲染分段 + 当前分页集数，并绑定点击。
+   * 对齐上游 _EpisodeGrid：分段 chip 只切段；集数 tile 点击直接 _playEpisode。
+   */
   const renderEpisodes = () => {
     episodes = lines[lineIndex]?.episodes ?? [];
-    selectedUrl = episodes[0]?.url ?? '';
-    if (epGrid) {
-      epGrid.innerHTML = episodes
-        .map(
-          (ep, i) =>
-            `<button class="episode episode--name ${i === 0 ? 'is-active' : ''}" data-ep="${i}" data-url="${escapeHtml(ep.url)}" title="${escapeHtml(ep.name)}">${escapeHtml(ep.name || `第 ${i + 1} 集`)}</button>`,
-        )
-        .join('');
-      bindEpisodes();
-    }
-    if (epName) epName.textContent = episodes[0]?.name ?? '';
-  };
-
-  const bindEpisodes = () => {
-    epGrid?.querySelectorAll<HTMLButtonElement>('[data-ep]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        epGrid.querySelectorAll('[data-ep]').forEach((b) => b.classList.remove('is-active'));
-        btn.classList.add('is-active');
-        selectedUrl = btn.dataset.url ?? '';
-        if (epName) epName.textContent = btn.title;
+    if (page >= episodePageCount(episodes.length)) page = 0;
+    if (epRanges) {
+      epRanges.innerHTML = rangeChips(episodes.length, page);
+      epRanges.querySelectorAll<HTMLButtonElement>('[data-range]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          page = Number(btn.dataset.range ?? 0);
+          renderEpisodes();
+        });
       });
-    });
+    }
+    if (epGrid) {
+      epGrid.innerHTML = episodeButtons(episodes, page, selectedIndex);
+      epGrid.querySelectorAll<HTMLButtonElement>('[data-ep]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.ep ?? 0);
+          const ep = episodes[idx];
+          if (!ep) return;
+          selectedIndex = idx;
+          selectedUrl = ep.url;
+          epGrid.querySelectorAll('[data-ep]').forEach((b) => b.classList.remove('is-active'));
+          btn.classList.add('is-active');
+          if (epName) epName.textContent = ep.name;
+          // 对齐上游：点集数立即播放（不是先选中再点播放键）。
+          onPlay(ep.url);
+        });
+      });
+    }
+    if (epName) epName.textContent = episodes[selectedIndex]?.name ?? episodes[0]?.name ?? '';
   };
 
+  // 顶部「继续播放」：播放当前选中集（默认第 1 集）。
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   root.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((b) => b.addEventListener('click', onFavorite));
@@ -254,6 +302,8 @@ export function bindDetail(
         if (!line || blockedLines.includes(lineBlockKey(vod, line.name))) return;
         lineIndex = idx;
         episodes = lines[lineIndex]?.episodes ?? [];
+        selectedIndex = 0;
+        page = 0;
         selectedUrl = episodes[0]?.url ?? '';
         render(0);
       }));
@@ -262,6 +312,7 @@ export function bindDetail(
         const idx = Number(b.dataset.dlgEp ?? 0);
         const ep = lines[lineIndex]?.episodes[idx];
         if (!ep) return;
+        selectedIndex = idx;
         selectedUrl = ep.url;
         epGrid?.querySelectorAll('[data-ep]').forEach((x) => x.classList.remove('is-active'));
         if (epName) epName.textContent = ep.name;
@@ -288,10 +339,13 @@ export function bindDetail(
       root.querySelectorAll('[data-line]').forEach((b) => b.classList.remove('is-active'));
       btn.classList.add('is-active');
       lineIndex = idx;
+      page = 0;
+      selectedIndex = 0;
       renderEpisodes();
     });
   });
-  bindEpisodes();
+  // 初次绑定（renderDetail 已渲染第 0 段，这里补上事件）。
+  renderEpisodes();
 }
 
 /**
