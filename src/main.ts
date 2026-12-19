@@ -23,6 +23,7 @@ import {
   recordSearch,
   resolveParse,
   resolvePlay,
+  resolveLiveUrl,
   driveHint,
   hasDriveAccount,
   promptDriveLogin,
@@ -112,6 +113,13 @@ let currentTitle = '';
 let currentVod: Vod | null = null;
 let currentPlayUrl = '';
 let currentPlayHeaders: Record<string, string> = {};
+/** 已知直播频道索引（含 #EXTINF 的 UA/Referer），按 url 取回放统计时补 header。
+ *  直播频道经多条链路（live 页 / live-player 页 / 频道选择弹窗）进入播放，
+ *  统一在这里登记，避免沿每层 hander 透传 channel 对象。 */
+const liveChannelIndex = new Map<string, { ua?: string; referer?: string; origin?: string }>();
+function rememberLiveChannels(channels: Array<{ url: string; ua?: string; referer?: string; origin?: string }>): void {
+  for (const c of channels) if (c?.url) liveChannelIndex.set(c.url, c);
+}
 /** 进入播放器前的原始选集地址：看门狗换源重取时必须用它重新 resolve_play，
  *  currentPlayUrl 是已解析出的 /chunk 代理地址，不能当成源地址再解析。 */
 let currentPlaySourceUrl = '';
@@ -672,8 +680,27 @@ function applyAccent() {
   root.style.setProperty('--accent-strong', p.strong);
 }
 
+/** 统一解析当前应生效的主题（对齐上游 AppState.themeMode）。
+ *  优先级：settings.themeMode（system/light/dark） > 旧 state.theme > system。
+ *  "跟随系统"按 prefers-color-scheme 实时判定；CSS 默认（无 light 标记）即深色。 */
+function resolveThemeMode(): 'light' | 'dark' {
+  const mode = store.state?.settings?.themeMode ?? store.state?.theme ?? 'system';
+  if (mode === 'light') return 'light';
+  if (mode === 'dark') return 'dark';
+  // system：跟随系统外观。
+  try {
+    return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+function applyTheme(): void {
+  document.documentElement.dataset.theme = resolveThemeMode();
+}
+
 function render() {
-  document.documentElement.dataset.theme = store.state?.theme ?? 'light';
+  applyTheme();
   document.documentElement.dataset.view = viewMode;
   applyAccent();
   app.innerHTML = shell();
@@ -1293,12 +1320,18 @@ async function renderTab() {
           ),
         onPlay: (title, url, channels) => {
           // 对齐上游 open_player.dart：直播走独立的 LivePlayerPage（频道列表 + 节目单）。
+          const list = channels?.length ? channels : store.state?.liveChannels ?? [];
+          rememberLiveChannels(list);
           openSecondary({
             kind: 'live-player',
-            ctx: { title, url, channels: channels?.length ? channels : store.state?.liveChannels ?? [] },
+            ctx: { title, url, channels: list },
           });
         },
-        onFetch: (url) => fetchLiveSubscription(url),
+        onFetch: async (url) => {
+          const list = await fetchLiveSubscription(url);
+          rememberLiveChannels(list);
+          return list;
+        },
         onRefresh: () => void renderTab(),
         onExport: () => showToast('直播线路导出请使用设置中的备份导出'),
       }, store.state);
@@ -1351,7 +1384,7 @@ async function renderTab() {
         usableCount: siteConfigs.filter((s) => s.enabled !== false).length,
         refreshedAt: settingsRefreshAt,
       }] : [];
-      host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'light', viewMode, {
+      host.innerHTML = imShell(renderSettings(store.state?.settings, resolveThemeMode(), viewMode, {
         page: settingsPage,
         siteCount: siteConfigs.length,
         usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
@@ -1381,8 +1414,12 @@ async function renderTab() {
         onImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
         onViewMode: () => setViewMode(viewMode === 'phone' ? 'immersive' : 'phone'),
         onTheme: async () => {
-          const current = store.state?.theme ?? 'light';
-          await store.patch({ theme: current === 'dark' ? 'light' : 'dark' });
+          // 关于页主题快捷开关：按当前生效主题取反，并同步 settings.themeMode，
+          // 避免 render() 用旧 themeMode 覆盖回原主题。
+          const next = resolveThemeMode() === 'dark' ? 'light' : 'dark';
+          const prev = store.state?.settings ?? ({} as AppSettings);
+          await store.patch({ theme: next, settings: { ...prev, themeMode: next } as AppSettings });
+          applyTheme();
           void renderTab();
         },
         onBackupExport: async () => {
@@ -1462,11 +1499,9 @@ async function renderTab() {
               else patch.themeMode = 'system';
             }
             await store.patch({ settings: patch as AppSettings });
-            // 主题模式 → 落地到 dataset.theme（system 按浅色桌面默认）
-            if (key === 'themeMode') {
-              const mode = String(value);
-              document.documentElement.dataset.theme = mode === 'dark' ? 'dark' : 'light';
-            }
+            // 主题模式 → 统一经 applyTheme 落地（system 跟随系统外观）。
+            // 不能只写 dataset.theme：切页面时 render() 会重算并覆盖。
+            if (key === 'themeMode') applyTheme();
             if (key === 'accentIndex') applyAccent();
           }
           void renderTab();
@@ -1688,13 +1723,63 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
   void renderTab();
 }
 
+/** 直播频道专用播放入口（对齐上游 live_player_page._open）。
+ *  关键点：聚合源（live.php 等）必须用频道 UA 跟随 302 取真实 m3u8，
+ *  并把 UA 传给 mpv。绝不能走 enterPlayer 的蜘蛛 resolve（直播没有站点 key）。 */
+async function enterLivePlayer(
+  title: string,
+  url: string,
+  ua = '',
+  referer = '',
+  origin = '',
+) {
+  if (enteringPlayer.has(url)) return;
+  enteringPlayer.add(url);
+  try {
+    // 跟随 302 取最终流地址（在用户本机解析，签名 IP 才有效）。
+    let playUrl = url;
+    try {
+      const resolved = await resolveLiveUrl(url, ua, referer, origin);
+      if (resolved) playUrl = resolved;
+    } catch (e) {
+      console.warn('[Live] 解析最终地址失败，回退原地址', e);
+    }
+    const headers: Record<string, string> = {};
+    if (ua.trim()) headers['User-Agent'] = ua.trim();
+    if (referer.trim()) headers['Referer'] = referer.trim();
+    if (origin.trim()) headers['Origin'] = origin.trim();
+
+    currentTitle = title;
+    currentPlaySourceUrl = url;
+    currentPlayUrl = playUrl;
+    currentPlayHeaders = headers;
+    currentVod = null;
+    currentEpisodes = [];
+    pendingResumeAt = 0;
+    if (overlay !== 'player') pushHistory();
+    overlay = 'player';
+    void renderTab();
+  } finally {
+    enteringPlayer.delete(url);
+  }
+}
+
+/** 按 url 在已知频道里找带 UA 的频道对象（liveChannels / 当前订阅）。 */
+function findLiveChannel(url: string): { ua?: string; referer?: string; origin?: string } | undefined {
+  const persisted = store.state?.liveChannels ?? [];
+  if (persisted.length) rememberLiveChannels(persisted);
+  return liveChannelIndex.get(url)
+    ?? persisted.find((c) => c.url === url);
+}
+
 /** 远程 .m3u/.txt 是聚合频道列表，不能整份丢给 mpv（会逐条 loadFile 全失败）。
  *  对齐上游 live_service：先抓取解析成频道，弹窗让用户选具体流。 */
 async function playLiveChannel(title: string, url: string) {
   const lower = url.trim().toLowerCase().split('?')[0];
   const isList = (lower.endsWith('.m3u') || lower.endsWith('.txt')) && !lower.endsWith('.m3u8');
   if (!isList) {
-    await enterPlayer(title, url);
+    const ch = findLiveChannel(url);
+    await enterLivePlayer(title, url, ch?.ua, ch?.referer, ch?.origin);
     return;
   }
   try {
@@ -1710,7 +1795,7 @@ async function playLiveChannel(title: string, url: string) {
 }
 
 /** 展开后的频道选择弹窗：对齐上游 live_player_page 的频道列表。 */
-function showLiveChannelPicker(title: string, channels: Array<{ name: string; url: string; group?: string | null }>) {
+function showLiveChannelPicker(title: string, channels: Array<{ name: string; url: string; group?: string | null; ua?: string; referer?: string; origin?: string }>) {
   const el = document.createElement('div');
   el.className = 'overlay';
   el.innerHTML = `<div class="dialog dialog--wide">
@@ -1730,8 +1815,9 @@ function showLiveChannelPicker(title: string, channels: Array<{ name: string; ur
     b.addEventListener('click', () => {
       const u = b.dataset.liveCh ?? '';
       const name = b.dataset.liveName ?? '';
+      const ch = channels.find((c) => c.url === u);
       el.remove();
-      void enterPlayer(name, u);
+      void enterLivePlayer(name, u, ch?.ua, ch?.referer, ch?.origin);
     }),
   );
 }
@@ -1861,4 +1947,12 @@ await store.init();
 await applySafeArea();
 bindDragHandles();
 render();
+// "跟随系统"：系统外观变化时若当前是 system 模式则实时重算主题。
+try {
+  window.matchMedia?.('(prefers-color-scheme: light)')?.addEventListener?.('change', () => {
+    if ((store.state?.settings?.themeMode ?? store.state?.theme ?? 'system') === 'system') {
+      applyTheme();
+    }
+  });
+} catch { /* 老 WebView 不支持 addEventListener 时忽略 */ }
 void bindRuntimeDownloadProgress();

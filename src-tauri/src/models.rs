@@ -477,6 +477,16 @@ pub struct LiveChannel {
     pub url: String,
     #[serde(default)]
     pub group: Option<String>,
+    /// 频道专属 UA（来自 #EXTINF 的 http-user-agent，如 AptvPlayer-UA）。
+    /// 直播聚合源 live.php 必须用此 UA 请求才会 302 到真实 m3u8。
+    #[serde(default)]
+    pub ua: String,
+    /// 频道专属 Referer（来自 http-referer）。
+    #[serde(default)]
+    pub referer: String,
+    /// 频道专属 Origin（来自 http-origin）。
+    #[serde(default)]
+    pub origin: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

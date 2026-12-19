@@ -1013,6 +1013,23 @@ pub async fn fetch_live_subscription(
     services::live::fetch_subscription(&url).await
 }
 
+/// 播放前解析直播频道最终地址（跟随 302 到真实 m3u8），对齐上游 _resolveFinalUrl。
+#[tauri::command]
+pub async fn resolve_live_url(
+    url: String,
+    ua: Option<String>,
+    referer: Option<String>,
+    origin: Option<String>,
+) -> String {
+    services::live::resolve_live_url(
+        &url,
+        ua.as_deref().unwrap_or(""),
+        referer.as_deref().unwrap_or(""),
+        origin.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn sync_create(
     state: State<'_, services::sync::SyncState>,

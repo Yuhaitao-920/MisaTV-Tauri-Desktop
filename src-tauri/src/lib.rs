@@ -93,6 +93,7 @@ pub fn run() {
             commands::import_backup,
             commands::import_live,
             commands::fetch_live_subscription,
+            commands::resolve_live_url,
             commands::netdisk_qr,
             commands::netdisk_poll,
             commands::netdisk_providers,

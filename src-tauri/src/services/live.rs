@@ -29,6 +29,97 @@ pub async fn fetch_subscription(url: &str) -> Result<Vec<LiveChannel>, String> {
     Ok(parse_subscription(&text))
 }
 
+/// 播放前解析直播频道的最终地址（对齐上游 live_player_page._resolveFinalUrl）。
+///
+/// 聚合源如 `live.php?id=CCTV1` 本身不是流，必须用频道 UA 请求才会 302 到真实
+/// m3u8；播放器按原始 URL 后缀判断容器类型会当成渐进式文件而报打开失败。
+/// 逐跳手动跟随 Location（最多 3 跳），每一跳都带频道 UA/Referer/Origin，
+/// 让 migu 之类按出口 IP 签名的 CDN 在**用户本机**拿到有效地址。
+/// 任何异常都静默回退原地址，不改变原有播放路径。
+pub async fn resolve_live_url(
+    url: &str,
+    ua: &str,
+    referer: &str,
+    origin: &str,
+) -> String {
+    let parsed = match reqwest::Url::parse(url) {
+        Ok(u) => u,
+        Err(_) => return url.to_string(),
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return url.to_string();
+    }
+    // 已知流媒体后缀：直接交给播放器，无需取址。
+    const KNOWN: &[&str] = &[
+        ".m3u8", ".m3u", ".mpd", ".flv", ".ts", ".mp4", ".mkv", ".avi",
+        ".mov", ".m4a", ".mp3", ".aac", ".ism",
+    ];
+    let path = parsed.path().to_ascii_lowercase();
+    if KNOWN.iter().any(|ext| path.ends_with(ext)) {
+        return url.to_string();
+    }
+
+    let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+    let ua = if ua.trim().is_empty() { default_ua } else { ua.trim() };
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return url.to_string(),
+    };
+
+    let mut current = parsed;
+    for _ in 0..3 {
+        let mut req = client.get(current.clone()).header("User-Agent", ua);
+        if !referer.trim().is_empty() {
+            req = req.header("Referer", referer.trim());
+        }
+        if !origin.trim().is_empty() {
+            req = req.header("Origin", origin.trim());
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(_) => break,
+        };
+        let status = resp.status();
+        let location = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_string());
+        // 只有 3xx 且带 Location 才继续；2xx/4xx/5xx 一律停。
+        if !(status.is_redirection()) {
+            break;
+        }
+        let location = match location {
+            Some(l) if !l.is_empty() => l,
+            _ => break,
+        };
+        let next = match reqwest::Url::parse(&location) {
+            Ok(u) => u,
+            Err(_) => match current.join(&location) {
+                Ok(u) => u,
+                Err(_) => break,
+            },
+        };
+        if next == current {
+            break;
+        }
+        current = next;
+        let p = current.path().to_ascii_lowercase();
+        if KNOWN.iter().any(|ext| p.ends_with(ext)) {
+            break;
+        }
+    }
+    let result = current.to_string();
+    if result != url {
+        log::info!("[Live] 直播重定向取址 {} -> {}", url, result);
+    }
+    result
+}
+
 /// 从 M3U #EXTINF 属性串中提取形如 key="value" 的属性值（如 group-title="央视IPV4"）。
 fn extract_attr(attrs: &str, key: &str) -> Option<String> {
     let needle = format!("{}=\"", key);
@@ -44,6 +135,9 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     let mut channels = Vec::new();
     let mut pending_name: Option<String> = None;
     let mut pending_group: Option<String> = None;
+    let mut pending_ua: Option<String> = None;
+    let mut pending_referer: Option<String> = None;
+    let mut pending_origin: Option<String> = None;
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -59,6 +153,12 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
                     pending_group = Some(gt);
                 }
             }
+            // 关键：APTV / Kimentanm 频道在 #EXTINF 里带 http-user-agent / http-referer /
+            // http-origin。live.php 这类聚合地址必须用频道 UA 请求才 302 到真实 m3u8，
+            // 否则播放器拿到 404。上游 live_player_page 用这些属性拼 httpHeaders。
+            pending_ua = extract_attr(name, "http-user-agent");
+            pending_referer = extract_attr(name, "http-referer");
+            pending_origin = extract_attr(name, "http-origin");
             continue;
         }
         if let Some(group) = line.strip_prefix("#EXTGRP:") {
@@ -83,7 +183,26 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
             name,
             url,
             group: pending_group.take(),
+            ua: pending_ua.take().unwrap_or_default(),
+            referer: pending_referer.take().unwrap_or_default(),
+            origin: pending_origin.take().unwrap_or_default(),
         });
     }
     channels
+}
+
+#[cfg(test)]
+mod tests_live_ua {
+    use super::*;
+    #[test]
+    fn parses_extinf_ua_referer() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 tvg-id=\"CCTV1\" http-user-agent=\"AptvPlayer-UA\" group-title=\"央视IPV4\",CCTV1\nhttp://101.35.240.114:88/live.php?id=CCTV1\n#EXTINF:-1 http-user-agent=\"iPhone\" http-referer=\"https://aptv.app/\" group-title=\"央视\",CCTV16\nhttp://101.35.240.114:88/live.php?id=CCTV16\n";
+        let ch = parse_subscription(m3u);
+        assert_eq!(ch.len(), 2);
+        assert_eq!(ch[0].name, "CCTV1");
+        assert_eq!(ch[0].ua, "AptvPlayer-UA");
+        assert_eq!(ch[0].group.as_deref(), Some("央视IPV4"));
+        assert_eq!(ch[1].ua, "iPhone");
+        assert_eq!(ch[1].referer, "https://aptv.app/");
+    }
 }

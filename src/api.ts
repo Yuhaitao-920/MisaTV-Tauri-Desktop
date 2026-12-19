@@ -35,6 +35,12 @@ export interface LiveChannel {
   name: string;
   url: string;
   group?: string | null;
+  /** #EXTINF http-user-agent，聚合源 live.php 需此 UA 才 302 到真实流 */
+  ua?: string;
+  /** #EXTINF http-referer */
+  referer?: string;
+  /** #EXTINF http-origin */
+  origin?: string;
 }
 
 export interface VodCategory {
@@ -572,6 +578,16 @@ export async function importLive(text: string): Promise<number> {
 /** 抓取远程直播订阅（.m3u/.txt 聚合列表）并解析成频道，对齐上游 live_service.fetch。 */
 export async function fetchLiveSubscription(url: string): Promise<LiveChannel[]> {
   return invoke<LiveChannel[]>('fetch_live_subscription', { url });
+}
+
+/** 播放前跟随 302 取直播频道最终地址（对齐上游 _resolveFinalUrl）。 */
+export async function resolveLiveUrl(
+  url: string,
+  ua = '',
+  referer = '',
+  origin = '',
+): Promise<string> {
+  return invoke<string>('resolve_live_url', { url, ua, referer, origin });
 }
 
 export async function toggleFavorite(vod: Vod): Promise<boolean> {

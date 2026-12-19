@@ -104,6 +104,9 @@ pub fn parse_lives(text: &str) -> Vec<crate::models::LiveChannel> {
                 name,
                 url,
                 group: Some(as_string(item.get("group")).unwrap_or_default()),
+                ua: as_string(item.get("ua")).unwrap_or_default(),
+                referer: as_string(item.get("referer")).unwrap_or_default(),
+                origin: as_string(item.get("origin")).unwrap_or_default(),
             })
         })
         .collect()
