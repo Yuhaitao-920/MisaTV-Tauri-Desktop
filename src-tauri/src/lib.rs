@@ -3,6 +3,7 @@ mod models;
 mod services;
 mod state;
 
+use std::fs;
 use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -23,6 +24,23 @@ pub fn run() {
             let dir = app.path().app_data_dir().expect("app data dir unavailable");
             services::app_log::init(&dir.join("logs"));
             log::info!("MisaTV-Rust 启动, 数据目录: {}", dir.display());
+
+            // 版本升级后清除 WebView2 缓存：覆盖安装时 WebView2 会复用旧的资源缓存，
+            // 导致前端 JS/CSS 仍是上一版（表现为"关于页显示新版本号、界面却是旧布局"）。
+            // 用标记文件记录上次启动的版本，只有版本变化时才清一次，不影响正常使用。
+            let ver = env!("CARGO_PKG_VERSION");
+            let ver_marker = dir.join("webview-cache-version");
+            let prev_ver = fs::read_to_string(&ver_marker).ok().unwrap_or_default();
+            if prev_ver.trim() != ver {
+                log::info!("检测到版本变化 {} -> {}，清除 WebView 缓存", prev_ver.trim(), ver);
+                for (_label, window) in app.webview_windows() {
+                    match window.clear_all_browsing_data() {
+                        Ok(_) => log::info!("WebView 缓存已清除: {}", window.label()),
+                        Err(e) => log::warn!("WebView 缓存清除失败 {}: {}", window.label(), e),
+                    }
+                }
+                let _ = fs::write(&ver_marker, ver);
+            }
             app.manage(state::StateStore::load(dir.join("state.json")));
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
