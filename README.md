@@ -89,7 +89,7 @@
 
 | v2.33 | `82a93cc` | 尝试修复「装了新版却显示旧布局」，当作 WebView 缓存问题处理：版本号 `0.1.0`→`2.33.0` + 版本变化时清一次 WebView 缓存。**事后证明此判断错误**——日志确认缓存清理成功、exe 内嵌新 JS/CSS、关于页显示 v2.33，但外观页仍居中。真正根因见 v2.34。 |
 | v2.34 | `0ec4d64` | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
-| v2.37 | `待推送` | **补齐「站点收藏夹」，对齐上游截图**：上游设置页「内容订阅」第一项是「站点收藏夹」，此前缺失。①设置页站点行新增 ♡ 收藏按钮（本机 localStorage 持久化 `misatv.favoriteSites`，隐私模式退化为内存）；②「订阅配置」区加「站点收藏夹」入口，弹窗列出已收藏站点，点选立即切换为当前站点（清首页分类缓存 + 刷新）；③CSS：未收藏 ♡ 淡化、已收藏高亮红心。版本号 2.36→2.37。 |
+| v2.37 | `e97fd2e` | **补齐「站点收藏夹」，对齐上游截图**：上游设置页「内容订阅」第一项是「站点收藏夹」，此前缺失。①设置页站点行新增 ♡ 收藏按钮（本机 localStorage 持久化 `misatv.favoriteSites`，隐私模式退化为内存）；②「订阅配置」区加「站点收藏夹」入口，弹窗列出已收藏站点，点选立即切换为当前站点（清首页分类缓存 + 刷新）；③CSS：未收藏 ♡ 淡化、已收藏高亮红心。版本号 2.36→2.37。 |
 | v2.36 | `3b4c42f` | **直播专用控制栏对齐截图 + 点 CCTV 即播**：①`player.ts` 新增直播模式（`ctx.live`），不再复用点播控制栏——顶栏「返回 · CCTV1 · 源1·订阅源(+EPG) + 置顶/画中画/N条线路/电源」，底栏「播放/音量/换台 + 详情/诊断/刷新/全屏」，无进度条（对齐上游 `live_player_page.dart` 与用户截图）；②换台/线路两级菜单（分组+频道网格）、详情悬浮层（频道/线路/订阅源/EPG）、诊断面板（播放状态/请求头/最终地址）；③↑↓ 换台、Enter 全屏；④新增 Rust `window_set_always_on_top` / `window_toggle_pip` 命令；⑤直播页点频道**直接进播放器**（原要经过「开始播放」中间页），对齐上游 `openLivePlayer`；⑥全页面审计确认无同类居中冲突；版本号 2.35→2.36。 |
 | v2.35 | `0c189dc` | **修复直播播放不了 + 主题模式切换不生效**。直播根因（据 `misatv-2026-12-19.log` 铁证）：mpv 请求 `http://101.35.240.114:88/live.php?id=CCTV1` 时 `headers=0` → curl HTTP 404；实测该地址必须用订阅 `#EXTINF` 里的 `http-user-agent="AptvPlayer-UA"` 请求才 302 到真实 m3u8，而旧 `parse_subscription` 丢弃 UA。修复：①后端 `LiveChannel` 加 `ua/referer/origin` 字段，`parse_subscription` 解析 `http-user-agent/http-referer/http-origin`；②新增 `resolve_live_url` 命令，逐跳跟随 302（每跳带频道 UA，对齐上游 `_resolveFinalUrl`），在用户本机解析使 CDN 签名 IP 有效；③前端 `enterLivePlayer` 先 resolve 再带 UA/Referer 进 mpv，绕开蜘蛛 resolvePlay；④加 Rust 单测验证 UA 解析通过。主题根因：`render()` 读 `store.state.theme`，而设置写 `settings.themeMode`，切页面被覆盖回旧主题；且「跟随系统」从未实现（`system` 被当浅色）。修复：新增 `resolveThemeMode()`/`applyTheme()` 统一解析（system 按 `prefers-color-scheme`），加 `matchMedia` change 监听，切换后经 applyTheme 落地；关于页主题开关同步 themeMode。另：全局审计 + Edge 实渲染复核所有页面，确认居中冲突仅设置页 4 处（已修），其余页面无同类问题；三种主题下外观页均左对齐。版本号 v2.34→v2.35。 |
 
@@ -787,6 +787,15 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - **修复**（不动 mpv 播放核心）：`player.ts` 加 `ctx.live` 分支——顶栏「返回 + 频道名 + 线路·订阅源(+EPG) + 置顶/画中画/N条线路/电源」，底栏「播放/暂停 + 音量 + 换台 + 详情/诊断/刷新/全屏」，直播无进度轴；换台/线路用两级分组+频道网格（复用直播页 `.live-*` 样式），详情/诊断面板接真实状态；↑↓ 换台、Enter 全屏；新增 `window_set_always_on_top` / `window_toggle_pip` 命令。`main.ts` 的 `enterLivePlayer` 构建 `LivePlayerInfo` 并接换台/线路/刷新回调；直播页 `onPlay` 直接调 `enterLivePlayer`，去掉中间页。全页面审计（home/search/live/detail/library/player/settings/features/immersive/secondary）确认无同类居中冲突。
 - **可视化验证**：Edge 无头实渲染直播控制栏，顶栏 ← CCTV1 / 源1·Kimentanm + 置顶/画中画/2条线路/电源、底栏 ▶ 🔊 换台 + 详情/诊断/刷新/全屏，与用户截图一致（文字标签已放开 `.icon-btn` 36px 固定宽度限制）。
 - 本地 `npm run build` + `cargo check --offline` 通过。本地提交 `a4f027c`，远端经 Git Data API 影子提交 `3b4c42f`。
+
+### 交付校验（v2.37，2026-12-19，站点收藏夹）
+
+- 用户诉求：设置页「内容订阅」按上游截图补齐第一项「站点收藏夹」；此前缺失。
+- 根因：上游 `settings_page.dart` 的订阅配置首项是「站点收藏夹」（`showSiteFavorites`），本地从未实现站点收藏概念（无状态、无入口、无对话框）。
+- 修复（不动 mpv 播放核心）：`settings.ts` 订阅配置区加「站点收藏夹」入口 + 站点行加 ♡ 收藏按钮；`main.ts` 新增 `favoriteSiteKeys/isFavoriteSite/toggleFavoriteSite/openSiteFavoritesDialog`（localStorage `misatv.favoriteSites` 持久化，隐私模式退化为内存），收藏夹弹窗列出已收藏站点、点选立即切换当前站点并清首页分类缓存；`styles.css` 未收藏 ♡ 淡化、已收藏高亮红心。Edge 无头实渲染确认「站点收藏夹」为订阅配置首项、♡ 状态正确。
+- 构建：CI run `50471940484` success；构建日志确认 `index-1DRZCnfK.js`（含收藏夹代码）、`misatv-rust v2.37.0`；本地提交 `e732d0f`，远端影子提交 `e97fd2e`。
+- 三包（本地实测 SHA256）：全内置 MSI `181,215,393 B` / `05562eabfe195c41322f9961c278e5c2b6ad733d1d7049d901819ff8eed1850a`；瘦包 MSI `6,828,032 B` / `f29b499b5f46ffb0c72ccace10b24e650ebb94dd0d4bbca0adb53e5210052f82`；便携 ZIP `11,182,139 B` / `e08137ed046216f4b90255969e00d973e0f671eab7aaf57a47ff5040caafec93`。MSI 头 `d0cf11e0`、便携包头 `504b0304`；全内置 zip 15 段 Range 下载合并后 `testzip()` 通过。
+- Release：`https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.37`。待真机验证：收藏站点后重启仍在、点收藏夹切换生效、直播专用控制栏与点 CCTV 即播正常。
 
 ### 另一台电脑如何更新
 
