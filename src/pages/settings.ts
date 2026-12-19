@@ -1,18 +1,27 @@
 /**
- * 设置页：1:1 对齐上游 lib/ui/pages/settings_page.dart
- * - 安卓端使用 Material 顶部 Tab（下划线指示器，可横向滚动），不是玻璃胶囊。
- * - 四个分页：内容与订阅 / 播放与外观 / 网盘与数据 / 安全与关于。
- * - 每个分页用可折叠 Section（订阅配置 / 站点 / 播放 / 外观 / 网盘 / 数据 / 安全）。
+ * 设置页：1:1 对齐上游 lib/ui/pages/settings_page.dart（Windows 桌面端）。
+ * - 四个分页：内容与订阅 / 播放与外观 / 网盘与数据 / 关于。
+ * - 「内容与订阅」「播放与外观」按用户截图逐项 1:1，含二级展开态控件。
+ * - 所有控件实时保存；二级页面交给 main.ts 的 onFeature/onSetting 承载。
  */
-import type { AppSettings } from '../api';
+import type { AppSettings, SiteConfig, LiveChannel, SourceHealth } from '../api';
 import { defaultSettings, openExternal } from '../api';
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.29';
+const APP_VERSION = 'v2.30';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
+
+export interface SubscriptionInfo {
+  name: string;
+  url: string;
+  siteCount: number;
+  liveCount: number;
+  usableCount: number;
+  refreshedAt: string;
+}
 
 export interface SettingsHandlers {
   onImport?: () => void;
@@ -30,36 +39,60 @@ export interface SettingsHandlers {
   onFeature?: (feature: string) => void;
   siteCount?: number;
   usableSiteCount?: number;
-  /** 摘要数据：与上游各 _Summary 组件一一对应（截图 1:1） */
-  profileName?: string;          // 当前订阅配置名
+  /** 摘要数据 */
+  profileName?: string;
   profileLazy?: boolean;
-  profilePointCount?: number;    // 点播条数
-  activeSiteName?: string;       // 当前站点显示名
-  activeSiteKind?: string;       // 站点类型徽标（JAR / CMS）
-  activeLiveName?: string;       // 当前直播源
+  profilePointCount?: number;
+  activeSiteName?: string;
+  activeSiteKind?: string;
+  activeLiveName?: string;
   liveCount?: number;
   kazumiCount?: number;
-  auditCount?: number;           // 可用源数（源审计 trailing）
-  coolingCount?: number;         // 冷却中源数
+  auditCount?: number;
+  coolingCount?: number;
   historyCount?: number;
   favoriteCount?: number;
   searchCount?: number;
-  netdiskSummary?: string;       // 已登录网盘摘要
+  netdiskSummary?: string;
   webdavCount?: number;
-  bossKeyLabel?: string;         // 老板键状态
+  bossKeyLabel?: string;
   appVersion?: string;
-  /** 当前分页，由 main.ts 保存/恢复 */
+  theme?: string;
+  /** 明细数据（用于二级展开态，对齐截图） */
+  subscriptions?: SubscriptionInfo[];
+  sites?: SiteConfig[];
+  liveChannels?: LiveChannel[];
+  sourceHealth?: SourceHealth[];
+  currentPage?: SettingsPageKey;
   page?: SettingsPageKey;
   onPage?: (page: SettingsPageKey) => void;
+  /** 订阅/站点/直播源明细操作 */
+  onRefreshSubscription?: (url: string) => void;
+  onEditSubscription?: (url: string) => void;
+  onDeleteSubscription?: (url: string) => void;
+  onToggleSite?: (key: string) => void;
+  onDeleteSite?: (key: string) => void;
+  onEditSite?: (key: string) => void;
+  onDeleteLive?: (url: string) => void;
+  onEditLive?: (url: string) => void;
+  onAudit?: () => void;
+  onRememberWindowSize?: () => void;
+  onClearCache?: () => void;
+  onPickPlayer?: () => void;
+  onPickMagnetDir?: () => void;
+  onDownloadMpvExt?: () => void;
 }
 
 const PAGES: Array<{ key: SettingsPageKey; label: string; icon: string }> = [
-  { key: 'content', label: '内容订阅', icon: 'library' },
+  { key: 'content', label: '内容与订阅', icon: 'library' },
   { key: 'play', label: '播放与外观', icon: 'play' },
   { key: 'drive', label: '网盘与数据', icon: 'cloud' },
-  { key: 'safety', label: '安全与关于', icon: 'shield' },
+  { key: 'safety', label: '关于', icon: 'info' },
 ];
 
+const ico = (name: string) => icons[name as keyof typeof icons] ?? icons.settings;
+
+/** 开关行：label + hint 副标题 + switch（对齐截图：标题下一行灰色说明）。 */
 function toggleRow(key: keyof AppSettings, label: string, on: boolean, hint = ''): string {
   return `
     <div class="setting-item setting-item--toggle" data-setting="${key}" data-type="bool">
@@ -68,6 +101,7 @@ function toggleRow(key: keyof AppSettings, label: string, on: boolean, hint = ''
     </div>`;
 }
 
+/** 取值行：label + hint + 右侧值 ›。 */
 function valueRow(key: keyof AppSettings, label: string, value: string, hint = ''): string {
   return `
     <div class="setting-item" data-setting="${key}" data-type="value">
@@ -76,6 +110,7 @@ function valueRow(key: keyof AppSettings, label: string, value: string, hint = '
     </div>`;
 }
 
+/** 操作行：label + hint + 右侧自定义值（默认 ›）。 */
 function actionRow(action: string, label: string, value = '', hint = ''): string {
   return `
     <div class="setting-item" data-action="${action}">
@@ -84,13 +119,38 @@ function actionRow(action: string, label: string, value = '', hint = ''): string
     </div>`;
 }
 
-/** 可折叠 Section：标题行点击展开/收起，对齐上游 _Section。
- *  截图 1:1：图标 + 标题 + 右侧(trailing + ⌄)，标题下一行灰色 summary。 */
+/** 分段选择器（对齐截图：一组胶囊按钮，选中态浅绿底）。 */
+function segmentRow(key: keyof AppSettings, label: string, options: string[], current: string, hint = ''): string {
+  return `
+    <div class="setting-item setting-item--stack" data-setting="${key}" data-type="segment">
+      <span class="setting-item__label">${label}${hint ? `<small>${hint}</small>` : ''}</span>
+      <div class="seg-group">
+        ${options.map((o) => `<button class="seg-btn ${o === current ? 'is-active' : ''}" data-seg-value="${o}">${o}</button>`).join('')}
+      </div>
+    </div>`;
+}
+
+/** 主题色圆点（对齐截图：5 个彩色圆点，选中带勾）。 */
+function colorRow(current: number): string {
+  const palette = [
+    { c: '#6b9b6b', n: '松绿' }, { c: '#5b8ec8', n: '湖蓝' }, { c: '#d9915f', n: '暖橙' },
+    { c: '#a984c9', n: '藕紫' }, { c: '#d06f7a', n: '绯红' },
+  ];
+  return `
+    <div class="setting-item setting-item--stack" data-setting="accentIndex" data-type="color">
+      <span class="setting-item__label">主题色</span>
+      <div class="color-dots">
+        ${palette.map((p, i) => `<button class="color-dot ${i === current ? 'is-active' : ''}" data-color-index="${i}" style="--dot:${p.c}" title="${p.n}">${i === current ? icons.check : ''}</button>`).join('')}
+      </div>
+    </div>`;
+}
+
+/** 可折叠 Section：标题行点击展开/收起，对齐上游 _Section。 */
 function section(title: string, icon: string, trailing: string, body: string, open = false, summary = ''): string {
   return `
     <section class="set-section ${open ? 'is-open' : ''}">
       <button class="set-section__head" data-section-toggle>
-        <span class="set-section__icon">${icons[icon as keyof typeof icons] ?? icons.settings}</span>
+        <span class="set-section__icon">${ico(icon)}</span>
         <span class="set-section__text">
           <span class="set-section__title">${title}</span>
           ${summary ? `<span class="set-section__summary">${summary}</span>` : ''}
@@ -103,33 +163,55 @@ function section(title: string, icon: string, trailing: string, body: string, op
 }
 
 /** 二级跳转行（截图网盘账户 / WebDAV：标题 + 副标题 + ›）。 */
-function navRow(action: string, label: string, hint: string): string {
+function navRow(action: string, label: string, hint: string, value = ''): string {
   return `
     <div class="set-nav-row" data-action="${action}">
       <span class="set-nav-row__text"><span class="set-nav-row__label">${label}</span><span class="set-nav-row__hint">${hint}</span></span>
+      <span class="set-nav-row__value">${value}</span>
       <span class="set-nav-row__arrow">›</span>
+    </div>`;
+}
+
+/** 运行时组件行：状态徽标（下载 / 绿色就绪 / 已就绪）。 */
+function runtimeRow(label: string, status: 'download' | 'ready' | 'installed' | 'none', hint: string, action = ''): string {
+  const badge = status === 'download'
+    ? `<button class="runtime-download" data-action="${action}">下载</button>`
+    : status === 'ready'
+      ? `<span class="runtime-badge is-ready">绿色就绪</span>`
+      : status === 'installed'
+        ? `<span class="runtime-badge">已就绪</span>`
+        : `<span class="runtime-badge">未安装</span>`;
+  return `
+    <div class="runtime-row">
+      <span class="set-nav-row__text"><span class="set-nav-row__label">${label} ${badge}</span><span class="set-nav-row__hint">${hint}</span></span>
+      ${status === 'none' || status === 'ready' || status === 'installed' ? `<span class="set-nav-row__arrow">›</span>` : ''}
     </div>`;
 }
 
 export function renderSettings(settings?: AppSettings, theme = 'light', viewMode = 'phone', handlers: SettingsHandlers = {}): string {
   const s = settings ?? defaultSettings;
-  const page = handlers.page ?? 'content';
+  const page = handlers.page ?? handlers.currentPage ?? 'content';
   const siteCount = handlers.siteCount ?? 0;
   const usable = handlers.usableSiteCount ?? siteCount;
+  const subs = handlers.subscriptions ?? [];
+  const sites = handlers.sites ?? [];
+  const lives = handlers.liveChannels ?? [];
   const profileSummary = handlers.profileName
     ? `当前 ${handlers.profileName}${handlers.profileLazy ? '（未加载）' : ''} · ${handlers.profilePointCount ?? 0} 个点播 · 点击展开管理`
     : '还没有配置，点击展开导入订阅';
   const siteSummary = handlers.activeSiteName
-    ? `当前 ${handlers.activeSiteName}${handlers.activeSiteKind ? ` · ${handlers.activeSiteKind}` : ''} · 点击展开切换`
+    ? `当前 ${handlers.activeSiteName}${handlers.activeSiteKind ? `<span class="site-badge"> ${handlers.activeSiteKind}</span>` : ''} 点击展开切换`
     : '点击展开选择站点';
   const liveSummary = handlers.activeLiveName ? `当前 ${handlers.activeLiveName} · 点击展开切换` : '点击展开管理直播源';
   const dataSummary = `历史 ${handlers.historyCount ?? 0} · 收藏 ${handlers.favoriteCount ?? 0} · 搜索 ${handlers.searchCount ?? 0} · 点击展开清理`;
+  const themeMode = s.themeMode ?? (theme === 'dark' ? '深色' : '浅色');
+  const themeLabel = { system: '跟随系统', light: '浅色', dark: '深色' }[themeMode as 'system' | 'light' | 'dark'] ?? '跟随系统';
 
   const tabs = `
     <div class="set-tabs" id="set-tabs">
       ${PAGES.map((p) => `
         <button class="set-tab ${page === p.key ? 'is-active' : ''}" data-set-page="${p.key}">
-          <span class="set-tab__icon">${icons[p.icon as keyof typeof icons] ?? icons.settings}</span>
+          <span class="set-tab__icon">${ico(p.icon)}</span>
           <span>${p.label}</span>
         </button>`).join('')}
     </div>`;
@@ -137,78 +219,188 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
   let content = '';
 
   if (page === 'content') {
-    // 截图①：订阅配置 / 站点 / Kazumi 规则 / 直播源 / 源审计 / 源健康
+    // ===== 内容与订阅：订阅配置 / 站点 / Kazumi 规则 / 直播源 / 源审计 / 源健康 =====
+    const subBody = subs.length
+      ? subs.map((sub) => `
+          <div class="sub-card">
+            <span class="sub-card__dot">${icons.dns}</span>
+            <span class="sub-card__text">
+              <span class="sub-card__title">${sub.name}</span>
+              <span class="sub-card__hint">${sub.siteCount} 站点 · ${sub.liveCount} 直播 · ${sub.usableCount} 可用</span>
+              <span class="sub-card__url">${sub.url}</span>
+              <span class="sub-card__time">上次刷新 ${sub.refreshedAt}</span>
+            </span>
+            <span class="sub-card__ops">
+              <button data-action="sub-refresh:${encodeURIComponent(sub.url)}" title="刷新">${icons.refresh}</button>
+              <button data-action="sub-edit:${encodeURIComponent(sub.url)}" title="编辑">${icons.details}</button>
+              <button data-action="sub-delete:${encodeURIComponent(sub.url)}" title="删除">${icons.delete ?? icons.filter}</button>
+            </span>
+          </div>`).join('')
+      : `<div class="set-empty"><span>${icons.cloud}</span><p>还没有订阅配置，点击上方导入订阅。</p></div>`;
+
+    const siteRows = sites.slice(0, 40).map((site) => `
+      <div class="site-row ${site.enabled === false ? 'is-disabled' : ''}" data-site-key="${site.key}">
+        <span class="site-row__name">${site.name}<span class="site-badge">${site.api?.includes('spider') || site.api?.includes('jar') ? 'JAR' : 'CMS'}</span></span>
+        <span class="site-row__sub">${site.api}</span>
+        <span class="site-row__ops">
+          ${site.enabled !== false ? `<button class="is-on" data-action="site-toggle:${encodeURIComponent(site.key)}" title="已启用">${icons.check}</button>` : `<button data-action="site-toggle:${encodeURIComponent(site.key)}" title="已停用">${icons.check}</button>`}
+          <button data-action="site-open:${encodeURIComponent(site.key)}" title="打开">${icons.search}</button>
+          <button data-action="site-detail:${encodeURIComponent(site.key)}" title="详情">${icons.details}</button>
+          <button data-action="site-edit:${encodeURIComponent(site.key)}" title="编辑">${icons.details}</button>
+          <button data-action="site-delete:${encodeURIComponent(site.key)}" title="删除">${icons.filter}</button>
+        </span>
+      </div>`).join('');
+
+    const liveRows = lives.map((ch, i) => `
+      <div class="live-row" data-live-index="${i}">
+        <span class="live-row__icon">${icons.live}</span>
+        <span class="set-nav-row__text"><span class="set-nav-row__label">${ch.name || `直播 ${i + 1}`}<span class="site-badge"> TXT</span></span><span class="set-nav-row__hint">${ch.url}</span></span>
+        <span class="live-row__ops">
+          ${i === 0 ? `<button class="is-on" title="当前">${icons.check}</button>` : `<button data-action="live-open:${i}" title="设为当前">›</button>`}
+          <button data-action="live-edit:${i}" title="编辑">${icons.details}</button>
+          <button data-action="live-delete:${i}" title="删除">${icons.filter}</button>
+        </span>
+      </div>`).join('');
+
     content = `
-      ${section('订阅配置', 'library', `${siteCount} 个`, `
-        <div class="set-actions">
-          <button class="btn-ghost" data-action="import">${icons.plus} 导入订阅</button>
-          <button class="btn-ghost" data-action="tombstone">订阅历史 / 墓碑</button>
+      ${section('订阅配置', 'library', `${subs.length || siteCount ? subs.length || 1 : 0} 个`, `
+        <div class="sub-actions">
+          <button class="sub-action" data-action="import-json">${icons.file ?? icons.folder} 本地 JSON</button>
+          <button class="sub-action" data-action="import-py">${icons.code ?? icons.details} 本地 PY（可多选）</button>
+          <button class="sub-action" data-action="import-pkg">${icons.folder} 本地包</button>
+          <button class="sub-action" data-action="import-zip">${icons.folder} 本地包 ZIP</button>
+          <button class="sub-action" data-action="sub-history">${icons.timer} 订阅历史 (${subs.length || 1})</button>
+          <button class="sub-action" data-action="merge-export">${icons.share} 合并导出</button>
         </div>
-      `, false, profileSummary)}
+        ${subBody}
+      `, true, profileSummary)}
       ${section('站点', 'dns', `${usable} / ${siteCount} 可用`, `
-        <div class="setting-item"><span class="setting-item__label">可用站点<small>首页顶部可切换</small></span><span class="setting-item__value">${usable} / ${siteCount}</span></div>
-        ${actionRow('site-check', '切换 / 管理站点')}
+        <div class="set-mini-hint">按主页真实返回测定可用性（并发 4）</div>
+        <div class="site-ops">
+          <button class="btn-ghost" data-action="site-check">${icons.speed} 一键体检</button>
+          <button class="btn-ghost" data-action="site-multi">${icons.list} 多选</button>
+        </div>
+        <div class="site-list">${siteRows || `<div class="set-empty"><p>点击订阅配置导入站点。</p></div>`}</div>
       `, false, siteSummary)}
       ${section('Kazumi 规则', 'addCircle', `${handlers.kazumiCount ?? 0} 条`, `
-        ${actionRow('feature:kazumi', '导入 Kazumi 规则', '从仓库 / 本地文件')}
-        <div class="set-hint">还没有 Kazumi 规则时，可从仓库导入或选择本地文件。</div>
+        <div class="set-empty">
+          <span class="set-empty__big">${ico('addCircle')}</span>
+          <b>还没有 Kazumi 规则</b>
+          <p>从官方仓库导入动漫源规则；首页显示每日新番，点开按片名搜索</p>
+          <button class="btn-primary" data-action="kazumi-import">${icons.cloud} 导入官方规则</button>
+        </div>
       `, false)}
-      ${section('直播源', 'live', `${handlers.liveCount ?? 0} 条`, `
-        ${actionRow('import-live', '导入直播 TXT / M3U')}
-        ${actionRow('page:live', '管理直播源')}
+      ${section('直播源', 'live', `${lives.length || (handlers.liveCount ?? 0)} 条`, `
+        ${subs.length ? `<div class="set-mini-hint">直播订阅</div>
+          <div class="sub-card">
+            <span class="sub-card__dot">${icons.live}</span>
+            <span class="sub-card__text">
+              <span class="sub-card__title">${subs[0].name}</span>
+              <span class="sub-card__hint">${subs[0].liveCount} 个直播源 · 只切换直播，不影响点播</span>
+              <span class="sub-card__url">${subs[0].url}</span>
+              <span class="sub-card__time">上次刷新 ${subs[0].refreshedAt}</span>
+            </span>
+            <span class="sub-card__ops">
+              <button data-action="sub-refresh:${encodeURIComponent(subs[0].url)}">${icons.refresh}</button>
+              <button data-action="sub-edit:${encodeURIComponent(subs[0].url)}">${icons.details}</button>
+              <button data-action="sub-delete:${encodeURIComponent(subs[0].url)}">${icons.filter}</button>
+            </span>
+          </div>` : ''}
+        <div class="sub-actions sub-actions--stack">
+          <button class="sub-action" data-action="import-live-url">${icons.link ?? icons.share} 导入直播订阅（M3U / TXT 地址）</button>
+          <button class="sub-action" data-action="import-live-file">${icons.download} 导入本地直播源（TXT / M3U）</button>
+        </div>
+        <div class="live-list">${liveRows || `<div class="set-empty"><p>还没有直播源。</p></div>`}</div>
+        ${actionRow('live-ua', '自定义直播 UA', '›', '未配置；留空则自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）')}
       `, false, liveSummary)}
       ${section('源审计', 'search', `${handlers.auditCount ?? usable} 个可用源`, `
-        ${actionRow('site-check', '开始源审计')}
-        <div class="set-hint">批量访问每个源的主页，检查条目 / 分类 / 耗时；结果可复制或导出。</div>
+        <div class="audit-actions">
+          <button class="btn-primary" data-action="audit">${icons.play} 开始审计</button>
+          <button class="btn-ghost" data-action="audit-copy">${icons.details} 复制报告</button>
+          <button class="btn-ghost" data-action="audit-export">${icons.download} 导出</button>
+        </div>
       `, false, '批量访问每个源的主页，检查条目 / 分类 / 耗时；结果可复制或导出')}
-      ${section('源健康', 'heart', `${handlers.coolingCount ?? 0} 个冷却中`, `
-        ${actionRow('site-check', '查看冷却源 / 手动恢复')}
-        <div class="set-hint">连接失败的源按 15 分钟 / 2 小时 / 24 小时依次冷却；可手动恢复。</div>
-      `, false, '连接失败的源按 15 分钟 / 2 小时 / 24 小时依次冷却；可手动恢复')}
+      ${section('源健康', 'shield', `${handlers.coolingCount ?? 0} 个冷却中`, `
+        <div class="set-mini-hint">${handlers.coolingCount ? `${handlers.coolingCount} 个源处于冷却中` : '当前没有冷却中的源'}</div>
+      `, false, handlers.coolingCount ? `${handlers.coolingCount} 个冷却中` : '当前没有冷却中的源')}
     `;
   } else if (page === 'play') {
-    // 截图②：外观 / 界面与首页 / 播放行为 / 缓冲与缓存 / 画面与播放器 / 下载与网盘 / 协同与媒体
-    const themeLabel = { light: '跟随系统', dark: '深色' }[theme] ?? '跟随系统';
+    // ===== 播放与外观：10 个分组，逐项对齐截图 =====
+    const accent = s.accentIndex ?? 0;
+    const coverCount = s.homeCoverCount ?? 'auto';
     content = `
       ${section('外观', 'tune', themeLabel, `
-        ${actionRow('theme', '主题模式', themeLabel)}
-        ${valueRow('accentIndex', '主题色', `第 ${s.accentIndex ?? 1} / 5 种`)}
-        ${valueRow('homeColumns', '首页列数', `${s.homeColumns} 列`)}
-        ${actionRow('view-mode', '浏览方式', viewMode === 'immersive' ? '沉浸观影' : '标准布局')}
-      `, false, `主题色 ● 第 ${s.accentIndex ?? 1} / 5 种 · 横条标准 · 常驻 · 点击展开`)}
+        ${segmentRow('themeMode', '主题模式', ['跟随系统', '浅色', '深色'], themeLabel)}
+        ${colorRow(accent)}
+        ${segmentRow('bottomBarMode', '底部条模式', ['常驻', '自动隐藏'], s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻', '常驻时间且在底部；自动隐藏时只在鼠标靠近窗口底部时滑出，并可遮住上方封面')}
+        ${segmentRow('barSize', '横条大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
+        <div class="set-divider"></div>
+        ${toggleRow('immersiveMode', '沉浸观影模式', s.immersiveMode ?? false, '大屏 TV 布局：首页海报轮播、横图卡片、沉浸式详情页（选集自动匹配 B 站/TMDB 剧照）；播放器保持不变')}
+        ${toggleRow('immersiveSubtitleCycle', '首页台词轮换', s.immersiveSubtitleCycle ?? true, '首页顶部每 30 秒轮换一句影视台词，点击可按片名搜索；关闭后连 LOGO 与档案名一起收起，导入按钮下移到「N 个可用站点」那一行')}
+        ${toggleRow('playerStandalone', '内置播放器独立窗口', s.playerStandalone ?? false, '在软件主界面之外打开独立播放器窗口，主界面保持可见；关闭则像现在一样在软件主界面内播放')}
+      `, true, `主题色 ● · 横条${({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准'} · ${s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻'}`)}
       ${section('界面与首页', 'widgets', s.immersiveMode ? '沉浸观影' : '标准布局', `
-        ${toggleRow('immersiveMode', '沉浸观影模式', s.immersiveMode)}
-        ${toggleRow('immersiveSubtitleCycle', '台词轮换', s.immersiveSubtitleCycle ?? true)}
-        ${valueRow('immersiveLineWrap', '每行', '自动')}
-      `, false, `沉浸观影：${s.immersiveMode ? '开' : '关'} · 台词轮换：开 · 每行 自动`)}
-      ${section('播放行为', 'play', `连播 ${s.autoPlay ? '开' : '关'} · 换线 关`, `
-        ${toggleRow('autoPlay', '自动连播', s.autoPlay)}
-        ${toggleRow('autoLineSwitch', '自动换线', s.autoLineSwitch ?? false)}
-        ${toggleRow('progressMemory', '进度记忆', s.progressMemory)}
-        ${toggleRow('incognito', '无痕模式', s.incognito ?? false)}
-        ${toggleRow('adSkip', '去广告', s.adSkip ?? false)}
-      `, false, `自动连播${s.autoPlay ? '开启' : '关闭'} · 自动换线关闭 · 进度记忆${s.progressMemory ? '开启' : '关闭'} · 无痕${s.incognito ? '开启' : '关闭'} · 去广告关闭 · 点击展开`)}
-      ${section('缓冲与缓存', 'speed', '不缓存', `
-        ${valueRow('bufferMinSec', '起播预缓冲', '1.0s')}
-        ${valueRow('bufferMaxSec', '最大预缓冲', '15s')}
-        ${toggleRow('edgeCache', '边播缓存', s.edgeCache ?? false)}
-      `, false, '预缓冲 1.0s · 最大 15s · 缓存 关')}
-      ${section('画面与播放器', 'tune', '适应（保持比例）', `
-        ${valueRow('aspectRatio', '画面比例', s.aspectRatio)}
-        ${valueRow('player', '播放器内核', 'Yaoplayer-Atmos')}
-      `, false, '适应（保持比例） · Yaoplayer-Atmos')}
-      ${section('下载与网盘', 'cloud', '只用 aria2', `
-        ${actionRow('feature:download', '下载器设置')}
-        <div class="set-hint">迅雷云盘：未登录 · 下载 0 个 · 磁力目录：默认</div>
-      `, false, '迅雷云盘：未登录 · 下载 0 个 · 磁力目录：默认')}
+        ${segmentRow('categoryBrowse', '分类浏览方式', ['换页', '瀑布'], s.categoryBrowse === 'waterfall' ? '瀑布' : '换页', '换页：底部上一页 / 下一页；瀑布：滚到底自动加载下一页')}
+        ${segmentRow('homeCoverCount', '首页每行封面', ['自动', '4 个', '5 个', '6 个', '7 个', '8 个'], coverCount === 'auto' ? '自动' : coverCount, '默认窗口大小下一行显示几个封面；自动 = 随窗口宽度排列')}
+        ${segmentRow('liveLayout', '直播页布局', ['网格', '平铺'], s.liveLayout === 'flat' ? '平铺' : '网格', '网格：一行显示多个频道；平铺：一行一个频道，长标题最多显示两行')}
+        <div class="setting-item" data-action="remember-window">
+          <span class="setting-item__label">窗口尺寸<small>未记住；启动时按显示器比例自动计算</small></span>
+          <span class="setting-item__value"><button class="btn-ghost btn-ghost--sm">${icons.crop} 记住当前窗口尺寸</button></span>
+        </div>
+      `, false, s.immersiveMode ? '沉浸观影' : '标准布局')}
+      ${section('播放行为', 'play', `${s.autoPlay ? '连播 开' : '连播 关'} · ${s.autoLineSwitch ? '换线 开' : '换线 关'}`, `
+        ${toggleRow('autoPlay', '自动连播下一集', s.autoPlay ?? true, '当前集播放结束后自动切换')}
+        ${toggleRow('autoLandscape', '播放时自动横屏', s.autoLandscape ?? true, '移动端进入播放器自动横屏并隐藏系统栏')}
+        ${toggleRow('autoLineSwitch', '自动换线路', s.autoLineSwitch ?? false, '当前线路播放失败时自动尝试下一条线路；本源线路都失败后再搜索其他源的相同片名')}
+        ${toggleRow('progressMemory', '记住播放进度', s.progressMemory ?? true, '退出播放器时保存进度，下次继续')}
+        ${toggleRow('miniWindowDrag', '允许拖动小窗', s.miniWindowDrag ?? false, '小窗模式下按住画面即可拖动窗口；关闭时只有顶栏能拖')}
+        ${valueRow('historyLimit', '历史保留条数', `${s.historyLimit ?? 200} 条`, '超出后按更新时间淘汰最旧记录（30-500）')}
+        ${toggleRow('hoverControls', '鼠标移动唤出控制栏', s.hoverControls ?? true, '移动鼠标就显示顶栏 / 底栏，静止几秒后自动收起；关闭后需要单击画面才唤出')}
+        ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
+      `, true, `自动连播${s.autoPlay ? '开启' : '关闭'} 自动换线${s.autoLineSwitch ? '开启' : '关闭'} 进度记忆${s.progressMemory ? '开启' : '关闭'} 无痕${s.incognito ? '开启' : '关闭'} 去广告${s.adSkip ? '开启' : '关闭'} 点击展开`)}
+      ${section('缓冲与缓存', 'speed', s.edgeCache ? `缓存 ${s.cacheLimitMb ?? 1024} MB` : '不缓存', `
+        ${actionRow('buffer', '播放缓冲', '›', `超清预缓冲 ${s.bufferMinSec ?? 1}s · 最大缓冲 ${s.bufferMaxSec ?? 15}s`)}
+        ${toggleRow('edgeCache', '边播边缓存', s.edgeCache ?? false, '把已下行的分片存到本地：重看、拖回看过的位置直接读盘，不再回源')}
+        ${actionRow('cache-limit', '缓存容量上限', '›', `${s.cacheLimitMb ?? 1024} MB（超出后按最久未使用淘汰）`)}
+        ${actionRow('clear-cache', '清空播放缓存', '›', '只清理边播边缓存目录，不影响收藏 / 历史 / 订阅')}
+      `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
+      ${section('画面与播放器', 'tune', s.aspectRatio ?? '适应（保持比例）', `
+        ${actionRow('aspect', '画面比例', '›', s.aspectRatio ?? '适应（保持比例）')}
+        ${actionRow('default-player', '默认播放器', '›', s.player === 'libmpv' ? '内置播放器' : (s.player || '内置播放器'))}
+        ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? s.thirdPartyPlayer : '未添加；可直接选择播放器 exe，无需安装识别')}
+      `, false, `${s.aspectRatio ?? '适应（保持比例）'} · ${s.player === 'libmpv' ? '内置播放器' : (s.player || '内置播放器')}`)}
+      ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '只用 aria2', `
+        ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
+        ${navRow('feature:netdisk-share', '迅雷云盘', '未登录；支持账号密码（含验证码）或刷新令牌')}
+        ${toggleRow('magnetPreferThunder', '磁力优先使用迅雷云盘', s.magnetPreferThunder ?? false, '先提交到迅雷云盘离线下载，云端完成后播放；未登录、关闭或失败时自动回退 aria2')}
+        ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
+      `, false, `迅雷云盘：未登录 · 下载 0 个 · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
       ${section('协同与媒体', 'group', '', `
-        ${actionRow('page:media', '媒体库', 'Emby / Jellyfin · 本地视频')}
-        ${actionRow('page:downloads', '下载管理', '下载记录 / 边播缓存')}
-        ${actionRow('page:sync', '多端同步', 'WebDAV / 局域网 / 一起看')}
+        ${navRow('page:sync', '多端同步', '未同步')}
+        ${navRow('page:media', '媒体服务器', '0 个')}
+        ${navRow('page:local-media', '本地目录', '0 个')}
+      `, false, '多端同步：未同步 · 媒体服务器：0 个 · 本地目录：0 个')}
+      ${section('网络', 'dns', s.networkProxy ?? '直连', `
+        ${navRow('feature:proxy', '网络代理', s.networkProxy ?? '直连')}
       `, false)}
+      ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
+        ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
+        ${navRow('feature:sub-api', '自定义字幕 API', '未配置；支持返回 JSON 列表或字幕文件的 URL 模板')}
+        ${toggleRow('danmakuEnabled', '默认开启弹幕', s.danmakuEnabled ?? false, '优先使用已启用接口；未命中后自动扩大搜索')}
+        ${navRow('feature:danmaku-style', '弹幕样式', `字号 ${s.danmakuFontSize ?? 24} · ${s.danmakuArea ?? 100}% 屏 · 透明度 ${Math.round((s.danmakuOpacity ?? 0.85) * 100)}% · 速度 ${s.danmakuSpeed ?? 110} · 偏移 ${(s.danmakuOffset ?? 0).toFixed(1)}s`)}
+        ${navRow('feature:danmaku-api', '弹幕接口', `已启用 ${s.danmakuApiCount ?? 1} 个；匹配失败时会自动扩大搜索`)}
+      `, false, s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关')}
+      ${section('运行时组件', 'settings', 'MPV / 字体可选 · Python / JVM / 加固壳已内置', `
+        ${runtimeRow('Yaozhi MPV 扩展', s.mpvExtInstalled ? 'installed' : 'download', '内置播放器已支持 HLS / MP4 / MKV；需要蓝光盘、HEVC 或 HDR 时可下载整合包（约 320 MB）', 'download-mpv-ext')}
+        ${runtimeRow('Python 运行时', 'ready', '随包内置，首次使用自动准备，无需下载（直连安装目录 runtime，无 userdata 副本）')}
+        ${runtimeRow('JVM 运行时', 'installed', 'JAR / DEX 破解调试可用（JRE 17 + dex2jar）（直连安装目录 runtime，无 userdata 副本）')}
+        ${runtimeRow('加固壳支持', 'installed', '加固壳（Guard / DexNative）源可解包（unidbg 0.9.9 - dynamic）（直连安装目录 runtime，无 userdata 副本）')}
+        ${navRow('feature:font', '沉浸标题字体', '已缓存 0/47 个体字体 · 按地区与类型自动匹配')}
+        ${navRow('feature:netdisk-lib', '网盘下载支持库', '在浏览器中打开 123 云盘分享页（提取码 Misa）')}
+      `, true, 'MPV / 字体可选 · Python / JVM / 加固壳已内置')}
     `;
   } else if (page === 'drive') {
-    // 截图③：网盘账户(›) / WebDAV(›) / 数据(折叠)
+    // ===== 网盘与数据 =====
     content = `
       <div class="set-group">
         ${navRow('feature:netdisk', '网盘账户', handlers.netdiskSummary ?? '夸克网盘 / 百度网盘 未登录')}
@@ -222,7 +414,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       `, false, dataSummary)}
     `;
   } else {
-    // 截图④：隐私与快捷键 / 关于（头像 + 版本 + 免责声明 + 检查更新 + 官网/群组）
+    // ===== 关于 =====
     content = `
       ${section('隐私与快捷键', 'shield', handlers.bossKeyLabel ?? '未设置', `
         ${actionRow('feature:privacy', '无痕模式 / 内容过滤')}
@@ -260,12 +452,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
 }
 
 export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {}) {
-  // 分页切换
   root.querySelectorAll<HTMLButtonElement>('[data-set-page]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onPage?.(btn.dataset.setPage as SettingsPageKey));
   });
 
-  // Section 折叠
   root.querySelectorAll<HTMLElement>('[data-section-toggle]').forEach((head) => {
     head.addEventListener('click', () => head.closest<HTMLElement>('.set-section')?.classList.toggle('is-open'));
   });
@@ -290,16 +480,49 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('official-site', () => void openExternal('https://www.misatv.app').catch(() => {}));
   action('official-group', () => void openExternal('https://t.me/misatv').catch(() => {}));
 
-  // 功能入口：交给 main.ts 打开对应弹窗
-  root.querySelectorAll<HTMLElement>('[data-action^="feature:"]').forEach((el) => {
-    el.addEventListener('click', () => handlers.onFeature?.((el.dataset.action ?? '').slice('feature:'.length)));
+  // 通用 data-action → onFeature（含 page: 前缀与带参数动作）
+  root.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
+    const a = el.dataset.action ?? '';
+    if (['import', 'import-live', 'site-check', 'tombstone', 'theme', 'view-mode', 'backup-export',
+      'backup-import', 'log-view', 'log-export', 'about', 'official-site', 'official-group'].includes(a)) return;
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (a.startsWith('feature:')) { handlers.onFeature?.(a.slice('feature:'.length)); return; }
+      if (a.startsWith('page:')) { handlers.onFeature?.(a); return; }
+      routeAction(a, handlers);
+    });
   });
-  // 二级独立页入口：dav / media / downloads / sync（对齐上游设置页的 Navigator.push）
-  root.querySelectorAll<HTMLElement>('[data-action^="page:"]').forEach((el) => {
-    el.addEventListener('click', () => handlers.onFeature?.(`page:${(el.dataset.action ?? '').slice('page:'.length)}`));
+
+  // 分段选择器
+  root.querySelectorAll<HTMLElement>('[data-type="segment"]').forEach((row) => {
+    const key = row.dataset.setting as keyof AppSettings;
+    row.querySelectorAll<HTMLButtonElement>('[data-seg-value]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        row.querySelectorAll('.seg-btn').forEach((b) => b.classList.remove('is-active'));
+        btn.classList.add('is-active');
+        handlers.onSetting?.(key, mapSegmentValue(key, btn.dataset.segValue ?? ''));
+      });
+    });
+  });
+
+  // 主题色圆点
+  root.querySelectorAll<HTMLElement>('[data-type="color"]').forEach((row) => {
+    row.querySelectorAll<HTMLButtonElement>('[data-color-index]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const idx = Number(btn.dataset.colorIndex ?? 0);
+        row.querySelectorAll('.color-dot').forEach((b) => { b.classList.remove('is-active'); b.innerHTML = ''; });
+        btn.classList.add('is-active');
+        btn.innerHTML = icons.check;
+        handlers.onSetting?.('accentIndex', idx);
+      });
+    });
   });
 
   root.querySelectorAll<HTMLElement>('[data-setting]').forEach((row) => {
+    // 分段/颜色已在上面单独绑定
+    if (row.dataset.type === 'segment' || row.dataset.type === 'color') return;
     row.addEventListener('click', () => {
       const key = row.dataset.setting as keyof AppSettings;
       const type = row.dataset.type;
@@ -309,8 +532,64 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
         sw?.classList.toggle('is-on', on);
         handlers.onSetting?.(key, on);
       } else {
+        // value 类型交给主流程弹窗选择具体值；这里传空串沿用旧逻辑
         handlers.onSetting?.(key, '');
       }
     });
   });
+}
+
+function mapSegmentValue(key: keyof AppSettings, label: string): boolean | string | number {
+  const maps: Record<string, Record<string, string | number | boolean>> = {
+    themeMode: { '跟随系统': 'system', '浅色': 'light', '深色': 'dark' },
+    bottomBarMode: { '常驻': 'fixed', '自动隐藏': 'auto' },
+    barSize: { '紧凑': 'compact', '标准': 'standard', '较大': 'large', '超大': 'xlarge' },
+    categoryBrowse: { '换页': 'page', '瀑布': 'waterfall' },
+    homeCoverCount: { '自动': 'auto', '4 个': '4', '5 个': '5', '6 个': '6', '7 个': '7', '8 个': '8' },
+    liveLayout: { '网格': 'grid', '平铺': 'flat' },
+  };
+  return maps[key as string]?.[label] ?? label;
+}
+
+/** 带参数动作的明细路由（订阅 / 站点 / 直播源）。 */
+function routeAction(a: string, h: SettingsHandlers) {
+  const [name, raw] = a.split(':');
+  const val = raw ? decodeURIComponent(raw) : '';
+  switch (name) {
+    case 'sub-refresh': h.onRefreshSubscription?.(val); break;
+    case 'sub-edit': h.onEditSubscription?.(val); break;
+    case 'sub-delete': h.onDeleteSubscription?.(val); break;
+    case 'site-toggle': h.onToggleSite?.(val); break;
+    case 'site-delete': h.onDeleteSite?.(val); break;
+    case 'site-edit': h.onEditSite?.(val); break;
+    case 'site-open': h.onFeature?.(`site-open:${val}`); break;
+    case 'site-detail': h.onFeature?.(`site-detail:${val}`); break;
+    case 'site-multi': h.onFeature?.('site-multi'); break;
+    case 'live-open': h.onFeature?.(`live-open:${val}`); break;
+    case 'live-edit': h.onEditLive?.(val); break;
+    case 'live-delete': h.onDeleteLive?.(val); break;
+    case 'live-ua': h.onFeature?.('live-ua'); break;
+    case 'import-json': h.onImport?.(); break;
+    case 'import-py': h.onImport?.(); break;
+    case 'import-pkg': h.onImport?.(); break;
+    case 'import-zip': h.onImport?.(); break;
+    case 'import-live-url': h.onFeature?.('import-live-url'); break;
+    case 'import-live-file': h.onImport?.(); break;
+    case 'sub-history': h.onFeature?.('sub-history'); break;
+    case 'merge-export': h.onBackupExport?.(); break;
+    case 'kazumi-import': h.onFeature?.('kazumi-import'); break;
+    case 'audit': h.onAudit?.(); break;
+    case 'audit-copy': h.onFeature?.('audit-copy'); break;
+    case 'audit-export': h.onFeature?.('audit-export'); break;
+    case 'remember-window': h.onRememberWindowSize?.(); break;
+    case 'buffer': h.onFeature?.('buffer'); break;
+    case 'cache-limit': h.onFeature?.('cache-limit'); break;
+    case 'clear-cache': h.onClearCache?.(); break;
+    case 'aspect': h.onFeature?.('aspect'); break;
+    case 'default-player': h.onFeature?.('default-player'); break;
+    case 'third-party-player': h.onPickPlayer?.(); break;
+    case 'magnet-dir': h.onPickMagnetDir?.(); break;
+    case 'download-mpv-ext': h.onDownloadMpvExt?.(); break;
+    default: break;
+  }
 }

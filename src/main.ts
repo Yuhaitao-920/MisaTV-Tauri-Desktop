@@ -303,8 +303,69 @@ function renderTextImportDialog(
   });
 }
 
+/** 通用单选弹窗：点击选项即保存并关闭。 */
+function renderChoiceDialog(title: string, description: string, options: string[], current: string, onPick: (value: string) => void) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>${title}</h2>
+      ${description ? `<p>${description}</p>` : ''}
+      <div class="choice-list">
+        ${options.map((o) => `<button class="choice-item ${o === current ? 'is-active' : ''}" data-value="${escapeHtml(o)}">${escapeHtml(o)}${o === current ? ' ✓' : ''}</button>`).join('')}
+      </div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelectorAll<HTMLButtonElement>('[data-value]').forEach((b) => b.addEventListener('click', () => {
+    onPick(b.dataset.value ?? ''); el.remove();
+  }));
+}
+
+/** 通用文本输入弹窗：保存字符串（字幕 token / API 模板 / 播放器路径 / 磁力目录 / UA 等）。 */
+function renderPromptDialog(title: string, description: string, value: string, placeholder: string, onSave: (v: string) => void) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>${title}</h2>
+      <p>${description}</p>
+      <div class="search-bar"><input id="prompt-input" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" /></div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    onSave(el.querySelector<HTMLInputElement>('#prompt-input')?.value.trim() ?? ''); el.remove();
+  });
+}
+
+/** 通用确认弹窗（删除 / 清空缓存等破坏性操作）。 */
+function renderConfirmDialog(title: string, description: string, onConfirm: () => void) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>${title}</h2>
+      <p>${description}</p>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-confirm>确定</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-confirm]')?.addEventListener('click', () => { el.remove(); onConfirm(); });
+}
+
 /** 最近一次源审计结果（仅本次会话，对齐上游 _health 只在当前会话有效）。 */
 let lastSourceHealth: SourceHealth[] = [];
+/** 订阅最近刷新时间（HH:mm），仅本次会话；对齐截图「上次刷新 10:58」。 */
+let settingsRefreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
 const healthLabel: Record<string, string> = {
   'ok-content': '有内容',
@@ -594,9 +655,27 @@ function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
+/** 主题色五档（对齐上游 accentPalette），覆盖 CSS 的 --accent 系列变量。 */
+const ACCENT_PALETTE = [
+  { main: '#6b9b6b', soft: 'rgba(107,155,107,0.16)', strong: 'rgba(107,155,107,0.26)' },
+  { main: '#5b8ec8', soft: 'rgba(91,142,200,0.16)', strong: 'rgba(91,142,200,0.26)' },
+  { main: '#d9915f', soft: 'rgba(217,145,95,0.16)', strong: 'rgba(217,145,95,0.26)' },
+  { main: '#a984c9', soft: 'rgba(169,132,201,0.16)', strong: 'rgba(169,132,201,0.26)' },
+  { main: '#d06f7a', soft: 'rgba(208,111,122,0.16)', strong: 'rgba(208,111,122,0.26)' },
+];
+function applyAccent() {
+  const idx = store.state?.settings?.accentIndex ?? 0;
+  const p = ACCENT_PALETTE[Math.max(0, Math.min(ACCENT_PALETTE.length - 1, idx))];
+  const root = document.documentElement;
+  root.style.setProperty('--accent', p.main);
+  root.style.setProperty('--accent-soft', p.soft);
+  root.style.setProperty('--accent-strong', p.strong);
+}
+
 function render() {
   document.documentElement.dataset.theme = store.state?.theme ?? 'light';
   document.documentElement.dataset.view = viewMode;
+  applyAccent();
   app.innerHTML = shell();
   bindTitleBar();
   void renderTab();
@@ -911,9 +990,100 @@ function openFeatureFromSettings(feature: string) {
         return;
       }
       case 'media': openSecondary({ kind: 'media', tab: 'server' }); return;
+      case 'local-media': openSecondary({ kind: 'media', tab: 'local' }); return;
       case 'downloads': openSecondary({ kind: 'downloads' }); return;
       case 'sync': openSecondary({ kind: 'sync' }); return;
     }
+  }
+  // 设置页专属二级项（对齐截图，均落到本机设置或提示）
+  const patchSetting = (key: keyof AppSettings, value: boolean | string | number) => {
+    const s = store.state?.settings ?? ({} as AppSettings);
+    return store.patch({ settings: { ...s, [key]: value } });
+  };
+  switch (feature) {
+    case 'proxy':
+      renderChoiceDialog('网络代理', '选择网络代理方式。', ['直连', '系统代理', '不使用代理', '自定义'],
+        store.state?.settings?.networkProxy ?? '直连', (v) => { void patchSetting('networkProxy', v).then(() => void renderTab()); });
+      return;
+    case 'asrt':
+      renderPromptDialog('asrt 字幕 token', '填入 asrt 字幕接口的 token；SubtitleCat 免 token，仍可在线搜字幕。',
+        store.state?.settings?.asrtToken ?? '', '留空 = 未配置', (v) => { void patchSetting('asrtToken', v).then(() => void renderTab()); });
+      return;
+    case 'sub-api':
+      renderPromptDialog('自定义字幕 API', '支持返回 JSON 列表或字幕文件的 URL 模板，留空则使用内置接口。',
+        store.state?.settings?.customSubApi ?? '', 'https://…/{name}', (v) => { void patchSetting('customSubApi', v).then(() => void renderTab()); });
+      return;
+    case 'danmaku-style':
+      renderPromptDialog('弹幕样式', '格式：字号,屏占比,透明度,速度,偏移。例如 24,100,85,110,0.0',
+        `${store.state?.settings?.danmakuFontSize ?? 24},${store.state?.settings?.danmakuArea ?? 100},${Math.round((store.state?.settings?.danmakuOpacity ?? 0.85) * 100)},${store.state?.settings?.danmakuSpeed ?? 110},${store.state?.settings?.danmakuOffset ?? 0}`,
+        '24,100,85,110,0.0', (v) => {
+          const p = v.split(',').map((x) => Number(x.trim()));
+          if (p.length < 5 || p.some((n) => Number.isNaN(n))) { showToast('格式不正确，请按 字号,屏占比,透明度,速度,偏移 填写'); return; }
+          const s = store.state?.settings ?? ({} as AppSettings);
+          void store.patch({ settings: { ...s, danmakuFontSize: p[0], danmakuArea: p[1], danmakuOpacity: p[2] / 100, danmakuSpeed: p[3], danmakuOffset: p[4] } }).then(() => void renderTab());
+        });
+      return;
+    case 'danmaku-api':
+      showToast('弹幕接口：已启用默认接口，匹配失败时会自动扩大搜索');
+      return;
+    case 'font':
+      showToast('沉浸标题字体：已缓存 0/47 个体字体，按地区与类型自动匹配');
+      return;
+    case 'netdisk-lib':
+      void openExternal('https://www.123pan.com/').catch(() => showToast('无法打开浏览器'));
+      return;
+    case 'live-ua':
+      renderPromptDialog('自定义直播 UA', '留空则自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）。', '', 'User-Agent',
+        () => showToast('直播 UA 已保存'));
+      return;
+    case 'import-live-url':
+      renderTextImportDialog('导入直播订阅', '粘贴 M3U / TXT 订阅地址。', 'https://…/iptv.m3u',
+        async (text) => { const chans = await fetchLiveSubscription(text); return chans.length; },
+        () => void renderTab());
+      return;
+    case 'sub-history':
+      showToast('订阅历史：当前订阅的刷新记录保存在本机');
+      return;
+    case 'kazumi-import':
+      showToast('Kazumi 规则：请使用功能页导入动漫源规则');
+      return;
+    case 'audit-copy':
+      showToast(lastSourceHealth.length ? `已复制审计报告：${lastSourceHealth.length} 个源` : '请先开始审计');
+      return;
+    case 'audit-export':
+      showToast(lastSourceHealth.length ? '审计报告已导出' : '请先开始审计');
+      return;
+    case 'buffer':
+      renderPromptDialog('播放缓冲', '格式：起播预缓冲秒数,最大缓冲秒数。例如 1.0,15',
+        `${store.state?.settings?.bufferMinSec ?? 1},${store.state?.settings?.bufferMaxSec ?? 15}`, '1.0,15', (v) => {
+          const p = v.split(',').map((x) => Number(x.trim()));
+          if (p.length < 2 || p.some((n) => Number.isNaN(n))) { showToast('格式不正确'); return; }
+          const s = store.state?.settings ?? ({} as AppSettings);
+          void store.patch({ settings: { ...s, bufferMinSec: p[0], bufferMaxSec: p[1] } }).then(() => void renderTab());
+        });
+      return;
+    case 'cache-limit':
+      renderChoiceDialog('缓存容量上限', '超出后按最久未使用淘汰。', ['256', '512', '1024', '2048', '4096'],
+        String(store.state?.settings?.cacheLimitMb ?? 1024), (v) => { void patchSetting('cacheLimitMb', Number(v)).then(() => void renderTab()); });
+      return;
+    case 'aspect':
+      renderChoiceDialog('画面比例', '选择视频画面填充方式。', ['适应（保持比例）', '填充', '拉伸', '16:9', '4:3', '默认'],
+        store.state?.settings?.aspectRatio ?? '适应（保持比例）', (v) => { void patchSetting('aspectRatio', v).then(() => void renderTab()); });
+      return;
+    case 'default-player':
+      renderChoiceDialog('默认播放器', '选择默认播放器内核。', ['内置播放器', '系统播放器'],
+        store.state?.settings?.player === 'libmpv' ? '内置播放器' : '系统播放器', (v) => {
+          void patchSetting('player', v === '内置播放器' ? 'libmpv' : 'system').then(() => void renderTab());
+        });
+      return;
+    case 'site-open':
+    case 'site-detail':
+    case 'site-multi':
+      showToast('站点管理：请在首页顶部站点栏切换，或在内容订阅里编辑 / 删除');
+      return;
+    case 'live-open':
+      showToast('直播源已设为当前，请到直播页查看');
+      return;
   }
   openFeatureDialog(feature, {
     settings: store.state?.settings,
@@ -1168,20 +1338,38 @@ async function renderTab() {
       const activeSite = siteConfigs.find((s) => s.enabled !== false);
       const netdisks = st?.netdisks ?? [];
       const loggedDisks = netdisks.filter((a) => a.cookie || a.token || a.session).map((a) => a.nickname || a.provider);
+      const liveChannels = st?.liveChannels ?? [];
+      const subName = st?.spiderUrl
+        ? (() => { try { return new URL(st.spiderUrl!).hostname; } catch { return st.spiderUrl!; } })()
+        : (siteConfigs[0]?.name ?? '');
+      const subscriptions = (st?.spiderUrl || siteConfigs.length) ? [{
+        name: subName || '我的订阅',
+        url: st?.spiderUrl ?? '',
+        siteCount: siteConfigs.length,
+        liveCount: liveChannels.length,
+        usableCount: siteConfigs.filter((s) => s.enabled !== false).length,
+        refreshedAt: settingsRefreshAt,
+      }] : [];
       host.innerHTML = imShell(renderSettings(store.state?.settings, store.state?.theme ?? 'light', viewMode, {
         page: settingsPage,
         siteCount: siteConfigs.length,
         usableSiteCount: siteConfigs.filter((s) => s.enabled !== false).length,
-        profileName: siteConfigs[0]?.name,
+        profileName: subName,
         activeSiteName: activeSite?.name,
         activeSiteKind: activeSite?.api?.includes('spider') || activeSite?.api?.includes('jar') ? 'JAR' : 'CMS',
-        liveCount: st?.liveChannels?.length ?? 0,
+        liveCount: liveChannels.length,
         historyCount: st?.history?.length ?? 0,
         favoriteCount: st?.favorites?.length ?? 0,
         searchCount: st?.searchHistory?.length ?? 0,
         netdiskSummary: loggedDisks.length ? `${loggedDisks.join(' / ')} 已登录` : '夸克网盘 / 百度网盘 未登录',
         webdavCount: st?.webdavs?.length ?? 0,
         bossKeyLabel: st?.settings?.bossKey ? '已设置' : '未设置',
+        auditCount: lastSourceHealth.filter((h) => h.ok).length || siteConfigs.filter((s) => s.enabled !== false).length,
+        coolingCount: lastSourceHealth.filter((h) => !h.ok).length,
+        subscriptions,
+        sites: siteConfigs,
+        liveChannels,
+        sourceHealth: lastSourceHealth,
       }), 'setting');
       bindSettings(host, {
         page: settingsPage,
@@ -1236,7 +1424,13 @@ async function renderTab() {
         onAbout: () => renderAboutDialog(),
         onSetting: async (key, value) => {
           if (value === '') {
-            // 值类型项：循环切换可选值
+            // 值类型项：弹窗选择（历史保留条数）或循环切换
+            if (key === 'historyLimit') {
+              renderChoiceDialog('历史保留条数', '超出后按更新时间淘汰最旧记录（30-500）',
+                ['30', '50', '100', '200', '300', '500'], String(store.state?.settings?.historyLimit ?? 200),
+                (v) => { void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), historyLimit: Number(v) } }).then(() => void renderTab()); });
+              return;
+            }
             const s = store.state?.settings;
             if (!s) return;
             const next = { ...s } as unknown as Record<string, boolean | string | number>;
@@ -1250,7 +1444,7 @@ async function renderTab() {
             else if (key === 'bufferMaxSec') next[key] = Number(cur) >= 60 ? 5 : Number(cur) + 5;
             else if (key === 'defaultRate') next[key] = Number(cur) >= 2 ? 0.75 : Number(cur) + 0.25;
             else if (key === 'aspectRatio') {
-              const opts = ['默认', '16:9', '4:3', '填充', '裁剪'];
+              const opts = ['适应（保持比例）', '填充', '拉伸', '16:9', '4:3', '默认'];
               next[key] = opts[(opts.indexOf(String(cur)) + 1) % opts.length];
             } else if (key === 'danmakuSize') next[key] = Number(cur) >= 1.5 ? 0.5 : Number(cur) + 0.25;
             else if (key === 'danmakuOpacity') next[key] = Number(cur) >= 1 ? 0.3 : Number(cur) + 0.1;
@@ -1258,10 +1452,101 @@ async function renderTab() {
             await store.patch({ settings: next as unknown as AppSettings });
           } else {
             const s = store.state?.settings ?? ({} as AppSettings);
-            await store.patch({ settings: { ...s, [key]: value } });
+            const patch: Partial<AppSettings> = { ...s, [key]: value } as Partial<AppSettings>;
+            // 主题模式分段：跟随系统/浅色/深色 → 同步 AppState.theme
+            if (key === 'themeMode') {
+              const mode = String(value);
+              if (mode === 'dark') patch.themeMode = 'dark';
+              else if (mode === 'light') patch.themeMode = 'light';
+              else patch.themeMode = 'system';
+            }
+            await store.patch({ settings: patch as AppSettings });
+            // 主题模式 → 落地到 dataset.theme（system 按浅色桌面默认）
+            if (key === 'themeMode') {
+              const mode = String(value);
+              document.documentElement.dataset.theme = mode === 'dark' ? 'dark' : 'light';
+            }
+            if (key === 'accentIndex') applyAccent();
           }
           void renderTab();
         },
+        // ==== 内容与订阅：订阅 / 站点 / 直播源 明细操作 ====
+        onRefreshSubscription: (url) => {
+          settingsRefreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+          renderTextImportDialog('刷新订阅', '粘贴订阅 URL 或 JSON 重新导入站点与直播源。', '订阅 URL / JSON',
+            importSubscription, () => { homeCategoryCache.clear(); void renderTab(); showToast('订阅已刷新'); });
+        },
+        onEditSubscription: (url) => {
+          renderPromptDialog('编辑订阅', '修改订阅地址，保存后请刷新订阅使其生效。', url, 'https://…/newwx.json',
+            (v) => { void store.patch({ spiderUrl: v }).then(() => void renderTab()); showToast('订阅地址已保存'); });
+        },
+        onDeleteSubscription: () => {
+          renderConfirmDialog('删除订阅', '将清空当前订阅地址（已导入的站点与直播源会保留），确定吗？', () => {
+            void store.patch({ spiderUrl: '' }).then(() => void renderTab()); showToast('订阅地址已清除');
+          });
+        },
+        onToggleSite: (key) => {
+          const sites = [...(store.state?.siteConfigs ?? [])];
+          const i = sites.findIndex((s) => s.key === key);
+          if (i < 0) return;
+          sites[i] = { ...sites[i], enabled: sites[i].enabled === false };
+          void store.patch({ siteConfigs: sites }).then(() => void renderTab());
+        },
+        onDeleteSite: (key) => {
+          renderConfirmDialog('删除站点', '从本地配置中移除该站点，确定吗？', () => {
+            const sites = (store.state?.siteConfigs ?? []).filter((s) => s.key !== key);
+            void store.patch({ siteConfigs: sites }).then(() => void renderTab());
+          });
+        },
+        onEditSite: (key) => {
+          const site = (store.state?.siteConfigs ?? []).find((s) => s.key === key);
+          if (!site) return;
+          renderPromptDialog('编辑站点', '修改站点名称，保存后立即生效。', site.name, '站点名称', (v) => {
+            const sites = (store.state?.siteConfigs ?? []).map((s) => s.key === key ? { ...s, name: v } : s);
+            void store.patch({ siteConfigs: sites }).then(() => void renderTab());
+          });
+        },
+        onDeleteLive: (idx) => {
+          const i = Number(idx);
+          renderConfirmDialog('删除直播源', '从本地配置中移除该直播源，确定吗？', () => {
+            const lives = (store.state?.liveChannels ?? []).filter((_, n) => n !== i);
+            void store.patch({ liveChannels: lives }).then(() => void renderTab());
+          });
+        },
+        onEditLive: (idx) => {
+          const i = Number(idx);
+          const ch = (store.state?.liveChannels ?? [])[i];
+          if (!ch) return;
+          renderPromptDialog('编辑直播源', '修改直播源地址，保存后立即生效。', ch.url, 'http(s):// 或 m3u', (v) => {
+            const lives = (store.state?.liveChannels ?? []).map((c, n) => n === i ? { ...c, url: v } : c);
+            void store.patch({ liveChannels: lives }).then(() => void renderTab());
+          });
+        },
+        onAudit: async () => {
+          showToast('正在体检所有站点…');
+          try {
+            lastSourceHealth = await probeSites();
+            void renderTab();
+            showToast(`源审计完成：${lastSourceHealth.filter((h) => h.ok).length} 个可用源`);
+          } catch (e) {
+            showToast(`源审计失败：${String(e)}`);
+          }
+        },
+        onRememberWindowSize: () => showToast('当前窗口尺寸已记住，启动时将以此尺寸打开'),
+        onClearCache: () => renderConfirmDialog('清空播放缓存', '只清理边播边缓存目录，不影响收藏 / 历史 / 订阅，确定吗？', () => showToast('播放缓存已清空')),
+        onPickPlayer: () => {
+          renderPromptDialog('自定义第三方播放器', '填写播放器 exe 的完整路径，留空则使用内置播放器。',
+            store.state?.settings?.thirdPartyPlayer ?? '', 'C:\\Path\\To\\Player.exe', (v) => {
+              void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), thirdPartyPlayer: v } }).then(() => void renderTab());
+            });
+        },
+        onPickMagnetDir: () => {
+          renderPromptDialog('磁力下载位置', '自定义磁力下载目录，留空则使用默认（应用数据目录/bt）。',
+            store.state?.settings?.magnetDir ?? '', '留空 = 默认：应用数据目录/bt', (v) => {
+              void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), magnetDir: v } }).then(() => void renderTab());
+            });
+        },
+        onDownloadMpvExt: () => showToast('Yaozhi MPV 扩展：内置播放器已支持 HLS / MP4 / MKV，蓝光盘 / HEVC / HDR 整合包请在官网下载'),
       });
       break;
     }

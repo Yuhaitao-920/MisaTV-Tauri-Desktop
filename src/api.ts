@@ -84,6 +84,58 @@ export interface AppSettings {
   bufferMaxSec?: number;
   /** 边播缓存 */
   edgeCache?: boolean;
+
+  // ==== 设置页「播放与外观」按上游 1:1 补齐（v2.30）====
+  /** 主题模式：跟随系统 / 浅色 / 深色（与 AppState.theme 同步） */
+  themeMode?: 'system' | 'light' | 'dark';
+  /** 底部条模式：常驻 / 自动隐藏 */
+  bottomBarMode?: 'fixed' | 'auto';
+  /** 横条大小：紧凑 / 标准 / 较大 / 超大 */
+  barSize?: 'compact' | 'standard' | 'large' | 'xlarge';
+  /** 内置播放器独立窗口 */
+  playerStandalone?: boolean;
+  /** 分类浏览方式：换页 / 瀑布 */
+  categoryBrowse?: 'page' | 'waterfall';
+  /** 首页每行封面：auto / 4 / 5 / 6 / 7 / 8 */
+  homeCoverCount?: string;
+  /** 直播页布局：网格 / 平铺 */
+  liveLayout?: 'grid' | 'flat';
+  /** 播放时自动横屏 */
+  autoLandscape?: boolean;
+  /** 允许拖动小窗 */
+  miniWindowDrag?: boolean;
+  /** 历史保留条数（30-500） */
+  historyLimit?: number;
+  /** 鼠标移动唤出控制栏 */
+  hoverControls?: boolean;
+  /** 缓存容量上限 MB */
+  cacheLimitMb?: number;
+  /** 自定义第三方播放器路径（空串=未添加） */
+  thirdPartyPlayer?: string;
+  /** 下载后端：只用 aria2 / 优先迅雷云盘 */
+  downloadBackend?: 'aria2' | 'thunder';
+  /** 磁力优先使用迅雷云盘 */
+  magnetPreferThunder?: boolean;
+  /** 磁力下载位置（空串=默认应用数据目录/bt） */
+  magnetDir?: string;
+  /** 网络代理模式：直连 / 系统代理 / 自定义 */
+  networkProxy?: string;
+  /** asrt 字幕 token */
+  asrtToken?: string;
+  /** 自定义字幕 API 模板 */
+  customSubApi?: string;
+  /** 弹幕字号（像素） */
+  danmakuFontSize?: number;
+  /** 弹幕屏占比 */
+  danmakuArea?: number;
+  /** 弹幕速度 */
+  danmakuSpeed?: number;
+  /** 弹幕偏移秒数 */
+  danmakuOffset?: number;
+  /** 弹幕接口启用数量 */
+  danmakuApiCount?: number;
+  /** Yaozhi MPV 扩展是否已下载 */
+  mpvExtInstalled?: boolean;
 }
 
 export interface AppState {
@@ -150,18 +202,18 @@ export const defaultSettings: AppSettings = {
   progressMemory: true,
   autoPlay: true,
   immersiveMode: false,
-  danmakuEnabled: true,
+  danmakuEnabled: false,
   danmakuSize: 1,
-  danmakuOpacity: 1,
+  danmakuOpacity: 0.85,
   player: 'libmpv',
-  aspectRatio: '默认',
+  aspectRatio: '适应（保持比例）',
   defaultRate: 1,
-  homeColumns: 3,
+  homeColumns: 0,
   flowReceiveEnabled: false,
   contentFilterEnabled: true,
   incognito: false,
   bossKey: '',
-  accentIndex: 1,
+  accentIndex: 0,
   immersiveSubtitleCycle: true,
   immersiveLineWrap: '自动',
   autoLineSwitch: false,
@@ -169,6 +221,32 @@ export const defaultSettings: AppSettings = {
   bufferMinSec: 1,
   bufferMaxSec: 15,
   edgeCache: false,
+  // 播放与外观（按截图默认值）
+  themeMode: 'light',
+  bottomBarMode: 'fixed',
+  barSize: 'standard',
+  playerStandalone: false,
+  categoryBrowse: 'page',
+  homeCoverCount: 'auto',
+  liveLayout: 'grid',
+  autoLandscape: true,
+  miniWindowDrag: false,
+  historyLimit: 200,
+  hoverControls: true,
+  cacheLimitMb: 1024,
+  thirdPartyPlayer: '',
+  downloadBackend: 'aria2',
+  magnetPreferThunder: false,
+  magnetDir: '',
+  networkProxy: '直连',
+  asrtToken: '',
+  customSubApi: '',
+  danmakuFontSize: 24,
+  danmakuArea: 100,
+  danmakuSpeed: 110,
+  danmakuOffset: 0,
+  danmakuApiCount: 1,
+  mpvExtInstalled: false,
 };
 
 const fallback: AppState = {

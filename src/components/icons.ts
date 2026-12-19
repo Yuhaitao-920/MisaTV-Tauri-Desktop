@@ -50,6 +50,11 @@ export const icons = {
   devices: wrap('<rect x="3" y="5" width="14" height="10" rx="1.5"/><path d="M7 19h8M17 9h3a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1h-3"/>'),
   upward: wrap('<path d="M12 19V5M6 11l6-6 6 6"/>'),
   timer: wrap('<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>'),
+  check: wrap('<path d="m5 12 4.5 4.5L19 7"/>'),
+  delete: wrap('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  file: wrap('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/>'),
+  code: wrap('<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>'),
+  link: wrap('<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>'),
 } as const;
 
 export type IconName = keyof typeof icons;
