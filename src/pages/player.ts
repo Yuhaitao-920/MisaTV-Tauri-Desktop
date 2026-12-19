@@ -495,8 +495,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // （对齐上游 Android 的横/竖屏切换），两者互不冲突。
   const fsBtn = root.querySelector<HTMLButtonElement>('#btn-fullscreen')!;
   let immersive = false;
-  fsBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
+  // 对齐上游：双击画面与全屏按钮共用同一入口，状态只在此处翻转，避免两者不一致。
+  const toggleFullscreen = () => {
     immersive = !immersive;
     setLabel(fsBtn, immersive ? '退出全屏' : '全屏');
     fsBtn.title = immersive ? '退出全屏' : '全屏';
@@ -505,7 +505,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         // 窗口进入/退出全屏后尺寸变化，重新把 mpv 子窗口贴合客户区。
         window.setTimeout(() => void mpv.syncVideo().catch(() => {}), 250);
       })
-      .catch(() => toast('全屏切换失败'));
+      .catch(() => {
+        // 切换失败要把状态翻回来，否则按钮文案与真实全屏状态不符。
+        immersive = !immersive;
+        setLabel(fsBtn, immersive ? '退出全屏' : '全屏');
+        toast('全屏切换失败');
+      });
+  };
+  fsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleFullscreen();
   });
 
   // 方向切换（竖屏看剧）：上游 _applyAndroidOrientation 的入口，收进设置面板，
@@ -543,6 +552,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   //   - 单击只切换播放/暂停，取消「点左右半屏快退/快进」（用户要求，改由进度条拖拽）；
   //   - 避开上下系统栏手势区，滑动量按可用高度的 65% 换算（上游 _onVerticalDragUpdate）。
   let touchStart: { x: number; y: number; t: number } | null = null;
+  let clickTimer = 0; // 单击延迟执行，给双击判定留出窗口（对齐上游手势仲裁）
   let volume = 100;
   const setVolume = (v: number) => {
     volume = Math.min(100, Math.max(0, Math.round(v)));
@@ -582,11 +592,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         toast('左半屏为亮度区（本设备未启用）');
       }
     } else if (Math.abs(dx) < 30 && Math.abs(dy) < 30 && dt < 400) {
-      void togglePlay();
+      // 对齐上游：单击要等过双击判定窗口再执行，否则双击会顺带触发两次播放/暂停。
+      clearTimeout(clickTimer);
+      clickTimer = window.setTimeout(() => void togglePlay(), 260);
     }
     showControls();
   });
-  surface.addEventListener('dblclick', () => void togglePlay());
+  // 对齐上游 player_page.dart：双击画面切换全屏（放大），单击才是播放/暂停。
+  // 桌面版旧实现双击绑成了 togglePlay，导致「双击不能放大」。
+  surface.addEventListener('dblclick', (e) => {
+    e.preventDefault();
+    clearTimeout(clickTimer); // 取消单击延迟，避免双击时误触发播放/暂停
+    toggleFullscreen();
+  });
 
   // 直播识别：HLS 地址或超长 duration（上游 _detectLive 用 24h 哨兵），
   // 直播无进度轴，隐藏进度条并显示「直播中」，避免拖动 seek 报错。
@@ -808,6 +826,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(poll);
     clearInterval(watchdogTimer);
     clearInterval(dmTimer);
+    clearTimeout(clickTimer);
     window.removeEventListener('resize', onResize);
     clearSleep();
     danmaku.stop();
