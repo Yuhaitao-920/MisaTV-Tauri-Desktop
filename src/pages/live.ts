@@ -11,7 +11,8 @@ import { escapeHtml } from './home';
  */
 export interface LiveHandlers {
   onImport: () => void;
-  onPlay: (title: string, url: string, channels: LiveChannel[]) => void;
+  /** 点击频道即播（对齐上游 openLivePlayer）；sourceName 为订阅源显示名（顶栏副标题）。 */
+  onPlay: (title: string, url: string, channels: LiveChannel[], sourceName?: string) => void;
   onRefresh?: () => void;
   onExport?: () => void;
   /** 展开订阅源（远程 m3u/txt → 频道列表），对齐上游 liveService.load。 */
@@ -35,12 +36,12 @@ function groupChannels(channels: LiveChannel[]): Array<{ name: string; items: Li
   return groups;
 }
 
-function tileHtml(c: LiveChannel, all: LiveChannel[]): string {
+function tileHtml(c: LiveChannel, all: LiveChannel[], sourceName = ''): string {
   const first = Array.from(c.name.trim())[0] ?? '?';
   // 同一频道名可能有多条线路（本地订阅里以同名重复出现），统计条数。
   const lineCount = all.filter((x) => x.name === c.name).length;
   return `
-    <button class="live-tile" data-live-url="${escapeHtml(c.url)}" data-title="${escapeHtml(c.name)}">
+    <button class="live-tile" data-live-url="${escapeHtml(c.url)}" data-title="${escapeHtml(c.name)}" data-source-name="${escapeHtml(sourceName)}">
       <span class="live-tile__logo">${escapeHtml(first)}</span>
       <span class="live-tile__body">
         <span class="live-tile__name">${escapeHtml(c.name)}</span>
@@ -97,7 +98,7 @@ export function renderLive(state: AppState | null): string {
 }
 
 /** 渲染展开后的分组 + 频道网格（对齐上游 _DesktopBody）。 */
-function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHandlers['onPlay'], allSources: LiveChannel[]): void {
+function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHandlers['onPlay'], allSources: LiveChannel[], sourceName = ''): void {
   const groups = groupChannels(channels);
   if (!groups.length) {
     body.innerHTML = `<div class="empty empty--guide"><div class="empty__icon">${icons.live}</div><div class="empty__title">没有解析到频道</div><div class="empty__msg">订阅内容可能为空，或格式暂不支持。</div></div>`;
@@ -109,7 +110,7 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHand
         ${groups.map((g, i) => `<button class="live-group ${i === 0 ? 'is-active' : ''}" data-group="${i}"><span class="live-group__name">${escapeHtml(g.name)}</span><span class="live-group__count">${g.items.length}</span></button>`).join('')}
       </div>
       <div class="live-grid-wrap">
-        ${groups.map((g, i) => `<div class="live-grid" data-grid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.items.map((c) => tileHtml(c, allSources)).join('')}</div>`).join('')}
+        ${groups.map((g, i) => `<div class="live-grid" data-grid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.items.map((c) => tileHtml(c, allSources, sourceName)).join('')}</div>`).join('')}
       </div>
     </div>`;
 
@@ -127,7 +128,7 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHand
   // 频道播放
   body.querySelectorAll<HTMLButtonElement>('[data-live-url]').forEach((btn) => {
     btn.addEventListener('click', () =>
-      onPlay(btn.dataset.title ?? '', btn.dataset.liveUrl ?? '', channels),
+      onPlay(btn.dataset.title ?? '', btn.dataset.liveUrl ?? '', channels, btn.dataset.sourceName ?? ''),
     );
   });
 }
@@ -169,7 +170,7 @@ export function bindLive(
     currentChannels = channels;
     const groups = groupChannels(channels);
     if (sub) sub.textContent = `${sources.length} 条线路 · ${groups.length} 个分组`;
-    renderBody(body, channels, handlers.onPlay, channels);
+    renderBody(body, channels, handlers.onPlay, channels, source.name);
   };
 
   // 订阅源切换

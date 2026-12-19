@@ -53,7 +53,7 @@ import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFeatures, renderFeatures, openFeatureDialog } from './pages/features';
 import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
 import { bindDetail, parseEpisodes, renderDetail } from './pages/detail';
-import { bindPlayer, renderPlayer } from './pages/player';
+import { bindPlayer, renderPlayer, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
   renderDavBrowse, bindDavBrowse,
   renderMediaLibrary, bindMediaLibrary, type MediaTab,
@@ -127,6 +127,10 @@ let currentPlaySourceUrl = '';
  *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
 let pendingResumeAt = 0;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
+/** 当前直播播放器上下文（对齐上游 LivePlayerPage）：仅直播时非空，切回点播时清空。 */
+let currentLive: LivePlayerInfo | null = null;
+/** 直播订阅源名称（顶栏副标题「线路 · 订阅源」的订阅源部分）。 */
+let currentLiveSourceName = '';
 /** 当前页面影片列表，供打开详情时取回完整 Vod（含 source）。 */
 let listCache: Vod[] = [];
 /** 首页完整数据（未分类过滤），切换分类时本地即时过滤，避免重复联网。 */
@@ -1177,6 +1181,7 @@ async function renderTab() {
       episodes: currentEpisodes,
       headers: currentPlayHeaders,
       resumeAt: pendingResumeAt,
+      live: currentLive ?? undefined,
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
@@ -1318,14 +1323,14 @@ async function renderTab() {
               showToast(`已导入 ${count} 个频道`);
             },
           ),
-        onPlay: (title, url, channels) => {
-          // 对齐上游 open_player.dart：直播走独立的 LivePlayerPage（频道列表 + 节目单）。
+        onPlay: (title, url, channels, sourceName) => {
+          // 对齐上游 open_player.dart：点频道直接进直播播放器（LivePlayerPage），
+          // 不再经过「开始播放」中间页。频道 UA/Referer 从索引取回，换台/线路菜单
+          // 用当前展开的整份频道列表。
           const list = channels?.length ? channels : store.state?.liveChannels ?? [];
           rememberLiveChannels(list);
-          openSecondary({
-            kind: 'live-player',
-            ctx: { title, url, channels: list },
-          });
+          const ch = liveChannelIndex.get(url) ?? list.find((c) => c.url === url);
+          void enterLivePlayer(title, url, ch?.ua, ch?.referer, ch?.origin, sourceName, list);
         },
         onFetch: async (url) => {
           const list = await fetchLiveSubscription(url);
@@ -1648,6 +1653,7 @@ async function enterPlayer(title: string, url: string, allowLogin = true) {
 }
 
 async function doEnterPlayer(title: string, url: string, allowLogin = true) {
+  currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
   currentTitle = title;
   currentPlaySourceUrl = url;
   // 不要把选集里的原始 ID（例如夸克分享 token）当成播放地址。
@@ -1732,6 +1738,8 @@ async function enterLivePlayer(
   ua = '',
   referer = '',
   origin = '',
+  sourceName?: string,
+  channels?: LiveLine[],
 ) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
@@ -1748,6 +1756,45 @@ async function enterLivePlayer(
     if (ua.trim()) headers['User-Agent'] = ua.trim();
     if (referer.trim()) headers['Referer'] = referer.trim();
     if (origin.trim()) headers['Origin'] = origin.trim();
+
+    // 构建直播播放器上下文（对齐上游 LivePlayerPage：频道 / 源 / 线路 / 换台分组）。
+    const srcName = sourceName ?? currentLiveSourceName ?? '直播';
+    const all = channels?.length ? channels : (currentLive?.groups.flatMap((g) => g.channels) ?? []);
+    // 同一频道名的多条线路；当前线路按下标定位。
+    const lines = all.filter((c) => c.name === title);
+    const lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua, referer, origin }];
+    let lineIndex = lineList.findIndex((c) => c.url === url);
+    if (lineIndex < 0) lineIndex = 0;
+    // 分组：按 group 归类（直播页 tile 的 group 字段）。
+    const groupMap = new Map<string, LiveLine[]>();
+    for (const c of all) {
+      const g = (c as unknown as { group?: string | null }).group || '默认';
+      if (!groupMap.has(g)) groupMap.set(g, []);
+      groupMap.get(g)!.push(c);
+    }
+    const groups = Array.from(groupMap, ([name, chs]) => ({ name, channels: chs }));
+    // 顶栏线路名：上游「源1」按线路序号命名；同名多条时显示「源N」。
+    const lineName = lineList.length > 1 ? `源${lineIndex + 1}` : (lineList[0]?.name?.startsWith('源') ? lineList[0].name : '源1');
+    currentLiveSourceName = srcName;
+    currentLive = {
+      channelName: title,
+      sourceName: srcName,
+      lineName,
+      lines: lineList,
+      lineIndex,
+      groups,
+      onSwitchLine: (line) => {
+        void enterLivePlayer(title, line.url, line.ua, line.referer, line.origin, srcName, all);
+      },
+      onSwitchChannel: (ch) => {
+        void enterLivePlayer(ch.name, ch.url, ch.ua, ch.referer, ch.origin, srcName, all);
+      },
+      onRefresh: () => {
+        // 刷新：清掉解析锁，重新走一次（CDN 签名可能已过期）。
+        enteringPlayer.delete(url);
+        void enterLivePlayer(title, url, ua, referer, origin, srcName, all);
+      },
+    };
 
     currentTitle = title;
     currentPlaySourceUrl = url;

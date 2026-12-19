@@ -1212,6 +1212,45 @@ pub fn window_close(window: tauri::Window) {
     let _ = window.close();
 }
 
+/// 直播播放器顶栏「置顶」：对齐上游 _toggleAlwaysOnTop（仅本次播放生效）。
+#[tauri::command]
+pub fn window_set_always_on_top(window: tauri::Window, on: bool) {
+    log::info!("[Window] set always_on_top: {}", on);
+    let _ = window.set_always_on_top(on);
+}
+
+/// 直播播放器顶栏「画中画 / 小窗」：对齐上游 _toggleMini 的桌面等效实现——
+/// 缩小主窗口并置顶，再点一次恢复原尺寸与位置。mpv 子窗口随窗口 resize 由
+/// 前端 syncVideo 重新贴合。
+#[tauri::command]
+pub fn window_toggle_pip(window: tauri::Window) -> bool {
+    use std::sync::Mutex;
+    static PIP_RESTORE: Mutex<Option<(tauri::PhysicalSize<u32>, tauri::PhysicalPosition<i32>)>> =
+        Mutex::new(None);
+    let mut guard = match PIP_RESTORE.lock() {
+        Ok(g) => g,
+        Err(_) => return false,
+    };
+    if let Some((size, pos)) = guard.take() {
+        let _ = window.set_always_on_top(false);
+        let _ = window.set_size(size);
+        let _ = window.set_position(pos);
+        log::info!("[Window] exit pip: restore size/pos");
+        return false;
+    }
+    if let Ok(size) = window.inner_size() {
+        let pos = window.outer_position()
+            .map(|p| tauri::PhysicalPosition { x: p.x, y: p.y })
+            .unwrap_or(tauri::PhysicalPosition { x: 80, y: 80 });
+        *guard = Some((size, pos));
+    }
+    let _ = window.set_always_on_top(true);
+    let _ = window.set_size(tauri::PhysicalSize::new(480, 300));
+    let _ = window.set_position(tauri::PhysicalPosition::new(80, 80));
+    log::info!("[Window] enter pip: 480x300 always-on-top");
+    true
+}
+
 /// 所有页面顶部拖拽：由前端在 pointerdown 时调用，覆盖详情 / 播放器 /
 /// 二级及以下页面——这些页面会隐藏全局标题栏，只靠 `data-tauri-drag-region`
 /// 无法覆盖到页面自己的顶栏。

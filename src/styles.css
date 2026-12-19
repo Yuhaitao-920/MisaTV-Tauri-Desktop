@@ -648,6 +648,37 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .setting-chip.is-active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 /* 退出沉浸式全屏时保持控制条常亮 */
 .player-page--chrome .player-controls, .player-page--chrome .player-top { opacity: 1 !important; }
+
+/* ---------- 直播播放器控制栏（对齐上游 live_player_page.dart / 用户截图） ----------
+ * 顶栏：返回 + 频道名 + 「线路 · 订阅源」(+EPG) + 置顶/画中画/线路/电源；
+ * 底栏：播放/暂停 · 音量 · 换台 + 详情/诊断/刷新/全屏，无进度条。
+ */
+.player-top--live { padding-bottom: 30px; }
+.player-top--live .player-top__title { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
+.player-top--live .player-top__title strong { font-size: 16px; font-weight: 700; }
+.player-top--live .player-top__title small { margin-top: 0; font-size: 12px; color: rgba(255,255,255,.7); }
+.player-top--live .player-top__epg { font-size: 11px !important; color: rgba(255,255,255,.54) !important; }
+.player-top--live .player-top__epg--next { color: rgba(255,255,255,.38) !important; }
+.player-top--live #btn-live-on-top.is-active { color: var(--accent); }
+.player-top--live #btn-live-lines { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; color: #fff; font-size: 12px; }
+.player-controls--live { padding-top: 30px; }
+.player-controls--live .player-row__right { gap: 2px; }
+.player-controls--live .player-text-btn { color: rgba(255,255,255,.85); }
+.player-controls--live .player-text-btn.is-active { color: var(--accent); }
+/* 直播底栏对齐上游截图：换台 / 详情 / 诊断 图标 + 文字（桌面端也显示）。
+ * icon-btn 基类固定 36px 宽会挤压文字，这里给带文字的按钮放开宽度。 */
+.player-page--live .player-controls .player-text-btn,
+.player-page--live .player-top__actions .player-text-btn {
+  width: auto; min-width: 36px; height: 36px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  padding: 0 8px; white-space: nowrap; border-radius: 12px;
+}
+.player-page--live .player-controls .player-text-btn__label,
+.player-page--live .player-top__actions .player-text-btn__label { display: inline-block; white-space: nowrap; }
+/* 换台面板复用直播页分组 + 频道网格；在 sheet 里给足高度 */
+.player-sheet .live-desktop { gap: 12px; }
+.player-sheet .live-sidebar { max-height: 46vh; width: 150px; }
+.player-sheet .live-grid-wrap { max-height: 46vh; overflow-y: auto; }
 .switch { width: 42px; height: 24px; border-radius: 999px; background: var(--outline); position: relative; }
 .switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s; }
 .switch.is-on { background: var(--accent); }

@@ -1403,6 +1403,8 @@ export async function windowToggleMaximize(): Promise<void> { return invoke<void
 /** 播放器全屏：主窗口级 set_fullscreen（对齐上游桌面端）。 */
 export async function windowToggleFullscreen(): Promise<void> { return invoke<void>('window_toggle_fullscreen'); }
 export async function windowClose(): Promise<void> { return invoke<void>('window_close'); }
+export async function windowSetAlwaysOnTop(on: boolean): Promise<void> { return invoke<void>('window_set_always_on_top', { on }); }
+export async function windowTogglePip(): Promise<boolean> { return invoke<boolean>('window_toggle_pip'); }
 /** 页面顶部拖拽：详情 / 播放器 / 二级及以下页面隐藏全局标题栏时由前端调用。 */
 export async function windowStartDrag(): Promise<void> { return invoke<void>('window_start_drag'); }
 /** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */

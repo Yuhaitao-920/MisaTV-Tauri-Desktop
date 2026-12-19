@@ -1,5 +1,9 @@
 import { icons } from '../components/icons';
-import { mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen, logFrontend, type TrackInfo, type Vod, type AppSettings, defaultSettings } from '../api';
+import {
+  mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
+  windowSetAlwaysOnTop, windowTogglePip, logFrontend,
+  type TrackInfo, type Vod, type AppSettings, defaultSettings,
+} from '../api';
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
 const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
@@ -24,6 +28,44 @@ export interface PlayerContext {
   onReload?: (resumeAt: number) => void;
   /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
   resumeAt?: number;
+  /** 直播模式：对齐上游 live_player_page.dart 的专用控制栏与交互。 */
+  live?: LivePlayerInfo;
+}
+
+/** 直播频道的一条线路（对齐上游 LiveLine）。 */
+export interface LiveLine {
+  name: string;
+  url: string;
+  ua?: string;
+  referer?: string;
+  origin?: string;
+}
+
+/** 直播播放器上下文（对齐上游 LivePlayerPage 的构造参数）。 */
+export interface LivePlayerInfo {
+  /** 频道名（顶栏主标题，如 CCTV1） */
+  channelName: string;
+  /** 订阅源显示名（顶栏副标题，如 Kimentanm） */
+  sourceName: string;
+  /** 当前线路名（如 源1） */
+  lineName: string;
+  /** 本频道全部线路 */
+  lines: LiveLine[];
+  /** 当前线路下标 */
+  lineIndex: number;
+  /** 全部分组（换台菜单用），每组含频道列表 */
+  groups: Array<{ name: string; channels: LiveLine[] }>;
+  /** EPG：正在播 / 下一档（可选） */
+  epgNow?: string;
+  epgNext?: string;
+  /** 切线路（顶栏「N 条线路」+ 菜单） */
+  onSwitchLine?: (line: LiveLine) => void;
+  /** 换台（底栏「换台」菜单） */
+  onSwitchChannel?: (ch: LiveLine) => void;
+  /** 刷新当前线路（底栏刷新按钮） */
+  onRefresh?: () => void;
+  /** 详情面板内容（底栏「详情」） */
+  onDetail?: () => void;
 }
 
 function esc(s: string) {
@@ -44,13 +86,26 @@ function fmt(sec: number): string {
 export function renderPlayer(ctx: PlayerContext): string {
   const settings = ctx.settings ?? defaultSettings;
   const episodes = ctx.episodes ?? [];
-  return `
-    <div class="player-page" id="page-player">
-      <div class="player-surface" id="player-surface">
-        <div class="player-surface__placeholder">正在初始化播放器…</div>
-      </div>
-      <canvas class="danmaku-canvas" id="danmaku-canvas" style="display:${settings.danmakuEnabled ? 'block' : 'none'}"></canvas>
-
+  const live = ctx.live;
+  // 直播专用控制栏：1:1 对齐上游 live_player_page.dart（用户截图）。
+  // 顶栏：返回 · 频道名 · 「线路 · 订阅源」（+EPG）+ 置顶/画中画/N条线路/电源；
+  // 底栏：播放/暂停 · 音量 · 换台 + 右侧 详情/诊断/刷新/全屏；直播无进度条。
+  const topBar = live ? `
+      <div class="player-top player-top--live" id="player-top">
+        <button class="icon-btn" data-player-back>${icons.back}</button>
+        <div class="player-top__title" data-tauri-drag-region>
+          <strong>${esc(live.channelName)}</strong>
+          <small>${esc(live.lineName)} · ${esc(live.sourceName)}</small>
+          ${live.epgNow ? `<small class="player-top__epg">正在播 ${esc(live.epgNow)}</small>` : ''}
+          ${live.epgNext ? `<small class="player-top__epg player-top__epg--next">下一档 ${esc(live.epgNext)}</small>` : ''}
+        </div>
+        <span class="player-top__actions">
+          <button class="icon-btn" id="btn-live-on-top" title="窗口置顶">${icons.pin}</button>
+          <button class="icon-btn" id="btn-live-pip" title="画中画/小窗">${icons.pip}</button>
+          ${live.lines.length > 1 ? `<button class="icon-btn player-text-btn" id="btn-live-lines" title="切换线路">${icons.list}<span class="player-text-btn__label">${live.lines.length} 条线路</span></button>` : ''}
+          <button class="icon-btn" id="btn-win-close" title="退出软件">${icons.power}</button>
+        </span>
+      </div>` : `
       <div class="player-top" id="player-top">
         <button class="icon-btn" data-player-back>${icons.back}</button>
         <div class="player-top__title" data-tauri-drag-region>
@@ -64,14 +119,23 @@ export function renderPlayer(ctx: PlayerContext): string {
           <button class="icon-btn" id="btn-win-min" title="最小化">${icons.minimize}</button>
           <button class="icon-btn" id="btn-win-close" title="关闭">${icons.power}</button>
         </span>
-      </div>
-
-      <div class="player-center" id="player-center">
-        <button class="player-round" id="btn-back10" title="上一集">${icons.prev}</button>
-        <button class="player-round player-round--main" id="btn-big-play">${icons.play}</button>
-        <button class="player-round" id="btn-forward10" title="下一集">${icons.next}</button>
-      </div>
-
+      </div>`;
+  const bottomBar = live ? `
+      <div class="player-controls player-controls--live" id="player-controls">
+        <div class="player-row">
+          <div class="player-row__left">
+            <button class="icon-btn" id="btn-play">${icons.play}</button>
+            <button class="icon-btn" id="btn-volume-toggle" title="音量：点按静音，上下拖动调节">${icons.volume}</button>
+            <button class="icon-btn player-text-btn" id="btn-live-channels" title="换台">${icons.grid}<span class="player-text-btn__label">换台</span></button>
+          </div>
+          <div class="player-row__right">
+            <button class="icon-btn player-text-btn" id="btn-live-detail" title="播放详情">${icons.analytics}<span class="player-text-btn__label">详情</span></button>
+            <button class="icon-btn player-text-btn" id="btn-live-diagnose" title="本次播放诊断">${icons.monitorHeart}<span class="player-text-btn__label">诊断</span></button>
+            <button class="icon-btn" id="btn-live-refresh" title="刷新">${icons.refresh}</button>
+            <button class="icon-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}</button>
+          </div>
+        </div>
+      </div>` : `
       <div class="player-controls" id="player-controls">
         <div class="player-progress-row" id="player-progress-row">
           <span class="player-time" id="player-time">0:00</span>
@@ -101,7 +165,23 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn player-text-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}<span class="player-text-btn__label">全屏</span></button>
           </div>
         </div>
+      </div>`;
+  return `
+    <div class="player-page${live ? ' player-page--live' : ''}" id="page-player">
+      <div class="player-surface" id="player-surface">
+        <div class="player-surface__placeholder">正在初始化播放器…</div>
       </div>
+      <canvas class="danmaku-canvas" id="danmaku-canvas" style="display:${settings.danmakuEnabled ? 'block' : 'none'}"></canvas>
+
+      ${topBar}
+
+      <div class="player-center" id="player-center">
+        <button class="player-round" id="btn-back10" title="上一集">${icons.prev}</button>
+        <button class="player-round player-round--main" id="btn-big-play">${icons.play}</button>
+        <button class="player-round" id="btn-forward10" title="下一集">${icons.next}</button>
+      </div>
+
+      ${bottomBar}
 
       <div class="player-sheet" id="player-sheet" style="display:none"></div>
       <div class="toast" id="player-toast" style="display:none"></div>
@@ -184,10 +264,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const surface = root.querySelector<HTMLElement>('#player-surface')!;
   const playBtn = root.querySelector<HTMLButtonElement>('#btn-play')!;
   const bigPlay = root.querySelector<HTMLButtonElement>('#btn-big-play')!;
-  const fill = root.querySelector<HTMLElement>('#player-progress-fill')!;
-  const thumb = root.querySelector<HTMLElement>('#player-progress-thumb')!;
-  const timeEl = root.querySelector<HTMLElement>('#player-time')!;
-  const totalEl = root.querySelector<HTMLElement>('#player-time-total')!;
+  // 直播模式无进度条，这些节点不存在：用可空引用，所有写入点以 ?. 保护。
+  const fill = root.querySelector<HTMLElement>('#player-progress-fill');
+  const thumb = root.querySelector<HTMLElement>('#player-progress-thumb');
+  const timeEl = root.querySelector<HTMLElement>('#player-time');
+  const totalEl = root.querySelector<HTMLElement>('#player-time-total');
   const controls = root.querySelector<HTMLElement>('#player-controls')!;
   const top = root.querySelector<HTMLElement>('#player-top')!;
   const sheet = root.querySelector<HTMLElement>('#player-sheet')!;
@@ -449,8 +530,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 倍速
   const rates = [1, 1.25, 1.5, 2, 0.75];
   let rate = s.defaultRate;
-  const rateBtn = root.querySelector<HTMLButtonElement>('#btn-rate')!;
-  rateBtn.addEventListener('click', (e) => {
+  const rateBtn = root.querySelector<HTMLButtonElement>('#btn-rate');
+  rateBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     rate = rates[(rates.indexOf(rate) + 1) % rates.length];
     setLabel(rateBtn, `${rate.toFixed(2).replace(/0$/, '')}×`);
@@ -471,7 +552,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
 
   // 弹幕开关
-  const dmBtn = root.querySelector<HTMLButtonElement>('#btn-danmaku')!;
+  const dmBtn = root.querySelector<HTMLButtonElement>('#btn-danmaku');
   let dmOn = s.danmakuEnabled;
   const setDm = (on: boolean) => {
     dmOn = on;
@@ -480,7 +561,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (!on) danmaku.clear();
     else danmaku.push('弹幕已开启');
   };
-  dmBtn.addEventListener('click', (e) => { e.stopPropagation(); setDm(!dmOn); });
+  dmBtn?.addEventListener('click', (e) => { e.stopPropagation(); setDm(!dmOn); });
 
   // 播放设置面板：对齐上游 _showPlaybackSettings，把画面比例 / 音轨 / 字幕
   // 合并进同一个入口，避免底部出现「字幕」「轨道」「比例」重复按钮。
@@ -567,6 +648,155 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     toggleFullscreen();
   });
 
+  // ===== 直播专用控制栏（对齐上游 live_player_page.dart）=====
+  if (ctx.live) {
+    const li = ctx.live;
+    // 置顶：对齐上游 _toggleAlwaysOnTop（仅本次播放生效）
+    let onTop = false;
+    const onTopBtn = root.querySelector<HTMLButtonElement>('#btn-live-on-top');
+    onTopBtn?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onTop = !onTop;
+      void windowSetAlwaysOnTop(onTop).catch(() => {});
+      onTopBtn.classList.toggle('is-active', onTop);
+      toast(onTop ? '窗口已置顶（仅本次播放生效）' : '已取消窗口置顶');
+    });
+    // 画中画/小窗：对齐上游 _toggleMini，桌面等效为缩小并置顶
+    root.querySelector('#btn-live-pip')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void windowTogglePip().then((mini) => toast(mini ? '小窗播放' : '已退出小窗')).catch(() => toast('小窗切换失败'));
+    });
+    // 线路切换：顶栏「N 条线路」→ 底部 sheet 列出本频道全部线路（对齐上游 _showLines）
+    const showLines = () => {
+      if (li.lines.length <= 1) { toast('该频道只有一条线路'); return; }
+      sheet.innerHTML = `
+        <div class="player-sheet__head">线路 · ${esc(li.channelName)} <button data-sheet-close>✕</button></div>
+        <div class="sub-list">${li.lines.map((ln, i) => `
+          <button class="sub-list-row ${i === li.lineIndex ? 'is-selected' : ''}" data-line="${i}">
+            <span class="sub-list-row__icon">${icons.list}</span>
+            <span class="sub-list-row__body"><span class="sub-list-row__title">${esc(ln.name)}</span>
+            <span class="sub-list-row__sub">${i === li.lineIndex ? '正在使用' : '点击切换'}</span></span>
+          </button>`).join('')}</div>`;
+      sheet.style.display = 'block';
+      sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+      sheet.querySelectorAll<HTMLElement>('[data-line]').forEach((b) =>
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const idx = Number(b.dataset.line ?? 0);
+          sheet.style.display = 'none';
+          if (idx !== li.lineIndex) li.onSwitchLine?.(li.lines[idx]);
+        }));
+    };
+    root.querySelector('#btn-live-lines')?.addEventListener('click', (e) => { e.stopPropagation(); showLines(); });
+    // 换台：对齐上游 _showChannelPicker 两级菜单（左分组 → 右频道网格）。
+    // 复用直播页 .live-desktop/.live-sidebar/.live-grid/.live-tile 样式，保持视觉一致。
+    const showChannelPicker = () => {
+      const groups = li.groups;
+      if (!groups.length) { toast('没有可换的频道'); return; }
+      sheet.innerHTML = `
+        <div class="player-sheet__head">换台 <button data-sheet-close>✕</button></div>
+        <div class="live-desktop">
+          <div class="live-sidebar" id="picker-sidebar">
+            ${groups.map((g, i) => `<button class="live-group ${i === 0 ? 'is-active' : ''}" data-pgroup="${i}"><span class="live-group__name">${esc(g.name)}</span><span class="live-group__count">${g.channels.length}</span></button>`).join('')}
+          </div>
+          <div class="live-grid-wrap">
+            ${groups.map((g, i) => `<div class="live-grid" data-pgrid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.channels.map((c, j) => `
+              <button class="live-tile" data-pch="${i}:${j}" title="${esc(c.name)}">
+                <span class="live-tile__logo">${esc(Array.from(c.name.trim())[0] ?? '?')}</span>
+                <span class="live-tile__body"><span class="live-tile__name">${esc(c.name)}</span>
+                <span class="live-tile__sub">${esc(c.name === li.channelName ? '正在播放' : '点击换台')}</span></span>
+                <span class="live-tile__play">${icons.play}</span>
+              </button>`).join('')}</div>`).join('')}
+          </div>
+        </div>`;
+      sheet.style.display = 'block';
+      sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+      sheet.querySelectorAll<HTMLElement>('[data-pgroup]').forEach((b) =>
+        b.addEventListener('click', () => {
+          const g = b.dataset.pgroup;
+          sheet.querySelectorAll('[data-pgroup]').forEach((x) => x.classList.remove('is-active'));
+          b.classList.add('is-active');
+          sheet.querySelectorAll<HTMLElement>('[data-pgrid]').forEach((grid) => {
+            grid.style.display = grid.dataset.pgrid === g ? 'grid' : 'none';
+          });
+        }));
+      sheet.querySelectorAll<HTMLElement>('[data-pch]').forEach((b) =>
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const [gi, ci] = (b.dataset.pch ?? '').split(':').map(Number);
+          const ch = groups[gi]?.channels[ci];
+          if (!ch) return;
+          sheet.style.display = 'none';
+          if (ch.name !== li.channelName || ch.url !== li.lines[li.lineIndex]?.url) li.onSwitchChannel?.(ch);
+          else toast('正在播放该频道');
+        }));
+    };
+    root.querySelector('#btn-live-channels')?.addEventListener('click', (e) => { e.stopPropagation(); showChannelPicker(); });
+    // 详情：对齐上游 _toggleDetails 的信息悬浮层（频道 / 线路 / 订阅源 / EPG / 播放状态）
+    root.querySelector('#btn-live-detail')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cur = li.lines[li.lineIndex];
+      sheet.innerHTML = `
+        <div class="player-sheet__head">直播详情 <button data-sheet-close>✕</button></div>
+        <div class="setting-item"><span class="setting-item__label">频道</span><span class="setting-item__value">${esc(li.channelName)}</span></div>
+        <div class="setting-item"><span class="setting-item__label">线路</span><span class="setting-item__value">${esc(li.lineName)}（${li.lineIndex + 1}/${li.lines.length}）</span></div>
+        <div class="setting-item"><span class="setting-item__label">订阅源</span><span class="setting-item__value">${esc(li.sourceName)}</span></div>
+        ${li.epgNow ? `<div class="setting-item"><span class="setting-item__label">正在播</span><span class="setting-item__value">${esc(li.epgNow)}</span></div>` : ''}
+        ${li.epgNext ? `<div class="setting-item"><span class="setting-item__label">下一档</span><span class="setting-item__value">${esc(li.epgNext)}</span></div>` : ''}
+        <div class="setting-item"><span class="setting-item__label">播放地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((cur?.url ?? ctx.url).slice(0, 160))}</span></div>`;
+      sheet.style.display = 'block';
+      sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+      li.onDetail?.();
+      showControls();
+    });
+    // 诊断：对齐上游 _showLiveDiagnosis「本次播放诊断」
+    root.querySelector('#btn-live-diagnose')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void mpv.getState().then((st) => {
+        sheet.innerHTML = `
+          <div class="player-sheet__head">本次播放诊断 <button data-sheet-close>✕</button></div>
+          <div class="setting-item"><span class="setting-item__label">频道</span><span class="setting-item__value">${esc(li.channelName)} · ${esc(li.lineName)}</span></div>
+          <div class="setting-item"><span class="setting-item__label">播放状态</span><span class="setting-item__value">${st.paused ? '已暂停' : '播放中'}</span></div>
+          <div class="setting-item"><span class="setting-item__label">已播时长</span><span class="setting-item__value">${fmt(st.timePos)}</span></div>
+          <div class="setting-item"><span class="setting-item__label">请求头</span><span class="setting-item__value">${Object.keys(ctx.headers ?? {}).length ? esc(Object.keys(ctx.headers ?? {}).join(', ')) : '无'}</span></div>
+          <div class="setting-item"><span class="setting-item__label">最终地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((st.path || ctx.url).slice(0, 160))}</span></div>`;
+        sheet.style.display = 'block';
+        sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+        showControls();
+      }).catch(() => toast('诊断信息读取失败'));
+    });
+    // 刷新：对齐上游 _open(_line) 重新打开当前线路
+    root.querySelector('#btn-live-refresh')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      toast('正在刷新当前线路…');
+      li.onRefresh?.();
+    });
+    // 键盘：直播模式 ↑/↓ = 换台（对齐上游），Enter = 全屏，其余沿用通用语义。
+    const livePrevChannel = () => {
+      const cur = li.lines[li.lineIndex];
+      const all = li.groups.flatMap((g) => g.channels);
+      const i = all.findIndex((c) => c.url === cur?.url && c.name === cur?.name);
+      if (i > 0) li.onSwitchChannel?.(all[i - 1]);
+      else toast('已经是第一个频道');
+    };
+    const liveNextChannel = () => {
+      const cur = li.lines[li.lineIndex];
+      const all = li.groups.flatMap((g) => g.channels);
+      const i = all.findIndex((c) => c.url === cur?.url && c.name === cur?.name);
+      if (i >= 0 && i < all.length - 1) li.onSwitchChannel?.(all[i + 1]);
+      else toast('已经是最后一个频道');
+    };
+    (page as unknown as { _liveKeys?: (e: KeyboardEvent) => boolean })._liveKeys = (e: KeyboardEvent) => {
+      switch (e.code) {
+        case 'ArrowUp': e.preventDefault(); livePrevChannel(); return true;
+        case 'ArrowDown': e.preventDefault(); liveNextChannel(); return true;
+        case 'Enter': e.preventDefault(); toggleFullscreen(); return true;
+        default: return false;
+      }
+    };
+    // 直播顶栏无最小化按钮；窗口控制保留电源（退出软件）。
+  }
+
   // 方向切换（竖屏看剧）：上游 _applyAndroidOrientation 的入口，收进设置面板，
   // 由用户明确选择，避免误触。切换后 Kotlin 层会重新加载并从原进度恢复。
   const toggleOrientation = (portrait: boolean) => {
@@ -591,12 +821,12 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 拖动进度条是用户主动 seek：刷新看门狗基准，避免正常缓冲被误判卡死重取流。
     onUserSeek(`进度条 → ${target.toFixed(1)}s`);
     lastProgressAt = Date.now();
-    fill.style.width = `${ratio * 100}%`;
-    thumb.style.left = `${ratio * 100}%`;
-    timeEl.textContent = fmt(target);
-    totalEl.textContent = fmt(duration);
+    if (fill) fill.style.width = `${ratio * 100}%`;
+    if (thumb) thumb.style.left = `${ratio * 100}%`;
+    if (timeEl) timeEl.textContent = fmt(target);
+    if (totalEl) totalEl.textContent = fmt(duration);
   };
-  progress.addEventListener('pointerdown', (e) => { seeking = true; seekToRatio(e.clientX); });
+  progress?.addEventListener('pointerdown', (e) => { seeking = true; seekToRatio(e.clientX); });
   window.addEventListener('pointermove', (e) => { if (seeking) seekToRatio(e.clientX); });
   window.addEventListener('pointerup', () => { seeking = false; });
 
@@ -694,15 +924,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     toggleFullscreen();
   });
 
-  // 直播识别：HLS 地址或超长 duration（上游 _detectLive 用 24h 哨兵），
+  // 直播识别：显式 live 模式 / HLS 地址 / 超长 duration（上游 _detectLive 用 24h 哨兵），
   // 直播无进度轴，隐藏进度条并显示「直播中」，避免拖动 seek 报错。
-  const progressRow = root.querySelector<HTMLElement>('#player-progress-row')!;
-  const looksLive = /\.m3u8(\?|$)/i.test(ctx.url) || /\/(live|live_|iptv)\//i.test(ctx.url);
-  const setLiveUI = (live: boolean) => {
-    if (live) {
-      progressRow.style.display = 'none';
-      timeEl.textContent = '直播中';
-      totalEl.textContent = '';
+  // 直播模式根本没有进度条节点，所有写入用可选链保护。
+  const progressRow = root.querySelector<HTMLElement>('#player-progress-row');
+  const looksLive = !!ctx.live || /\.m3u8(\?|$)/i.test(ctx.url) || /\/(live|live_|iptv)\//i.test(ctx.url);
+  const setLiveUI = (isLive: boolean) => {
+    if (isLive) {
+      if (progressRow) progressRow.style.display = 'none';
+      if (timeEl) timeEl.textContent = '直播中';
+      if (totalEl) totalEl.textContent = '';
     }
   };
   if (looksLive) setLiveUI(true);
@@ -718,7 +949,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const realPlaying = !st.paused;
       if (playing !== realPlaying) { playing = realPlaying; setPlayingIcon(); }
       if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
-      if (progressRow.style.display === 'none') return; // 直播不更新进度轴
+      if (!progressRow || progressRow.style.display === 'none') return; // 直播不更新进度轴
       // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
       if (st.timePos > lastPos + 0.05) {
         lastPos = st.timePos;
@@ -729,10 +960,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         lastProgressAt = Date.now();
       }
       const ratio = duration ? Math.min(1, lastPos / duration) : 0;
-      fill.style.width = `${ratio * 100}%`;
-      thumb.style.left = `${ratio * 100}%`;
-      timeEl.textContent = fmt(lastPos);
-      totalEl.textContent = fmt(duration);
+      if (fill) fill.style.width = `${ratio * 100}%`;
+      if (thumb) thumb.style.left = `${ratio * 100}%`;
+      if (timeEl) timeEl.textContent = fmt(lastPos);
+      if (totalEl) totalEl.textContent = fmt(duration);
 
       // 卡死检测已移到独立看门狗定时器（见 watchdogTimer）：
       // 这里只更新 lastPos/playing 缓存，不再依赖 getState 成功后才能判断卡死。
@@ -841,6 +1072,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 焦点在可编辑控件里时不抢按键。
     const tag = (e.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return;
+    // 直播模式优先处理 ↑/↓ 换台、Enter 全屏（对齐上游 live_player_page.dart）。
+    const liveKeys = (page as unknown as { _liveKeys?: (e: KeyboardEvent) => boolean })._liveKeys;
+    if (liveKeys?.(e)) return;
     switch (e.code) {
       case 'Space':
         e.preventDefault(); void togglePlay(); break;
