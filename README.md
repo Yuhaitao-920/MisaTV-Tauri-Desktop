@@ -83,7 +83,7 @@
 | v2.27 | `10ad7b30` | 控制栏按上游修复：①音量条可点击/拖动（竖条填充改 `height`，旧代码改 `width` 无效）、鼠标滚轮调音量、点音量图标静音（M 键同），补 `volumeOff`/`volumeDown` 图标；②补全桌面键盘快捷键（上游 `playerKeyActionOf`）：空格播放/暂停、↑↓ 音量±5%、←→ seek±10s、F 全屏、M 静音、Esc 返回、H/F1 按键帮助面板；③播放/暂停图标无条件以 mpv 真实 `paused` 为准（旧 `if(playing)` 门控导致在播却显示「▶」），乐观更新失败回滚；④「循环」图标按钮改切 mpv `loop-file`（inf/no），不再 `loadFile` 同一地址导致视频从头播放 |
 | v2.28 | `fcc3f7b6` | 主页三修：①「点设置却跳回主页」——首页 case 的 `await fetchHomeCached/fetchHome` 耗时数秒，期间用户切 Tab 后旧 renderTab 从 await 恢复仍 `paintHome` 覆盖新页面；所有 await 后加 `currentTab/overlay/generation` 守卫，切走即放弃；②「主页多一条正在更新提醒」——删掉 renderHome 常驻的 `.updating-row` 装饰行；③「主页加载慢」——`ensureDefaultSite()` 总给 `activeSiteKey` 赋值，使缓存分支条件 `!activeSiteKey` 永远为 false，缓存命中 1904 条却不用、每次冷启动重新起 JVM 抓 16 条耗时 7 秒；去掉该条件，命中缓存即秒开、后台静默刷新 |
 | v2.29 | `fb27bdb` | 控制栏+重播+加载提示：①「点个别按钮又重新播放」真因是 seek 后看门狗误判——日志 09:59:11 seek 到 1122s、09:59:16 停滞 6s、09:59:19 判卡死换源重取→进度回到 2.24 从头播。修复：用户 seek（拖进度条/←→/跳集）后刷新看门狗基准并给 9s 缓冲宽限、停滞阈值 8s→12s（对齐上游 _watchDriveThroughput「避免起播/seek 被误判」）；②换源重取保留进度：`ctx.onReload(resumeAt)` → `pendingResumeAt` → mpv `loadfile ... start=<秒>`（对齐上游 `openEpisode(startMs: resume)`），不再从头播；③上/下控制栏对齐上游 ChromeAutoHide：鼠标停在栏上保持显示、离开后 4s 收起；④用户要求「主页留个加载」：恢复 `.updating-row`，缓存秒开后后台静默刷新期间显示、完成/失败即移除（非常驻装饰行）；⑤设置页版本号 v2.25→v2.29 |
-| v2.30 | 待提交 | 设置页两张分页按 15 张截图 1:1 重做并补齐全部功能：①「播放与外观」十大分组——外观（主题三选一/主题色圆点/底部条模式/横条大小/沉浸观影/台词轮换/独立窗口）、界面与首页（分类浏览/每行封面/直播页布局/记住窗口尺寸）、播放行为（连播/横屏/换线/进度记忆/拖动小窗/历史条数/唤出控制栏/m3u8 去广告）、缓冲与缓存、画面与播放器、下载与网盘、协同与媒体、网络、字幕与弹幕、运行时组件；②「内容与订阅」六分组展开态——订阅配置卡片（刷新/编辑/删除）、站点列表（启停/打开/编辑/删除）、Kazumi 空态、直播源卡片与列表、源审计、源健康；③新增分段选择器/主题色圆点/订阅卡片/站点行/运行时徽标控件与 CSS；④主题三选一同步 AppState.theme、主题色运行时覆盖 `--accent`；⑤所有开关/选择/二级项接 main.ts 落地（历史条数/代理/字幕 token/API/弹幕样式/缓冲/缓存上限/画面比例/播放器/第三方 exe/磁力目录等弹窗）；⑥补 check/delete/file/code/link 图标，版本号 v2.30 |
+| v2.30 | `047caaa` | 设置页两张分页按 15 张截图 1:1 重做并补齐全部功能：①「播放与外观」十大分组——外观（主题三选一/主题色圆点/底部条模式/横条大小/沉浸观影/台词轮换/独立窗口）、界面与首页（分类浏览/每行封面/直播页布局/记住窗口尺寸）、播放行为（连播/横屏/换线/进度记忆/拖动小窗/历史条数/唤出控制栏/m3u8 去广告）、缓冲与缓存、画面与播放器、下载与网盘、协同与媒体、网络、字幕与弹幕、运行时组件；②「内容与订阅」六分组展开态——订阅配置卡片（刷新/编辑/删除）、站点列表（启停/打开/编辑/删除）、Kazumi 空态、直播源卡片与列表、源审计、源健康；③新增分段选择器/主题色圆点/订阅卡片/站点行/运行时徽标控件与 CSS；④主题三选一同步 AppState.theme、主题色运行时覆盖 `--accent`；⑤所有开关/选择/二级项接 main.ts 落地（历史条数/代理/字幕 token/API/弹幕样式/缓冲/缓存上限/画面比例/播放器/第三方 exe/磁力目录等弹窗）；⑥补 check/delete/file/code/link 图标，版本号 v2.30 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -701,6 +701,15 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - **v2.8.4 最终根因（用户四次发日志 + 实机目录取证）**：装 v2.8.3 后扫码确实成功——`spider/files/TV/.quarkcookie` 生成了 522B 有效 cookie（含 `__pus`/`__puus`），但壳仍报「没有配置夸克 Cookie」。实机目录取证发现**两个目录错位**：cookie 写进了 `<dataDir>/spider/`，而加固壳（AiWex 系）在 `<dataDir>/spider_cache/` 下运行（其 `siteconfig`、`daily-share`、payload 解包都在那），并通过 `-Dtvbox.spiderCacheDir=<dataDir>/spider_cache` 从 `spider_cache/files/TV/.quarkcookie` 读 Cookie。根因在 `commands.rs::resolve_play` 同步凭据时把 `cache_dir` 拼成了 `.join("spider")`，应为 `.join("spider_cache")`。修复仅此一行，`cargo check --offline` 通过。注意 `spider/jars` 是 JAR 存储路径（日志中 JAR 确实在那），不能一起改；只有 cookie 注入路径需要改。
 - **v2.8.4 产物（CI run `50247596671` success，代码 commit `4ed937a`）**：全内置 MSI 内层 180,715,679 B（SHA256 `e106ffcd70d62517…`）、瘦包 MSI 6,275,072 B（`e5475fda9508a671…`）、便携 10,364,434 B（`5883e27c3212792e…`）；MSI 头 `d0cf11e0`。交付 `MisaTV-Tauri-v2.8.4-全内置离线版-x64.msi` / `-瘦包-x64.msi` / `-便携包.zip`。
 - **待真机验证**：装 v2.8.4 后点「夸克原画」→ 弹登录框 → 夸克 App 扫码确认 → 自动重播应能出链。可查 `%APPDATA%\com.misatv.rust\spider_cache\files\TV\.quarkcookie` 是否写入非空内容（不再是旧的 `spider\files\TV\`）。
+
+### 交付校验（v2.30，2026-12-19）
+
+- CI run `50436913452` success；代码 commit `047caaa`；设置页两分页按 15 张截图 1:1 重做，57 项截图关键文案全部核验齐全。
+- Release v2.30（id `488754986`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.30
+- 全内置 MSI `MisaTV-Tauri-v2.30-full-offline-x64.msi` 181,149,855 B，SHA256 `1b41a1c2c88350d45a29f928caecf40507afc9a003d2040764bad796f6932578`
+- 瘦包 MSI `MisaTV-Tauri-v2.30-thin-x64.msi` 6,766,592 B，SHA256 `43108ae1643b741a23debe497aeb84c4d5e4af50d75dcdaa3f9d86112f907135`
+- 便携 ZIP `MisaTV-Tauri-v2.30-portable.zip` 11,071,955 B，SHA256 `46c6352004438aea5922e024b4ada90d9eb15d5ec2a23fe773dffcdb1a5bb509`
+- MSI 头均 `d0cf11e0`、便携包头 `504b0304`。artifact 下载注意：blob 直链约 20 分钟过期，长下载须每段重新获取新鲜直链并断点续传（v2.30 首轮 19 分钟后 403，改脚本后补齐）。
 
 ### 另一台电脑如何更新
 
