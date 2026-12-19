@@ -208,6 +208,81 @@ pub struct AppSettings {
     /// 边播缓存
     #[serde(default)]
     pub edge_cache: bool,
+    /// 主题模式：system / light / dark（对齐上游 AppState.themeMode）
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
+    /// 底部横条：fixed / auto
+    #[serde(default = "default_bottom_bar_mode")]
+    pub bottom_bar_mode: String,
+    /// 横条大小：compact / standard / large / xlarge
+    #[serde(default = "default_bar_size")]
+    pub bar_size: String,
+    /// 内置播放器独立窗口
+    #[serde(default)]
+    pub player_standalone: bool,
+    /// 分类浏览：page / waterfall
+    #[serde(default = "default_page")]
+    pub category_browse: String,
+    /// 首页每行封面：auto / 4 / 5 / 6 / 7 / 8
+    #[serde(default = "default_auto")]
+    pub home_cover_count: String,
+    /// 直播页布局：grid / flat
+    #[serde(default = "default_grid")]
+    pub live_layout: String,
+    /// 播放时自动横屏
+    #[serde(default = "default_true")]
+    pub auto_landscape: bool,
+    /// 允许拖动小窗
+    #[serde(default)]
+    pub mini_window_drag: bool,
+    /// 历史保留条数
+    #[serde(default = "default_history_limit")]
+    pub history_limit: i32,
+    /// 鼠标移动唤出控制栏
+    #[serde(default = "default_true")]
+    pub hover_controls: bool,
+    /// 缓存容量上限（MB）
+    #[serde(default = "default_cache_limit")]
+    pub cache_limit_mb: i32,
+    /// 自定义第三方播放器
+    #[serde(default)]
+    pub third_party_player: String,
+    /// 下载后端：aria2 / thunder
+    #[serde(default = "default_aria2")]
+    pub download_backend: String,
+    /// 磁力优先使用迅雷云盘
+    #[serde(default)]
+    pub magnet_prefer_thunder: bool,
+    /// 磁力下载位置
+    #[serde(default)]
+    pub magnet_dir: String,
+    /// 网络代理
+    #[serde(default = "default_direct")]
+    pub network_proxy: String,
+    /// asrt 字幕 token
+    #[serde(default)]
+    pub asrt_token: String,
+    /// 自定义字幕 API
+    #[serde(default)]
+    pub custom_sub_api: String,
+    /// 弹幕字号
+    #[serde(default = "default_danmaku_font_size")]
+    pub danmaku_font_size: i32,
+    /// 弹幕屏占比
+    #[serde(default = "default_danmaku_area")]
+    pub danmaku_area: i32,
+    /// 弹幕速度
+    #[serde(default = "default_danmaku_speed")]
+    pub danmaku_speed: i32,
+    /// 弹幕时间偏移
+    #[serde(default)]
+    pub danmaku_offset: f64,
+    /// 已启用弹幕接口数
+    #[serde(default = "default_one_i32")]
+    pub danmaku_api_count: i32,
+    /// Yaozhi MPV 扩展已安装
+    #[serde(default)]
+    pub mpv_ext_installed: bool,
 }
 
 fn default_true() -> bool {
@@ -234,6 +309,18 @@ fn default_auto() -> String {
 fn default_fifteen() -> f64 {
     15.0
 }
+fn default_theme_mode() -> String { "system".into() }
+fn default_bottom_bar_mode() -> String { "fixed".into() }
+fn default_bar_size() -> String { "standard".into() }
+fn default_page() -> String { "page".into() }
+fn default_grid() -> String { "grid".into() }
+fn default_history_limit() -> i32 { 200 }
+fn default_cache_limit() -> i32 { 1024 }
+fn default_aria2() -> String { "aria2".into() }
+fn default_direct() -> String { "直连".into() }
+fn default_danmaku_font_size() -> i32 { 24 }
+fn default_danmaku_area() -> i32 { 100 }
+fn default_danmaku_speed() -> i32 { 110 }
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -252,7 +339,7 @@ impl Default for AppSettings {
             content_filter_enabled: true,
             incognito: false,
             boss_key: String::new(),
-            accent_index: 1,
+            accent_index: 0,
             immersive_subtitle_cycle: true,
             immersive_line_wrap: "自动".into(),
             auto_line_switch: false,
@@ -260,6 +347,31 @@ impl Default for AppSettings {
             buffer_min_sec: 1.0,
             buffer_max_sec: 15.0,
             edge_cache: false,
+            theme_mode: "system".into(),
+            bottom_bar_mode: "fixed".into(),
+            bar_size: "standard".into(),
+            player_standalone: false,
+            category_browse: "page".into(),
+            home_cover_count: "auto".into(),
+            live_layout: "grid".into(),
+            auto_landscape: true,
+            mini_window_drag: false,
+            history_limit: 200,
+            hover_controls: true,
+            cache_limit_mb: 1024,
+            third_party_player: String::new(),
+            download_backend: "aria2".into(),
+            magnet_prefer_thunder: false,
+            magnet_dir: String::new(),
+            network_proxy: "直连".into(),
+            asrt_token: String::new(),
+            custom_sub_api: String::new(),
+            danmaku_font_size: 24,
+            danmaku_area: 100,
+            danmaku_speed: 110,
+            danmaku_offset: 0.0,
+            danmaku_api_count: 1,
+            mpv_ext_installed: false,
         }
     }
 }

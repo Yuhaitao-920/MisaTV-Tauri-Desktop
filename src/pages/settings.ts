@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.31';
+const APP_VERSION = 'v2.32';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -130,6 +130,36 @@ function segmentRow(key: keyof AppSettings, label: string, options: string[], cu
     </div>`;
 }
 
+/** 上游 ChoiceChip 风格：左对齐、自然宽度的小胶囊（底部横条 / 横条大小）。 */
+function chipRow(key: keyof AppSettings, label: string, options: string[], current: string, hint = ''): string {
+  return `
+    <div class="setting-item setting-item--stack" data-setting="${key}" data-type="segment">
+      <span class="setting-item__label">${label}${hint ? `<small>${hint}</small>` : ''}</span>
+      <div class="chip-group">
+        ${options.map((o) => `<button class="chip-btn ${o === current ? 'is-active' : ''}" data-seg-value="${o}">${o}</button>`).join('')}
+      </div>
+    </div>`;
+}
+
+/** 上游 _ThemeModeTabs：无独立标题，三等分整条 + 图标（brightness_auto / light_mode / dark_mode）。 */
+function themeModeTabs(mode: string): string {
+  const items = [
+    { label: '跟随系统', icon: icons.brightnessAuto },
+    { label: '浅色', icon: icons.lightMode },
+    { label: '深色', icon: icons.darkMode },
+  ];
+  const current = { system: '跟随系统', light: '浅色', dark: '深色' }[mode] ?? '跟随系统';
+  return `
+    <div class="setting-item setting-item--stack setting-item--flush" data-setting="themeMode" data-type="segment">
+      <div class="theme-tabs">
+        ${items.map((it) => `
+          <button class="theme-tab ${it.label === current ? 'is-active' : ''}" data-seg-value="${it.label}">
+            <span class="theme-tab__icon">${it.icon}</span><span>${it.label}</span>
+          </button>`).join('')}
+      </div>
+    </div>`;
+}
+
 /** 主题色圆点（对齐截图：5 个彩色圆点，选中带勾）。 */
 function colorRow(current: number): string {
   const palette = [
@@ -156,7 +186,7 @@ function section(title: string, icon: string, trailing: string, body: string, op
           ${summary ? `<span class="set-section__summary">${summary}</span>` : ''}
         </span>
         <span class="set-section__trail">${trailing}</span>
-        <span class="set-section__arrow">${icons.chevron}</span>
+        <span class="set-section__arrow">${icons.expandMore}</span>
       </button>
       <div class="set-section__body">${body}</div>
     </section>`;
@@ -329,11 +359,11 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     const accent = s.accentIndex ?? 0;
     const coverCount = s.homeCoverCount ?? 'auto';
     content = `
-      ${section('外观', 'tune', themeLabel, `
-        ${segmentRow('themeMode', '主题模式', ['跟随系统', '浅色', '深色'], themeLabel)}
+      ${section('外观', 'palette', themeLabel, `
+        ${themeModeTabs(themeMode)}
         ${colorRow(accent)}
-        ${segmentRow('bottomBarMode', '底部条模式', ['常驻', '自动隐藏'], s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻', '常驻时间且在底部；自动隐藏时只在鼠标靠近窗口底部时滑出，并可遮住上方封面')}
-        ${segmentRow('barSize', '横条大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
+        ${chipRow('bottomBarMode', '底部横条', ['常驻', '自动隐藏'], s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻', '常驻时固定在底部；自动隐藏时只在鼠标靠近窗口底部时滑出，并可遮住上方封面')}
+        ${chipRow('barSize', '横条大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
         <div class="set-divider"></div>
         ${toggleRow('immersiveMode', '沉浸观影模式', s.immersiveMode ?? false, '大屏 TV 布局：首页海报轮播、横图卡片、沉浸式详情页（选集自动匹配 B 站/TMDB 剧照）；播放器保持不变')}
         ${toggleRow('immersiveSubtitleCycle', '首页台词轮换', s.immersiveSubtitleCycle ?? true, '首页顶部每 30 秒轮换一句影视台词，点击可按片名搜索；关闭后连 LOGO 与档案名一起收起，导入按钮下移到「N 个可用站点」那一行')}

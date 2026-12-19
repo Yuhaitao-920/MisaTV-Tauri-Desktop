@@ -222,7 +222,7 @@ export const defaultSettings: AppSettings = {
   bufferMaxSec: 15,
   edgeCache: false,
   // 播放与外观（按截图默认值）
-  themeMode: 'light',
+  themeMode: 'system',
   bottomBarMode: 'fixed',
   barSize: 'standard',
   playerStandalone: false,

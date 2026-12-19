@@ -1219,11 +1219,16 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .set-section__trail { font-size: 11px; color: var(--text-faint); flex: 0 0 auto; }
 .set-section__arrow { display: inline-grid; place-items: center; color: var(--text-faint); transition: transform .2s; flex: 0 0 auto; }
 .set-section__arrow svg { width: 16px; height: 16px; }
-.set-section.is-open .set-section__arrow { transform: rotate(90deg); }
+.set-section.is-open .set-section__arrow { transform: rotate(180deg); }
+/* 上游 _Section：展开态隐藏折叠摘要，标题下只保留当前值在右侧 */
+.set-section.is-open .set-section__summary { display: none; }
 .set-section__body { display: none; padding: 0 18px 12px; }
 .set-section.is-open .set-section__body { display: block; }
 .set-section__body .setting-item { padding: 12px 0; border-bottom: 1px solid var(--divider); }
 .set-section__body .setting-item:last-child { border-bottom: 0; }
+/* 上游外观页用 SizedBox 间隔，ChoiceChip / SwitchListTile 之间无分隔线 */
+.set-section__body .setting-item--stack,
+.set-section__body .setting-item--toggle { border-bottom: 0; }
 /* 网盘账户 / WebDAV 二级跳转行 */
 .set-group { background: var(--card); border: 1px solid var(--divider); border-radius: 18px; overflow: hidden; }
 .set-nav-row {
@@ -1262,15 +1267,40 @@ body:has(.player-page[data-ready="true"]) .page-host {
 }
 .seg-btn:hover { color: var(--text); }
 .seg-btn.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 700; box-shadow: 0 1px 3px rgba(0,0,0,.05); }
-.color-dots { display: flex; gap: 14px; padding: 4px 2px; }
-.color-dot {
-  width: 30px; height: 30px; border-radius: 50%; border: 3px solid transparent; cursor: pointer;
-  background: var(--dot); display: inline-grid; place-items: center; color: #fff; padding: 0;
-  box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); transition: transform .15s;
+/* 上游 _ThemeModeTabs：无标题，44px 高三等分整条，选中带图标 */
+.theme-tabs {
+  display: flex; height: 44px; padding: 4px; border-radius: 14px;
+  background: var(--card-2); gap: 0;
 }
-.color-dot:hover { transform: scale(1.08); }
-.color-dot.is-active { border-color: var(--card); outline: 2px solid var(--dot); }
-.color-dot svg { width: 16px; height: 16px; stroke-width: 2.6; }
+.theme-tab {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--text-dim);
+  font-family: var(--font-body); font-size: 11.5px; font-weight: 600; cursor: pointer;
+  overflow: hidden; transition: background .18s, color .18s;
+}
+.theme-tab span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.theme-tab__icon { display: inline-grid; place-items: center; flex: 0 0 auto; }
+.theme-tab__icon svg { width: 15px; height: 15px; }
+.theme-tab.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 800; }
+/* 上游 ChoiceChip：自然宽度、左对齐、浅灰底、选中浅绿 */
+.chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip-btn {
+  padding: 8px 14px; border: 0; border-radius: 999px; background: var(--card-2);
+  color: var(--text-dim); font-family: var(--font-body); font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.chip-btn:hover { color: var(--text); }
+.chip-btn.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+/* 上游 _AccentDot：38px 圆点，选中 3px 外圈 + 柔光，白色对勾 */
+.color-dots { display: flex; gap: 12px; padding: 4px 2px; }
+.color-dot {
+  width: 38px; height: 38px; border-radius: 50%; border: 3px solid transparent; cursor: pointer;
+  background: var(--dot); display: inline-grid; place-items: center; color: #fff; padding: 0;
+  transition: transform .15s, box-shadow .15s;
+}
+.color-dot:hover { transform: scale(1.06); }
+.color-dot.is-active { border-color: var(--text-dim); box-shadow: 0 0 14px var(--dot); }
+.color-dot svg { width: 18px; height: 18px; stroke-width: 2.6; }
 .set-divider { height: 1px; background: var(--divider); margin: 6px 0; }
 .set-mini-hint { font-size: 11px; color: var(--text-faint); line-height: 1.6; padding: 12px 0 8px; }
 .site-badge {
