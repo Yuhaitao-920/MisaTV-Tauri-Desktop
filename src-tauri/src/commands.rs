@@ -1296,3 +1296,55 @@ pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, Stri
     let start = lines.len().saturating_sub(take);
     Ok(lines[start..].join("\n"))
 }
+
+// ---------- 视频下载（对齐上游 video_download_manager：断点续传 + 进度事件） ----------
+#[tauri::command]
+pub async fn download_start(
+    app: tauri::AppHandle,
+    id: String,
+    url: String,
+    title: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<(), String> {
+    services::download::start(app, id, url, title, headers.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub fn download_pause(id: String) -> bool {
+    services::download::control(&id, 1)
+}
+
+#[tauri::command]
+pub async fn download_resume(
+    app: tauri::AppHandle,
+    id: String,
+    url: String,
+    title: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<(), String> {
+    services::download::start(app, id, url, title, headers.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub fn download_cancel(id: String) -> bool {
+    services::download::control(&id, 2)
+}
+
+#[tauri::command]
+pub fn download_remove(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    services::download::remove(&app, id)
+}
+
+#[tauri::command]
+pub fn download_local_ip() -> String {
+    services::download::local_ip()
+}
+
+#[tauri::command]
+pub fn download_open_dir(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = services::download::downloads_dir(&app)?;
+    app.opener()
+        .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| e.to_string())
+}

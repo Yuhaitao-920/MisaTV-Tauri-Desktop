@@ -17,6 +17,7 @@ import {
   type MediaServer, type MediaLibrary, type MediaItem,
   type AppState, type Programme,
   syncList, syncCreate, syncJoin, syncCommand, epgFetch,
+  downloadPause, downloadResume, downloadCancel, downloadRemove, downloadLocalIp, downloadOpenDir,
   type SyncRoom,
 } from '../api';
 import { escapeHtml } from './home';
@@ -444,13 +445,25 @@ function openMediaBrowser(
 /* ============================================================
  * 3. 下载管理（video_downloads_page.dart / downloads_page.dart）
  * ============================================================ */
+const DL_STATUS_LABEL: Record<string, string> = {
+  queued: '排队中', downloading: '下载中', paused: '已暂停',
+  completed: '已完成', failed: '失败', cancelled: '已取消',
+};
+const DL_FAIL_HINT: Record<string, string> = {
+  network: '网络连接中断，可点「继续」续传',
+  http: '服务器返回错误，可稍后重试',
+  diskFull: '磁盘空间不足，已保留可恢复部分',
+  unsupportedLive: '直播 / HLS 流不支持离线下载',
+  other: '下载失败，可稍后重试',
+};
+
 export function renderDownloads(state: AppState | null): string {
   const records = state?.downloadRecords ?? [];
   const done = records.filter((r) => r.status === 'completed').length;
-  const active = records.filter((r) => r.status === 'downloading').length;
+  const active = records.filter((r) => r.status === 'downloading' || r.status === 'queued').length;
   return `
     <div class="page sub-page" id="page-downloads">
-      ${subHeader('下载管理', '', `<button class="icon-btn" data-dl-clear title="批量操作">${icons.list}</button>`)}
+      ${subHeader('下载管理', '', `<button class="icon-btn" data-dl-open-dir title="打开下载目录">${icons.folder ?? icons.download}</button><button class="icon-btn" data-dl-clear title="批量操作">${icons.list}</button>`)}
       <div class="sub-body" id="download-body">
         <div class="dl-summary">
           <div class="dl-metric"><strong>${records.length}</strong><span>任务</span></div>
@@ -460,26 +473,31 @@ export function renderDownloads(state: AppState | null): string {
         <div class="sub-section-head">手动下载 ${records.length ? `<span class="dl-badge">${records.length} 个</span>` : ''}</div>
         ${
           records.length
-            ? `<div class="sub-list">${records.map((r) => `
+            ? `<div class="sub-list">${records.map((r) => {
+                const st = r.status ?? 'queued';
+                const pct = Math.round((r.progress ?? 0) * 100);
+                const canPause = st === 'downloading' || st === 'queued';
+                const canResume = st === 'paused' || st === 'cancelled' || st === 'failed';
+                const failHint = r.failureCode ? (DL_FAIL_HINT[r.failureCode] ?? '') : '';
+                return `
                 <div class="sub-list-row" data-dl-row="${escapeHtml(r.id)}">
                   <span class="sub-list-row__icon">${icons.download}</span>
                   <span class="sub-list-row__body">
                     <span class="sub-list-row__title">${escapeHtml(r.title)}</span>
-                    <span class="sub-list-row__sub">${escapeHtml(r.status)} · ${formatBytes(r.size ?? 0)}</span>
-                    <span class="dl-progress"><span style="width:${Math.round((r.progress ?? 0) * 100)}%"></span></span>
+                    <span class="sub-list-row__sub" data-dl-sub>${DL_STATUS_LABEL[st] ?? escapeHtml(st)} · ${formatBytes(r.size ?? 0)} / ${formatBytes(r.totalBytes ?? 0)}${failHint ? ` · ${escapeHtml(failHint)}` : ''}</span>
+                    <span class="dl-progress"><span style="width:${pct}%"></span></span>
                   </span>
-                </div>`).join('')}</div>`
-            : subEmpty(icons.download, '还没有下载记录', '在播放器底栏点下载按钮，即可把当前视频保存到本机下载目录。')
+                  <span class="dl-row__actions">
+                    ${canPause ? `<button class="icon-btn" data-dl-pause="${escapeHtml(r.id)}" title="暂停">❚❚</button>` : ''}
+                    ${canResume ? `<button class="icon-btn" data-dl-resume="${escapeHtml(r.id)}" title="继续/重试">▶</button>` : ''}
+                    ${st === 'downloading' ? `<button class="icon-btn" data-dl-cancel="${escapeHtml(r.id)}" title="取消">✕</button>` : ''}
+                    <button class="icon-btn" data-dl-remove="${escapeHtml(r.id)}" title="删除任务和文件">${icons.delete}</button>
+                  </span>
+                </div>`;
+              }).join('')}</div>`
+            : subEmpty(icons.download, '还没有下载记录', '在播放器底栏点「下载」按钮，即可把当前视频保存到本机下载目录；断点可续传。')
         }
-        <div class="sub-section-head">边播缓存</div>
-        <div class="sub-list-row">
-          <span class="sub-list-row__icon">${icons.speed}</span>
-          <span class="sub-list-row__body">
-            <span class="sub-list-row__title">已缓存 0 B</span>
-            <span class="sub-list-row__sub">播放时顺手缓存的分片，用于重看 / 拖动时不再回源。</span>
-          </span>
-        </div>
-        <div class="sub-hint" style="padding:14px">下载目录：应用数据目录 / downloads</div>
+        <div class="sub-hint" id="dl-dir-hint" style="padding:14px">下载目录：应用数据目录 / downloads</div>
       </div>
     </div>`;
 }
@@ -492,14 +510,81 @@ function formatBytes(n: number): string {
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
 }
 
+/** 重新渲染下载页（操作后刷新状态/按钮）。 */
+function refreshDownloads(root: HTMLElement, onBack: () => void) {
+  const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
+  host.innerHTML = renderDownloads(store.state);
+  bindDownloads(host, onBack);
+}
+
+/** 从 store 里取某条下载记录。 */
+function findDownload(id: string) {
+  return (store.state?.downloadRecords ?? []).find((r) => r.id === id);
+}
+
 export function bindDownloads(root: HTMLElement, onBack: () => void) {
   bindSubBack(root, onBack);
+
+  root.querySelector('[data-dl-open-dir]')?.addEventListener('click', () => {
+    void downloadOpenDir();
+  });
+
+  // 暂停：保留 .part，可继续。
+  root.querySelectorAll<HTMLButtonElement>('[data-dl-pause]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.dlPause!;
+      void downloadPause(id).then(() => {
+        const records = store.state?.downloadRecords ?? [];
+        const next = records.map((r) => r.id === id ? { ...r, status: 'paused' } : r);
+        return store.patch({ downloadRecords: next });
+      }).then(() => refreshDownloads(root, onBack));
+    });
+  });
+
+  // 继续/重试：同一 id + 原 url/headers 触发断点续传。
+  root.querySelectorAll<HTMLButtonElement>('[data-dl-resume]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.dlResume!;
+      const rec = findDownload(id);
+      if (!rec) return;
+      void downloadResume(id, rec.url, rec.title, rec.headers ?? {}).then(() => {
+        const records = store.state?.downloadRecords ?? [];
+        const next = records.map((r) => r.id === id ? { ...r, status: 'downloading' } : r);
+        return store.patch({ downloadRecords: next });
+      }).then(() => refreshDownloads(root, onBack));
+    });
+  });
+
+  // 取消：停止任务（保留 .part）。
+  root.querySelectorAll<HTMLButtonElement>('[data-dl-cancel]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.dlCancel!;
+      void downloadCancel(id).then(() => {
+        const records = store.state?.downloadRecords ?? [];
+        const next = records.map((r) => r.id === id ? { ...r, status: 'cancelled' } : r);
+        return store.patch({ downloadRecords: next });
+      }).then(() => refreshDownloads(root, onBack));
+    });
+  });
+
+  // 删除：删除任务记录 + 本机文件（Rust 侧只允许删受控下载目录内文件）。
+  root.querySelectorAll<HTMLButtonElement>('[data-dl-remove]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.dlRemove!;
+      void downloadRemove(id).then(() => {
+        const next = (store.state?.downloadRecords ?? []).filter((r) => r.id !== id);
+        return store.patch({ downloadRecords: next });
+      }).then(() => refreshDownloads(root, onBack));
+    });
+  });
+
   root.querySelector('[data-dl-clear]')?.addEventListener('click', () => {
     const el = document.createElement('div');
     el.className = 'overlay';
     el.innerHTML = `<div class="dialog">
       <h2>批量操作</h2>
       <div class="dialog__actions">
+        <button class="btn-ghost" data-clear-files>清除全部任务与文件</button>
         <button class="btn-ghost" data-clear>清除全部记录（保留文件）</button>
         <button class="btn-ghost" data-close>取消</button>
       </div>
@@ -509,9 +594,14 @@ export function bindDownloads(root: HTMLElement, onBack: () => void) {
     el.querySelector('[data-clear]')?.addEventListener('click', async () => {
       await store.patch({ downloadRecords: [] });
       el.remove();
-      const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
-      host.innerHTML = renderDownloads(store.state);
-      bindDownloads(host, onBack);
+      refreshDownloads(root, onBack);
+    });
+    el.querySelector('[data-clear-files]')?.addEventListener('click', async () => {
+      const ids = (store.state?.downloadRecords ?? []).map((r) => r.id);
+      for (const id of ids) await downloadRemove(id).catch(() => {});
+      await store.patch({ downloadRecords: [] });
+      el.remove();
+      refreshDownloads(root, onBack);
     });
   });
 }
@@ -561,10 +651,13 @@ export function renderSync(state: AppState | null): string {
         <div class="sub-card">
           <div class="sub-card__head">${icons.devices} 手机协助（对齐上游 tv_assist）</div>
           <p class="sub-hint">让手机与本机连到同一可信局域网，用手机浏览器辅助搜索、选片与遥控，少用键鼠输入。</p>
-          <div class="sub-field"><label>本机地址</label><code>${escapeHtml(tvAssistAddress())}</code></div>
-          <div class="sub-field"><label>配对码</label><code>${escapeHtml(s.lanToken || '请在上方生成局域网配对码')}</code></div>
-          <div class="sub-actions"><button class="btn-ghost" data-tv-assist-help>${icons.info} 连接说明</button></div>
-          <p class="sub-hint" id="tv-assist-help" style="display:none">1. 手机连同一个局域网；2. 在手机浏览器打开上方本机地址；3. 输入配对码建立会话；4. 之后可在手机上搜索、选片、提交播放地址，本机确认后生效；5. 用完可随时结束会话。<br/>注：桌面端不提供电视红外遥控，会话内操作需在本机确认。</p>
+          <div class="sub-field"><label>本机地址</label><code id="tv-assist-addr">${escapeHtml(tvAssistAddress())}</code></div>
+          <div class="sub-field"><label>配对码</label><code id="tv-assist-token">${escapeHtml(s.lanToken || '未生成')}</code></div>
+          <div class="sub-actions">
+            <button class="btn-ghost" data-tv-assist-token>${icons.refresh} ${s.lanToken ? '重置配对码' : '生成配对码'}</button>
+            <button class="btn-ghost" data-tv-assist-help>${icons.info} 连接说明</button>
+          </div>
+          <p class="sub-hint" id="tv-assist-help" style="display:none">1. 手机连同一个局域网；2. 在手机浏览器打开上方本机地址（端口 9978）；3. 输入配对码建立会话；4. 之后可在手机上搜索、选片、提交播放地址，本机确认后生效；5. 用完可随时结束会话。<br/>注：桌面端不提供电视红外遥控，会话内操作需在本机确认。</p>
         </div>
       </div>
     </div>`;
@@ -580,6 +673,24 @@ export function bindSync(root: HTMLElement, onBack: () => void) {
   bindSubBack(root, onBack);
   const patch = (p: Partial<NonNullable<AppState['syncSettings']>>) =>
     store.patch({ syncSettings: { ...(store.state?.syncSettings ?? {}), ...p } });
+
+  // 手机协助：异步填充本机真实局域网地址（render 是同步的，无法直接 await）。
+  void downloadLocalIp().then((ip) => {
+    const addr = root.querySelector<HTMLElement>('#tv-assist-addr');
+    if (addr) addr.textContent = `http://${ip}:9978`;
+  }).catch(() => { /* 预览态无网络接口，保留占位提示 */ });
+
+  // 配对码：6 位大写字母数字，持久化到 syncSettings.lanToken。
+  root.querySelector('[data-tv-assist-token]')?.addEventListener('click', async () => {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    await patch({ lanToken: code });
+    const el = root.querySelector<HTMLElement>('#tv-assist-token');
+    if (el) el.textContent = code;
+    const btn = root.querySelector<HTMLElement>('[data-tv-assist-token]');
+    if (btn) btn.innerHTML = `${icons.refresh} 重置配对码`;
+  });
 
   root.querySelector('[data-tv-assist-help]')?.addEventListener('click', () => {
     const el = root.querySelector<HTMLElement>('#tv-assist-help');

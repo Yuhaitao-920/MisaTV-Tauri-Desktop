@@ -133,6 +133,13 @@ pub fn run() {
             commands::window_toggle_pip,
             commands::window_start_drag,
             commands::log_frontend,
+            commands::download_start,
+            commands::download_pause,
+            commands::download_resume,
+            commands::download_cancel,
+            commands::download_remove,
+            commands::download_local_ip,
+            commands::download_open_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

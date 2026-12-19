@@ -1465,8 +1465,23 @@ export interface MediaItem {
   isSeries?: boolean; isPlayable?: boolean;
 }
 export interface DownloadRecord {
-  id: string; title: string; url: string; status: string; size?: number;
-  progress?: number; createdAt?: number;
+  /** 稳定任务 id，断点续传/暂停/删除都靠它（对齐上游 VideoDownloadRecord 的身份）。 */
+  id: string; title: string; url: string;
+  /** queued | downloading | paused | cancelled | completed | failed（对齐上游 VideoDownloadStatus）。 */
+  status: string;
+  /** 已收字节数（对齐上游 receivedBytes）。 */
+  size?: number;
+  /** 文件总字节数（对齐上游 totalBytes）。 */
+  totalBytes?: number;
+  /** 0~1 进度（对齐上游 progress）。 */
+  progress?: number;
+  /** 失败码：network/http/diskFull/other（对齐上游 DownloadFailureCode.wire）。 */
+  failureCode?: string;
+  /** 落盘路径（.part 或最终文件）。 */
+  path?: string;
+  /** 下载所需请求头（暂停后续传要用）。 */
+  headers?: Record<string, string>;
+  createdAt?: number;
 }
 export interface SyncSettings {
   deviceName?: string; lanToken?: string; remotePath?: string; lastSyncAt?: number;
@@ -1507,4 +1522,45 @@ export async function windowStartDrag(): Promise<void> { return invoke<void>('wi
 /** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */
 export async function logFrontend(message: string): Promise<void> {
   return invoke<void>('log_frontend', { message }).catch(() => {});
+}
+
+// ---------- 视频下载（对齐上游 video_download_manager：断点续传 + 进度事件） ----------
+/** 后端推送的下载进度事件（字段对齐 Rust DownloadProgress camelCase）。 */
+export interface DownloadProgressEvent {
+  id: string;
+  status: string;       // downloading | paused | cancelled | completed | failed
+  receivedBytes: number;
+  totalBytes: number;
+  progress: number;
+  failureCode: string;  // network | http | diskFull | other
+  path: string;
+  title: string;
+}
+/** 开始或断点续传一个下载任务（同一 id 复用 .part）。 */
+export async function downloadStart(id: string, url: string, title: string, headers?: Record<string, string>): Promise<void> {
+  return invoke<void>('download_start', { id, url, title, headers: headers ?? {} });
+}
+/** 暂停：保留 .part，可再次续传。 */
+export async function downloadPause(id: string): Promise<boolean> {
+  return invoke<boolean>('download_pause', { id });
+}
+/** 续传：与 downloadStart 等价，语义化别名。 */
+export async function downloadResume(id: string, url: string, title: string, headers?: Record<string, string>): Promise<void> {
+  return invoke<void>('download_resume', { id, url, title, headers: headers ?? {} });
+}
+/** 取消：停止任务，保留 .part 由调用方决定是否删除。 */
+export async function downloadCancel(id: string): Promise<boolean> {
+  return invoke<boolean>('download_cancel', { id });
+}
+/** 删除任务的 .part 与已完成文件。 */
+export async function downloadRemove(id: string): Promise<void> {
+  return invoke<void>('download_remove', { id });
+}
+/** 下载目录的绝对路径。 */
+export async function downloadLocalIp(): Promise<string> {
+  return invoke<string>('download_local_ip');
+}
+/** 在系统文件管理器中打开下载目录。 */
+export async function downloadOpenDir(): Promise<void> {
+  return invoke<void>('download_open_dir');
 }

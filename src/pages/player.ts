@@ -52,6 +52,8 @@ export interface PlayerContext {
   onSaveSubShift?: (sec: number) => void;
   /** 截图（对齐上游 frame_capture）。 */
   onScreenshot?: (path: string) => void;
+  /** 离线下载当前视频（对齐上游 video_download_manager：断点续传 + 进度）。 */
+  onDownload?: (url: string, title: string, headers: Record<string, string>) => void;
 }
 
 /** 直播频道的一条线路（对齐上游 LiveLine）。 */
@@ -178,6 +180,7 @@ export function renderPlayer(ctx: PlayerContext): string {
           </div>
           <div class="player-row__right">
             <button class="icon-btn player-text-btn" id="btn-bookmark" title="书签（对齐上游 playback bookmark）">${icons.pin}<span class="player-text-btn__label">书签</span></button>
+            <button class="icon-btn player-text-btn" id="btn-offline-download" title="离线下载（对齐上游 video_download）">${icons.download}<span class="player-text-btn__label">下载</span></button>
             <button class="icon-btn player-text-btn" id="btn-screenshot" title="画面截图（对齐上游 frame_capture）">${icons.crop}<span class="player-text-btn__label">截图</span></button>
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
             <button class="icon-btn player-text-btn" id="btn-skip" title="音轨">${icons.audio}<span class="player-text-btn__label">音轨</span></button>
@@ -585,6 +588,17 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ctx.onSaveBookmark?.(pos, '', epName);
       toast(`已保存书签：${epName} ${fmt(pos / 1000)}`);
     } catch { toast('书签保存失败：无法读取当前进度'); }
+  });
+
+  // 离线下载（对齐上游 video_download_manager）：把当前分集交给主流程落盘，
+  // 分页/续传/进度由 downloadRecords 驱动，下载管理页可暂停/继续/删除。
+  root.querySelector<HTMLButtonElement>('#btn-offline-download')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!ctx.onDownload) { toast('当前环境不支持离线下载'); return; }
+    const epName = ctx.episodes?.[currentEpisode]?.name ?? ctx.title;
+    const title = ctx.episodes?.length ? `${ctx.title} · ${epName}` : ctx.title;
+    ctx.onDownload(ctx.url, title, ctx.headers ?? {});
+    toast('已加入下载队列，可在「下载管理」查看进度');
   });
 
   // 截图（对齐上游 frame_capture）：复用 mpv screenshot。

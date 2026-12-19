@@ -31,6 +31,13 @@ import {
   windowToggleMaximize,
   windowClose,
   windowStartDrag,
+  downloadStart,
+  downloadPause,
+  downloadResume,
+  downloadCancel,
+  downloadRemove,
+  downloadLocalIp,
+  downloadOpenDir,
   probeSites,
   toggleFavorite,
   HOLD_RATE_CHOICES,
@@ -1448,6 +1455,26 @@ async function renderTab() {
         void store.patch({ viewingEvents: [...(store.state?.viewingEvents ?? []), ev] });
       },
       onScreenshot: () => { /* mpv 已落盘到应用数据目录，截图路径可在日志查看 */ },
+      onDownload: (url: string, title: string, headers: Record<string, string>) => {
+        // 同一分集复用稳定 id 才能续传（对齐上游 download_identity）。
+        // id 必须是纯 ASCII：Rust 侧会把非 ASCII 文件名压成 '_'，中文标题会互相冲突。
+        // 用「同标题」查已有任务复用其 id；没有则生成随机 ASCII id。
+        const records = store.state?.downloadRecords ?? [];
+        const existing = records.find((r) => r.title === title);
+        const dlId = existing?.id ?? `dl-${Date.now().toString(16)}-${Math.random().toString(36).slice(2, 8)}`;
+        const rec = {
+          id: dlId, title, url, headers,
+          status: existing?.status === 'paused' || existing?.status === 'cancelled' ? 'paused' : 'queued',
+          size: existing?.size ?? 0, totalBytes: existing?.totalBytes ?? 0,
+          progress: existing?.progress ?? 0, createdAt: existing?.createdAt ?? Date.now(),
+        };
+        const next = existing
+          ? records.map((r) => (r.id === dlId ? rec : r))
+          : [rec, ...records];
+        void store.patch({ downloadRecords: next }).then(() => {
+          void downloadResume(dlId, url, title, headers).catch(() => {});
+        });
+      },
     };
     // 续播起点只消费一次。
     pendingResumeAt = 0;
@@ -2313,6 +2340,72 @@ async function bindRuntimeDownloadProgress() {
   } catch { /* 非 Tauri 环境忽略 */ }
 }
 
+/**
+ * 视频下载进度监听（对齐上游 video_download_manager → 下载记录）：
+ * 进度事件很频繁，直接改内存对象 + 局部刷新下载页 DOM，只有终态才写盘持久化，
+ * 避免每收一个分片就 setState 写一次 state.json 拖慢下载。
+ */
+async function bindVideoDownloadProgress() {
+  try {
+    await listen<{
+      id: string; status: string; receivedBytes: number; totalBytes: number;
+      progress: number; failureCode: string; path: string; title: string;
+    }>('download-progress', (e) => {
+      const p = e.payload;
+      const state = store.state;
+      if (!state) return;
+      const list = state.downloadRecords ?? [];
+      const idx = list.findIndex((r) => r.id === p.id);
+      if (idx < 0) return;
+      const rec = { ...list[idx] };
+      rec.size = p.receivedBytes;
+      rec.totalBytes = p.totalBytes;
+      rec.progress = p.progress;
+      rec.status = p.status;
+      rec.failureCode = p.failureCode || undefined;
+      rec.path = p.path || rec.path;
+      if (p.title) rec.title = p.title;
+      const next = [...list];
+      next[idx] = rec;
+      // 直接替换内存引用，让下载页 subscribe 拿到新数据，但不写盘。
+      store.state = { ...state, downloadRecords: next };
+      store.emit();
+
+      // 若当前正在下载管理页，局部更新该行进度，避免整体重渲染打断操作。
+      const row = document.querySelector<HTMLElement>(`[data-dl-row="${CSS.escape(p.id)}"]`);
+      if (row) {
+        const sub = row.querySelector<HTMLElement>('.sub-list-row__sub');
+        if (sub) sub.textContent = `${statusLabel(p.status)} · ${formatBytesLocal(p.receivedBytes)} / ${formatBytesLocal(p.totalBytes)}`;
+        const bar = row.querySelector<HTMLElement>('.dl-progress > span');
+        if (bar) bar.style.width = `${Math.round((p.progress || 0) * 100)}%`;
+      }
+
+      // 终态落盘：completed / failed / paused / cancelled。
+      if (['completed', 'failed', 'paused', 'cancelled'].includes(p.status)) {
+        void store.patch({ downloadRecords: next });
+        if (p.status === 'completed') showToast(`下载完成：${rec.title}`);
+        else if (p.status === 'failed') showToast(`下载失败（${p.failureCode || '未知'}）：${rec.title}`);
+      }
+    });
+  } catch { /* 非 Tauri 环境忽略 */ }
+}
+
+function statusLabel(status: string): string {
+  const map: Record<string, string> = {
+    queued: '排队中', downloading: '下载中', paused: '已暂停',
+    completed: '已完成', failed: '失败', cancelled: '已取消',
+  };
+  return map[status] ?? status;
+}
+
+function formatBytesLocal(n: number): string {
+  if (!n || n <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let v = n; let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
 await store.init();
 await applySafeArea();
 bindDragHandles();
@@ -2326,3 +2419,4 @@ try {
   });
 } catch { /* 老 WebView 不支持 addEventListener 时忽略 */ }
 void bindRuntimeDownloadProgress();
+void bindVideoDownloadProgress();
