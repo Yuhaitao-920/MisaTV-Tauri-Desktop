@@ -868,7 +868,10 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 上游契约：`lib/services/viewer/member_runtime.dart` + `progress_service.dart` 按 `viewerId` 命名空间隔离（默认成员 `viewer-default`，其它成员 `kniephos.viewer.<memberId>.*`），每个成员各自保存历史/进度/收藏。
 - Rust：`HistoryItem`/`FavoriteItem` 加 `member_id`（`#[serde(default)]`，空=viewer-default，兼容旧存档）；`record_history`/`toggle_favorite` 写入时烙印当前成员且只顶掉自己的同作品记录；`clear_history` 只清当前成员；历史按成员各自保留 `historyLimit` 上限。新增 `active_member()`/`belongs_to_member()` 归一化 helper。
 - 前端：`api.ts` 的 history/favorites 类型加 `memberId`，新增 `currentMemberId()`/`memberHistory()`/`memberFavorites()`；`main.ts`（搜索联想、追片打开、跨源续播、设置计数、诊断）、`library.ts`（追片历史/收藏）、`follow.ts`（追剧中心作品列表）全部改用按成员过滤后的数据。
-- 本地 `npm run build` 通过（`index-QL1w3rHf.js`）；Rust 用 `rustfmt` 格式化 + CI 真编译。
+- 本地 `npm run build` 通过（`index-QL1w3rHf.js`）；Rust 用 `rustfmt` 格式化 + CI 真编译。代码提交 `2b95db6c8e50f`，CI run `50510255475` success。11 个关键文件与远端 main 的 blob SHA 全部一致。全内置 artifact 24 段 Range 并发下载，`testzip()` 通过，MSI 头 `d0cf11e0`。Release v2.43（id `489257293`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.43
+- 全内置 MSI `MisaTV-Tauri-v2.43-full.msi` 181,342,369 B，SHA256 `76ae05ab2604fe159e5e87beb75419a1f90f9e9e3a32b86720a678d34721634f`
+- 瘦包 MSI `MisaTV-Tauri-v2.43-thin.msi` 6,942,720 B，SHA256 `4249b93acdfbd5efd5ccd9fffad2816a201d654493d6606973126685d5ff06a7`
+- 便携 ZIP `MisaTV-Tauri-v2.43-portable.zip` 11,383,849 B，SHA256 `7f643007c0cd82ccabf5d1d93f7244f2eebd3b77f3b6ced14969ffb066ab87d0`
 - 待真机验证：切到成员 B 后历史/收藏为空且不影响成员 A；在 B 下看过的作品只进 B 的历史，切回 A 不受影响；清空历史只清当前成员。
 
 ### 另一台电脑如何更新
