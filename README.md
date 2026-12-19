@@ -80,6 +80,8 @@
 | v2.24 | `487f19303ea6` | 设置页「关于」版本号从上游遗留 `v1.5.1 · Flutter 轻量重构` 改为 `v2.24 · Tauri 2 桌面版`（三处硬编码统一为 `APP_VERSION` 常量）；修复「已登录还让扫码」：播放失败分支用 `force=true` 强制弹登录、且把线路名混进判定，导致夸克分享失效 HTTP 404 被误判为凭据过期。对齐上游 `detail_page.dart`——先查 `hasDriveAccount`，已登录直接放行并显示真实错误，只有本机没登录该网盘才弹扫码 |
 | v2.25 | `1f7c99a0dab2` | 根治夸克原画「Java多线程启动失败: Address already in use: bind」：真因是后台 SpiderHost JVM 用 CREATE_NO_WINDOW 启动、Windows 不随父进程退出，每次应用重启遗留一个，各自占着 chunk/threadProxy 端口（19979+）；累积后新 JVM 的 threadProxy 从低位 bind 全部失败。实测残留 23 个 java.exe。对齐上游 `ProcessJob.adopt`「绝不留残留 java.exe」，在 spider 插件 `init()`（任何 JVM 启动前）按数据目录路径前缀精确清理本应用残留 java.exe，不误杀系统其他 Java 程序；版本号改 v2.25 |
 | v2.26 | `9cd64f257fc1` | 播放器双击画面切换全屏（放大）：桌面版旧代码把 `dblclick` 误绑成 `togglePlay`，双击不能放大。对齐上游 `player_page.dart` 的 `onDoubleTap → _toggleFullscreen`，双击改调窗口级全屏；单击延迟 260ms 等过双击判定窗口再执行，取消双击误触发的两次播放/暂停；全屏按钮与双击共用同一入口、状态一致；切换失败回滚按钮文案 |
+| v2.27 | `10ad7b30` | 控制栏按上游修复：①音量条可点击/拖动（竖条填充改 `height`，旧代码改 `width` 无效）、鼠标滚轮调音量、点音量图标静音（M 键同），补 `volumeOff`/`volumeDown` 图标；②补全桌面键盘快捷键（上游 `playerKeyActionOf`）：空格播放/暂停、↑↓ 音量±5%、←→ seek±10s、F 全屏、M 静音、Esc 返回、H/F1 按键帮助面板；③播放/暂停图标无条件以 mpv 真实 `paused` 为准（旧 `if(playing)` 门控导致在播却显示「▶」），乐观更新失败回滚；④「循环」图标按钮改切 mpv `loop-file`（inf/no），不再 `loadFile` 同一地址导致视频从头播放 |
+| v2.28 | 待提交 | 主页三修：①「点设置却跳回主页」——首页 case 的 `await fetchHomeCached/fetchHome` 耗时数秒，期间用户切 Tab 后旧 renderTab 从 await 恢复仍 `paintHome` 覆盖新页面；所有 await 后加 `currentTab/overlay/generation` 守卫，切走即放弃；②「主页多一条正在更新提醒」——删掉 renderHome 常驻的 `.updating-row` 装饰行；③「主页加载慢」——`ensureDefaultSite()` 总给 `activeSiteKey` 赋值，使缓存分支条件 `!activeSiteKey` 永远为 false，缓存命中 1904 条却不用、每次冷启动重新起 JVM 抓 16 条耗时 7 秒；去掉该条件，命中缓存即秒开、后台静默刷新 |
 
 ### 交付校验（v2.24，2026-12-19）
 

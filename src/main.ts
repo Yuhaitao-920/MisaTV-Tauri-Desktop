@@ -998,7 +998,13 @@ async function renderTab() {
       } catch {
         // 预览环境忽略
       }
-      if (cached?.list.length && !activeSiteKey) {
+      // 关键：await 期间用户可能已切到设置/其它 Tab。若 generation 变了或不再是
+      // 首页，必须立即放弃，否则旧 renderTab 恢复后会 paintHome 把新页面覆盖成主页
+      // （用户反馈「点设置却跳回主页」的根因）。
+      if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
+      // 命中缓存即秒开：缓存是全站聚合数据，本地按当前分类过滤即可，不再因为
+      // activeSiteKey 有值就放弃缓存、每次冷启动都重新起 JVM 抓 7 秒（用户反馈「加载慢」）。
+      if (cached?.list.length) {
         homeAllList = cached;
         activeCategoryId = null;
         paintHome(host, filteredHome(cached, activeCategoryId), false, currentSiteDisplayName());
@@ -1010,8 +1016,9 @@ async function renderTab() {
         } catch {
           // 预览环境忽略
         }
+        if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
         if (age === null || age > 300) {
-          void fetchHome()
+          void fetchHome(activeSiteKey)
             .then((fresh) => {
               if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
               if (!fresh.list.length) return;
@@ -1024,6 +1031,7 @@ async function renderTab() {
       }
 
       // 无缓存：显示加载态，等待首次加载完成。
+      if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
       if (siteNames.length || activeSiteKey) {
         host.innerHTML = renderHome([], [], siteNames, {
           loading: true,
@@ -1037,6 +1045,8 @@ async function renderTab() {
       } catch {
         // 预览环境忽略
       }
+      // 同上：await fetchHome 可能耗时数秒，期间若已切走则不能再覆盖页面。
+      if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
       homeAllList = list;
       activeCategoryId = null;
       paintHome(host, list, false, currentSiteDisplayName());

@@ -135,11 +135,6 @@ export function renderHome(
         </button>
       </div>
 
-      <div class="updating-row">
-        <span class="updating-row__spin">${icons.refresh}</span>
-        <span>正在更新「${escapeHtml(siteName)}」的最新内容...</span>
-      </div>
-
       ${
         folderPath.length
           ? `<div class="folder-bar">
