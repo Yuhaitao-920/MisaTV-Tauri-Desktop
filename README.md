@@ -79,6 +79,7 @@
 | v2.23 | `4bd9e6c13728` | 控制栏全部失灵 + 全屏无效：IPC worker 把 mpv 命令级 error（`property unavailable`，查询未就绪属性的正常响应）当致命 → worker 退出 → 所有 mpv.* 按钮/getState 失效；改为仅真 IO 错误才退出。新增 `window_toggle_fullscreen` 命令，全屏按钮改调它（旧 `setOrientation` 桌面端空实现） |
 | v2.24 | `487f19303ea6` | 设置页「关于」版本号从上游遗留 `v1.5.1 · Flutter 轻量重构` 改为 `v2.24 · Tauri 2 桌面版`（三处硬编码统一为 `APP_VERSION` 常量）；修复「已登录还让扫码」：播放失败分支用 `force=true` 强制弹登录、且把线路名混进判定，导致夸克分享失效 HTTP 404 被误判为凭据过期。对齐上游 `detail_page.dart`——先查 `hasDriveAccount`，已登录直接放行并显示真实错误，只有本机没登录该网盘才弹扫码 |
 | v2.25 | `1f7c99a0dab2` | 根治夸克原画「Java多线程启动失败: Address already in use: bind」：真因是后台 SpiderHost JVM 用 CREATE_NO_WINDOW 启动、Windows 不随父进程退出，每次应用重启遗留一个，各自占着 chunk/threadProxy 端口（19979+）；累积后新 JVM 的 threadProxy 从低位 bind 全部失败。实测残留 23 个 java.exe。对齐上游 `ProcessJob.adopt`「绝不留残留 java.exe」，在 spider 插件 `init()`（任何 JVM 启动前）按数据目录路径前缀精确清理本应用残留 java.exe，不误杀系统其他 Java 程序；版本号改 v2.25 |
+| v2.26 | `9cd64f257fc1` | 播放器双击画面切换全屏（放大）：桌面版旧代码把 `dblclick` 误绑成 `togglePlay`，双击不能放大。对齐上游 `player_page.dart` 的 `onDoubleTap → _toggleFullscreen`，双击改调窗口级全屏；单击延迟 260ms 等过双击判定窗口再执行，取消双击误触发的两次播放/暂停；全屏按钮与双击共用同一入口、状态一致；切换失败回滚按钮文案 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -97,6 +98,17 @@
 - 瘦包 MSI `MisaTV-Tauri-v2.25-thin.msi` 6,762,496 B，SHA256 `fc7be14b3d2d7ed7efabeb6ce6f22d6dbf62b0e61705a62a9d9d3d17ca86221f`
 - 便携 ZIP `MisaTV-Tauri-v2.25-portable.zip` 11,072,417 B，SHA256 `575d16defeb9e30d63d894c62bc352b0f0a220b4b8326395ecdb6cb52498d053`
 - **bind 定位结论**：用户日志 `[quark](threadProxy) Java多线程启动失败: Address already in use: bind` 与 404 无关，是端口冲突。实测残留 23 个 java.exe 各占一个 chunk 端口（19979–19991），PID 与日志成功播放端口一一对应。v2.25 启动时按数据目录精确清理残留 JVM（对齐上游 `ProcessJob.adopt`），不再累积。会话内已手动清理现有残留，用户当前实例可立即恢复。
+
+### 交付校验（v2.26，2026-12-19）
+
+- 用户要求「所有页面功能对照上游补齐，页面也要一模一样，播放器不能双击放大」。本次先落地可精确定位的第 3 项；页面对齐经逐项盘点，主要卡片与结构在 v2.9/v2.10/v2.14/v2.16 已 1:1 完成，剩余上游项（预加载下一集、JS 蜘蛛并行、常驻 JVM 保温）属 Android 特有或需后端预取逻辑，桌面端 JVM 本就常驻，补纯开关只会是点了没反应的空壳，故不补。
+- **双击放大根因**：桌面版 `player.ts` 把 `surface.dblclick` 误绑成 `togglePlay()`（播放/暂停），双击根本不放大。上游 `player_page.dart` 明确 `onTap: _toggleControls`（单击切控制栏）、`onDoubleTap: () => unawaited(_toggleFullscreen())`（双击全屏），且单击要等过双击判定窗口再执行以免冲突。
+- **修复**：抽出 `toggleFullscreen()` 供全屏按钮与双击共用、状态一致、失败回滚文案；双击画面改调窗口级全屏；单击延迟 260ms 执行、`dblclick` 时 `clearTimeout` 取消，避免双击误触发两次播放/暂停；cleanup 清理定时器。CI run `50420460859` success；代码 commit `9cd64f257fc1`。本地 `npm run build` 通过。
+- Release v2.26：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.26
+- 全内置 MSI `MisaTV-Tauri-v2.26-full-offline-x64.msi` 181,211,295 B，SHA256 `ea4dcfb71bb03d01d0bd8211814c149dd939ef0e2af039f0c149ba90d4963dce`
+- 瘦包 MSI `MisaTV-Tauri-v2.26-thin-x64.msi` 6,762,496 B，SHA256 `60f9ca80ec32418ee92ae1ba8716fb597ecada2de305bd979d40f53f09cff1e1`
+- 便携 ZIP `MisaTV-Tauri-v2.26-portable.zip` 11,072,557 B，SHA256 `52a92cc87b18a0938ae1fc83a0ec768402132fc71e3c1de7906341cb3bf9abc6`
+- MSI 头均 `d0cf11e0`，便携包头 `504b0304`。**待真机验证**：双击画面进入/退出全屏、缩放窗口视频跟随；单击仍是播放/暂停且不被双击误触发。
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
