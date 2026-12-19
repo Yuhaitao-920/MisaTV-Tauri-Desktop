@@ -84,7 +84,7 @@
 | v2.28 | `fcc3f7b6` | 主页三修：①「点设置却跳回主页」——首页 case 的 `await fetchHomeCached/fetchHome` 耗时数秒，期间用户切 Tab 后旧 renderTab 从 await 恢复仍 `paintHome` 覆盖新页面；所有 await 后加 `currentTab/overlay/generation` 守卫，切走即放弃；②「主页多一条正在更新提醒」——删掉 renderHome 常驻的 `.updating-row` 装饰行；③「主页加载慢」——`ensureDefaultSite()` 总给 `activeSiteKey` 赋值，使缓存分支条件 `!activeSiteKey` 永远为 false，缓存命中 1904 条却不用、每次冷启动重新起 JVM 抓 16 条耗时 7 秒；去掉该条件，命中缓存即秒开、后台静默刷新 |
 | v2.29 | `fb27bdb` | 控制栏+重播+加载提示：①「点个别按钮又重新播放」真因是 seek 后看门狗误判——日志 09:59:11 seek 到 1122s、09:59:16 停滞 6s、09:59:19 判卡死换源重取→进度回到 2.24 从头播。修复：用户 seek（拖进度条/←→/跳集）后刷新看门狗基准并给 9s 缓冲宽限、停滞阈值 8s→12s（对齐上游 _watchDriveThroughput「避免起播/seek 被误判」）；②换源重取保留进度：`ctx.onReload(resumeAt)` → `pendingResumeAt` → mpv `loadfile ... start=<秒>`（对齐上游 `openEpisode(startMs: resume)`），不再从头播；③上/下控制栏对齐上游 ChromeAutoHide：鼠标停在栏上保持显示、离开后 4s 收起；④用户要求「主页留个加载」：恢复 `.updating-row`，缓存秒开后后台静默刷新期间显示、完成/失败即移除（非常驻装饰行）；⑤设置页版本号 v2.25→v2.29 |
 | v2.30 | `047caaa` | 设置页两张分页按 15 张截图 1:1 重做并补齐全部功能：①「播放与外观」十大分组——外观（主题三选一/主题色圆点/底部条模式/横条大小/沉浸观影/台词轮换/独立窗口）、界面与首页（分类浏览/每行封面/直播页布局/记住窗口尺寸）、播放行为（连播/横屏/换线/进度记忆/拖动小窗/历史条数/唤出控制栏/m3u8 去广告）、缓冲与缓存、画面与播放器、下载与网盘、协同与媒体、网络、字幕与弹幕、运行时组件；②「内容与订阅」六分组展开态——订阅配置卡片（刷新/编辑/删除）、站点列表（启停/打开/编辑/删除）、Kazumi 空态、直播源卡片与列表、源审计、源健康；③新增分段选择器/主题色圆点/订阅卡片/站点行/运行时徽标控件与 CSS；④主题三选一同步 AppState.theme、主题色运行时覆盖 `--accent`；⑤所有开关/选择/二级项接 main.ts 落地（历史条数/代理/字幕 token/API/弹幕样式/缓冲/缓存上限/画面比例/播放器/第三方 exe/磁力目录等弹窗）；⑥补 check/delete/file/code/link 图标，版本号 v2.30 |
-| v2.31 | 待提交 | 直播页按用户截图对齐上游 live_page.dart + 导入源胶囊化：①**根因**：运行时 `state.liveChannels` 存的是两条**订阅源**（Kimentanm / 综合直播），旧前端把订阅源当频道渲染（显示「2 条线路·1 个分组」+两个 tile），缺了上游「展开订阅→分组→频道网格」这一层；且后端 `parse_subscription` 只认 `#EXTGRP`、不认主流 M3U 的 `group-title="央视IPV4"`，展开后全归「默认」组。②后端 `live.rs` 新增 `extract_attr` 解析 `#EXTINF ... group-title="..."`，兼容 EXTGRP；③`live.ts` 重写为上游 `_DesktopBody` 结构：顶部「直播线路」订阅源胶囊切换（选中带勾）+ 左侧 200px 分组竖排（选中淡绿底/加粗/数量）+ 右侧频道网格（48×48 方块首字母 + 频道名 + N 条线路 + 播放箭头），点订阅源异步 `fetchLiveSubscription` 展开，验证 120 频道/4 分组（央视28/卫视37/4K8K11/春晚44）与截图一致；④设置页「导入源」按钮由圆形改上游 `FilledButton.tonalIcon` 胶囊式（`.btn-tonal` 浅色底+图标+文字）；⑤设置页版本号 v2.30→v2.31 |
+| v2.31 | `db9600d` | 直播页按用户截图对齐上游 live_page.dart + 导入源胶囊化：①**根因**：运行时 `state.liveChannels` 存的是两条**订阅源**（Kimentanm / 综合直播），旧前端把订阅源当频道渲染（显示「2 条线路·1 个分组」+两个 tile），缺了上游「展开订阅→分组→频道网格」这一层；且后端 `parse_subscription` 只认 `#EXTGRP`、不认主流 M3U 的 `group-title="央视IPV4"`，展开后全归「默认」组。②后端 `live.rs` 新增 `extract_attr` 解析 `#EXTINF ... group-title="..."`，兼容 EXTGRP；③`live.ts` 重写为上游 `_DesktopBody` 结构：顶部「直播线路」订阅源胶囊切换（选中带勾）+ 左侧 200px 分组竖排（选中淡绿底/加粗/数量）+ 右侧频道网格（48×48 方块首字母 + 频道名 + N 条线路 + 播放箭头），点订阅源异步 `fetchLiveSubscription` 展开，验证 120 频道/4 分组（央视28/卫视37/4K8K11/春晚44）与截图一致；④设置页「导入源」按钮由圆形改上游 `FilledButton.tonalIcon` 胶囊式（`.btn-tonal` 浅色底+图标+文字）；⑤设置页版本号 v2.30→v2.31 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -711,6 +711,15 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 瘦包 MSI `MisaTV-Tauri-v2.30-thin-x64.msi` 6,766,592 B，SHA256 `43108ae1643b741a23debe497aeb84c4d5e4af50d75dcdaa3f9d86112f907135`
 - 便携 ZIP `MisaTV-Tauri-v2.30-portable.zip` 11,071,955 B，SHA256 `46c6352004438aea5922e024b4ada90d9eb15d5ec2a23fe773dffcdb1a5bb509`
 - MSI 头均 `d0cf11e0`、便携包头 `504b0304`。artifact 下载注意：blob 直链约 20 分钟过期，长下载须每段重新获取新鲜直链并断点续传（v2.30 首轮 19 分钟后 403，改脚本后补齐）。
+
+### 交付校验（v2.31，2026-12-19）
+
+- CI run `50442265841` success；代码 commit `db9600d`；直播页按上游 live_page.dart 重构（订阅源展开 + 分组竖排 + 频道网格），导入源按钮胶囊化。
+- Release v2.31（id `488783848`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.31
+- 全内置 MSI `MisaTV-Tauri-v2.31-full-offline-x64.msi` 181,166,239 B，SHA256 `8714b1bb919fac97ab7cc5cd1f4891c710bf4abbe5c5a3d72f59d78ef5f87a2a`
+- 瘦包 MSI `MisaTV-Tauri-v2.31-thin-x64.msi` 6,770,688 B，SHA256 `31ecfc7e815500939a0d72c6bde98750584a0a6fa399f1a18fcb923512082195`
+- 便携 ZIP `MisaTV-Tauri-v2.31-portable.zip` 11,071,714 B，SHA256 `3fca49b37233a39ba278278babcdb7dc50ac7a006840b6524a3385fc42671f41`
+- MSI 头均 `d0cf11e0`、便携包头 `504b0304`。待真机验证：直播页点 Kimentanm / 综合直播能展开频道、左侧分组切换、频道卡片点播；设置页「导入源」胶囊可点。
 
 ### 另一台电脑如何更新
 
