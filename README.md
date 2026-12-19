@@ -855,8 +855,12 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - Rust 新增 `services/download.rs`：`download_start/pause/resume/cancel/remove/local_ip/open_dir` 七个命令，单流 Range 续传、进度经 `download-progress` 事件推送、文件只落在受控的 `app_data/downloads` 目录、拒绝 HLS/直播流（上游 `unsupportedLive`）。前端 `api.ts` 扩展 `DownloadRecord`（receivedBytes/totalBytes/progress/failureCode/path/headers）与下载 API，`main.ts` 全局监听进度：频繁事件只改内存 + 局部刷新下载页 DOM，终态才写盘，避免每分片写 state.json。
 - 播放器底栏新增「下载」按钮，同分集复用稳定 ASCII id（中文标题会被引擎压成 `_` 导致冲突，故按标题找已有任务复用 id）；下载管理页显示真实状态/进度/失败提示，支持暂停/继续/取消/删除/打开目录；手机协助可一键生成 6 位配对码并异步显示本机真实局域网 IP。
 - 详情页选集按上游 `detail_page.dart` 还原：①修复「点集数没反应」——原 `data-ep` 点击只选中高亮、不播放，必须再点顶部播放键；现改为点集数立即 `_playEpisode` 播放（对齐上游 `_EpisodeTile.onTap`）。②补上 50 集分段 chips（`1-50`/`51-100`/…，对齐上游 `_EpisodeGrid._pageSize=50` 与 `_RangeChip`），切段纯 UI、集数点击直播；切换线路重置到第 0 段。
-- 本地 `npm run build` 通过（`index-D6DCu7ei.js`）；Rust 本地 `cargo check` 因缺 `dlltool.exe`（getrandom 构建脚本，历史环境问题）未能完成，改用 `rustfmt --check` 校验语法 + CI 真编译。代码 commit `5e7062abd66c`（下载功能）+ 详情页选集修复提交。CI run `50503027404`（下载）/ 后续重跑。
-- 待真机验证：播放器点下载后下载页出现任务并跑进度、暂停后续传不重下、完成文件在下载目录可打开、HLS 线路点下载给出不支持提示、手机协助生成配对码与本机地址正确。
+- 本地 `npm run build` 通过（`index-D3XW7sbR.js`）；Rust 本地 `cargo check` 因缺 `dlltool.exe`（getrandom 构建脚本，历史环境问题）未能完成，改用 `rustfmt --check` 校验语法 + CI 真编译。代码三次提交：`5e7062abd66c`（下载）+ `a1f802b80913`（选集点击/分段）+ `0d43579a0359`（宽按钮布局）。最终 CI run `50505268510` success（期间 `50503027404`/`50505129316` 为中间提交的成功构建，产物作废）。
+- 15 个关键文件与远端 main 的 blob SHA 全部一致；全内置 artifact 24 段 Range 并发下载，`testzip()` 通过，MSI 头 `d0cf11e0`。Release v2.42（id `489218074`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.42
+- 全内置 MSI `MisaTV-Tauri-v2.42-full.msi` 181,358,753 B，SHA256 `9d339c34f62f2065dbbe1d2a3edeb21a42cbcaa34a16cb5b0dbe4bd80e1a0570`
+- 瘦包 MSI `MisaTV-Tauri-v2.42-thin.msi` 6,922,240 B，SHA256 `7a1942b96a21dcb68786c315b9754905a899deb16ac542e25695cdfa274c78d2`
+- 便携 ZIP `MisaTV-Tauri-v2.42-portable.zip` 11,348,024 B，SHA256 `294cec387e765d2a663cd1f356c7caed878dc0453d4a9a0b63de3a4f8b5b6bf6`
+- 待真机验证：点集数立即播放、分段 chips 1-50 切换、长文件名按钮布局；播放器点下载后下载页出现任务并跑进度、暂停后续传不重下、完成文件在下载目录可打开、HLS 线路点下载给出不支持提示、手机协助生成配对码与本机地址正确。
 
 ### 另一台电脑如何更新
 
