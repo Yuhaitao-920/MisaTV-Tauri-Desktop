@@ -1291,16 +1291,17 @@ async function renderTab() {
               showToast(`已导入 ${count} 个频道`);
             },
           ),
-        onPlay: (title, url) => {
+        onPlay: (title, url, channels) => {
           // 对齐上游 open_player.dart：直播走独立的 LivePlayerPage（频道列表 + 节目单）。
           openSecondary({
             kind: 'live-player',
-            ctx: { title, url, channels: store.state?.liveChannels ?? [] },
+            ctx: { title, url, channels: channels?.length ? channels : store.state?.liveChannels ?? [] },
           });
         },
+        onFetch: (url) => fetchLiveSubscription(url),
         onRefresh: () => void renderTab(),
         onExport: () => showToast('直播线路导出请使用设置中的备份导出'),
-      });
+      }, store.state);
       break;
     case 'library':
       host.innerHTML = imShell(renderLibrary(store.state, libraryTab), 'library');

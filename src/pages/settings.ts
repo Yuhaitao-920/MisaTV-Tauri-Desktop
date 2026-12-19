@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.30';
+const APP_VERSION = 'v2.31';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -443,7 +443,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <div class="set-title">设置</div>
           <div class="set-sub">所有数据都只保存在这台设备上</div>
         </div>
-        ${page === 'content' ? `<button class="btn-primary" data-action="import">${icons.plus} 导入源</button>` : ''}
+        ${page === 'content' ? `<button class="btn-tonal" data-action="import">${icons.plus} 导入源</button>` : ''}
       </div>
       ${tabs}
       <div class="set-body" id="set-body">${content}</div>

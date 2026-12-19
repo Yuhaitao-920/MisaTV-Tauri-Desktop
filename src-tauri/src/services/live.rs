@@ -29,6 +29,16 @@ pub async fn fetch_subscription(url: &str) -> Result<Vec<LiveChannel>, String> {
     Ok(parse_subscription(&text))
 }
 
+/// 从 M3U #EXTINF 属性串中提取形如 key="value" 的属性值（如 group-title="央视IPV4"）。
+fn extract_attr(attrs: &str, key: &str) -> Option<String> {
+    let needle = format!("{}=\"", key);
+    let start = attrs.find(&needle)? + needle.len();
+    let rest = &attrs[start..];
+    let end = rest.find('"')?;
+    let value = rest[..end].trim();
+    if value.is_empty() { None } else { Some(value.to_string()) }
+}
+
 /// 解析直播订阅：M3U（#EXTINF / #EXTGRP）与 TXT（名称,URL）。
 pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     let mut channels = Vec::new();
@@ -42,6 +52,13 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
         }
         if let Some(name) = line.strip_prefix("#EXTINF:") {
             pending_name = name.split(',').nth(1).map(|s| s.trim().to_string());
+            // 对齐上游 live_service：从 #EXTINF 属性里提取 group-title="央视IPV4"。
+            // 主流 M3U（APTV / Kimentanm）用 group-title 而非 #EXTGRP，必须兼容。
+            if pending_group.is_none() {
+                if let Some(gt) = extract_attr(name, "group-title") {
+                    pending_group = Some(gt);
+                }
+            }
             continue;
         }
         if let Some(group) = line.strip_prefix("#EXTGRP:") {
