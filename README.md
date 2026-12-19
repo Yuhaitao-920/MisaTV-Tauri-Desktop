@@ -880,7 +880,10 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 上游契约：`audio_loudness_capability.dart`（响度标准化）、`embedded_subtitle.dart`（内嵌字幕轨选择）、`timeline_preview/*`（时间轴预览层）、`prefetch_controls.dart`（连播预取）。
 - 落地：①`loudnessNormalize` → mpv `af=loudnorm=I=-23:TP=-2:LRA=11`（关闭时清空，失败静默）。②`embeddedSubtitle` → 加载后优先选第一条内嵌字幕轨（`sid`，非外挂）。③`timelinePreview` → 拖动进度条时浮出目标时间点气泡（轻量时间提示，桌面端无 trickplay/VTT 素材，按近似实现）。④`prefetchNext` → 新增 Rust `prefetch_url` 命令，播放就绪后 Range 预热下一集首字节，只建连不落盘。⑤`followReminderEnabled` → 关闭时追剧日历不显示任何提醒项并给出提示。
 - 说明：上游对 loudnorm 的结论是内核（fvp/libmdk）不支持、仅规划；桌面端 mpv 有 `af` 滤镜，故能做真实现。
-- 本地 `npm run build` 通过（`index-g6bCdO6f.js`）；Rust `rustfmt` 格式化 + CI 真编译。
+- 本地 `npm run build` 通过（`index-g6bCdO6f.js`）；Rust `rustfmt` 格式化 + CI 真编译。代码提交 `a7374d6db9e2`，CI run `50513294091` success。12 个关键文件与远端 main 的 blob SHA 全部一致。全内置 artifact 24 段 Range 并发下载，`testzip()` 通过，MSI 头 `d0cf11e0`。Release v2.44（id `489277035`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.44
+- 全内置 MSI `MisaTV-Tauri-v2.44-full.msi` 181,375,137 B，SHA256 `01841e18ced6359364a0f7d249c455a9d5b7f08e0434d5c81bcb9b7b70b82b4e`
+- 瘦包 MSI `MisaTV-Tauri-v2.44-thin.msi` 6,963,200 B，SHA256 `137ddab4ede638129974cf5321c29f135b85888c1c1bba82229c4092919dbb79`
+- 便携 ZIP `MisaTV-Tauri-v2.44-portable.zip` 11,411,386 B，SHA256 `d3e6c013be17b013e9af440a6f7311ba3f996affd42e62263a3bd443a5ec3a2b`
 - 待真机验证：开音量标准化后不同片源响度趋同；开内嵌字幕优先后自动选中内嵌轨；开时间轴预览后拖进度条出气泡；开连播预取后切集更快；关追剧提醒总开关后日历为空。
 
 ### 另一台电脑如何更新
