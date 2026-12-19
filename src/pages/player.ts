@@ -84,8 +84,8 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn" id="btn-prev" title="上一集">${icons.prev}</button>
             <button class="icon-btn" id="btn-play">${icons.play}</button>
             <button class="icon-btn" id="btn-next" title="下一集">${icons.next}</button>
-            <button class="icon-btn" id="btn-refresh" title="重新取流">${icons.loop}</button>
-            <button class="icon-btn" id="btn-volume-toggle" title="音量">${icons.volume}</button>
+            <button class="icon-btn" id="btn-loop" title="循环播放（关）">${icons.loop}</button>
+            <button class="icon-btn" id="btn-volume-toggle" title="音量：点按静音，上下拖动调节">${icons.volume}</button>
           </div>
           <div class="player-row__right">
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
@@ -103,7 +103,9 @@ export function renderPlayer(ctx: PlayerContext): string {
       <div class="player-sheet" id="player-sheet" style="display:none"></div>
       <div class="toast" id="player-toast" style="display:none"></div>
       <div class="player-volume" id="player-volume" style="display:none">
-        <div class="player-volume__bar"><div class="player-volume__fill" id="player-volume-fill"></div></div>
+        <div class="player-volume__bar" id="player-volume-bar" title="上下拖动调节音量">
+          <div class="player-volume__fill" id="player-volume-fill"></div>
+        </div>
         <span id="player-volume-text">100%</span>
       </div>
     </div>`;
@@ -305,9 +307,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
 
   const togglePlay = async () => {
+    const wasPlaying = playing;
     playing = !playing;
     setPlayingIcon();
-    try { playing ? await mpv.play() : await mpv.pause(); } catch { /* 预览态 */ }
+    // 乐观更新失败要回滚，否则图标与真实状态脱节（截图里「在播却显示▶」的来源之一）。
+    try {
+      if (playing) await mpv.play(); else await mpv.pause();
+    } catch {
+      playing = wasPlaying;
+      setPlayingIcon();
+    }
     showControls();
   };
 
@@ -368,14 +377,26 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ctx.onPlayNext?.(currentEpisode);
     });
   });
-  root.querySelector('#btn-refresh')?.addEventListener('click', (e) => {
+  // 循环播放切换：对齐上游「循环」按钮语义，仅切 mpv 的 loop-file，绝不重新 loadFile
+  // （旧实现误把循环图标绑成 loadFile 同一地址，点一次视频从头播，用户以为「重新播放」）。
+  let loopFile = false;
+  const loopBtn = root.querySelector<HTMLButtonElement>('#btn-loop');
+  loopBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (!ctx.url) { toast('暂无可播放内容'); return; }
-    mpv.loadFile(ctx.url, ctx.headers).then(() => toast('已重新取流')).catch(() => toast('重新取流失败'));
+    loopFile = !loopFile;
+    const on = loopFile;
+    mpv.setProperty('loop-file', on ? 'inf' : 'no').catch(() => {});
+    loopBtn.classList.toggle('is-active', on);
+    loopBtn.title = on ? '循环播放（开）' : '循环播放（关）';
+    toast(on ? '循环播放已开启' : '循环播放已关闭');
   });
   root.querySelector('#btn-volume-toggle')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    volumeBox.style.display = volumeBox.style.display === 'flex' ? 'none' : 'flex';
+    // 对齐上游：点音量图标切换静音，同时亮出音量条供拖动。
+    toggleMute();
+    volumeBox.style.display = 'flex';
+    clearTimeout((volumeBox as unknown as { _t?: number })._t!);
+    (volumeBox as unknown as { _t?: number })._t = window.setTimeout(() => (volumeBox.style.display = 'none'), 2000);
   });
   root.querySelector('#btn-detail')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -554,15 +575,50 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let touchStart: { x: number; y: number; t: number } | null = null;
   let clickTimer = 0; // 单击延迟执行，给双击判定留出窗口（对齐上游手势仲裁）
   let volume = 100;
-  const setVolume = (v: number) => {
+  let lastVolume = 100; // 静音前的音量，M 键/静音按钮取消静音时恢复（对齐上游 _lastVolume）
+  const volumeIcon = () => (volume <= 0 ? icons.volumeOff : volume < 50 ? icons.volumeDown : icons.volume);
+  const volumeToggleBtn = root.querySelector<HTMLButtonElement>('#btn-volume-toggle');
+  const setVolume = (v: number, flash = true) => {
     volume = Math.min(100, Math.max(0, Math.round(v)));
+    if (volume > 0) lastVolume = volume;
     mpv.setVolume(volume).catch(() => {});
-    volumeFill.style.width = `${volume}%`;
+    // 音量条是竖直的（CSS height），填充必须改 height；旧代码改 width 导致拖动无视觉反馈。
+    volumeFill.style.height = `${volume}%`;
     volumeText.textContent = `${volume}%`;
+    if (volumeToggleBtn) volumeToggleBtn.innerHTML = volumeIcon();
+    if (!flash) return;
     volumeBox.style.display = 'flex';
     clearTimeout((volumeBox as unknown as { _t?: number })._t!);
     (volumeBox as unknown as { _t?: number })._t = window.setTimeout(() => (volumeBox.style.display = 'none'), 1200);
   };
+  const toggleMute = () => {
+    setVolume(volume > 0 ? 0 : (lastVolume > 0 ? lastVolume : 100));
+  };
+
+  // 音量条拖动：竖直条，顶部=100%、底部=0%。点击/拖动立即生效（对齐上游 showVolumeSheet 的 onChanged/onCommit）。
+  const volumeBar = root.querySelector<HTMLElement>('#player-volume-bar')!;
+  let volumeDragging = false;
+  const setVolumeFromBar = (clientY: number) => {
+    const rect = volumeBar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (rect.bottom - clientY) / rect.height));
+    setVolume(ratio * 100);
+  };
+  volumeBar.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    volumeDragging = true;
+    try { volumeBar.setPointerCapture(e.pointerId); } catch { /* 忽略 */ }
+    setVolumeFromBar(e.clientY);
+  });
+  volumeBar.addEventListener('pointermove', (e) => { if (volumeDragging) setVolumeFromBar(e.clientY); });
+  const endVolumeDrag = () => { volumeDragging = false; };
+  volumeBar.addEventListener('pointerup', endVolumeDrag);
+  volumeBar.addEventListener('pointercancel', endVolumeDrag);
+
+  // 鼠标滚轮调音量：对齐上游 _onWheelVolume（向上加、向下减，每次 5%）。
+  surface.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    setVolume(volume + (e.deltaY < 0 ? 5 : -5));
+  }, { passive: false });
   const isVolumeZone = (clientX: number) => {
     const rect = surface.getBoundingClientRect();
     return clientX >= rect.left + rect.width / 2;
@@ -624,6 +680,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     try {
       const st = await mpv.getState();
       duration = st.duration || 0;
+      // 播放/暂停图标无条件以 mpv 真实状态为准（对齐上游：controller.value.isPlaying 驱动 UI）。
+      // 旧代码 `if (playing) { ... }` 门控会让本地态一旦为 false 就再也不同步——
+      // 视频实际在播但图标卡在「▶」，正是用户截图的现象。必须在直播 return 之前同步。
+      const realPlaying = !st.paused;
+      if (playing !== realPlaying) { playing = realPlaying; setPlayingIcon(); }
       if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
       if (progressRow.style.display === 'none') return; // 直播不更新进度轴
       // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
@@ -634,10 +695,6 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         // 首帧从 0 跳到某个小值也算前进（避免 0→0.3 被 +0.05 判定漏掉时误报）。
         lastPos = st.timePos;
         lastProgressAt = Date.now();
-      }
-      if (playing) {
-        playing = !st.paused;
-        setPlayingIcon();
       }
       const ratio = duration ? Math.min(1, lastPos / duration) : 0;
       fill.style.width = `${ratio * 100}%`;
@@ -713,6 +770,66 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 否则视频会停留在打开播放器时的旧尺寸，看起来像「分离」。
   const onResize = () => { void mpv.syncVideo().catch(() => {}); };
   window.addEventListener('resize', onResize);
+
+  // 按键帮助面板：对齐上游 showPlayerKeyHelp（H / F1 唤出）。
+  const showKeyHelp = () => {
+    const rows = [
+      ['空格 / Enter', '播放 / 暂停'],
+      ['↑ / ↓', '音量 +5% / -5%'],
+      ['← / →', '快退 / 快进 10 秒'],
+      ['F', '全屏 / 退出全屏'],
+      ['M', '静音 / 恢复'],
+      ['Esc', '退出全屏 / 返回'],
+      ['H / F1', '按键帮助'],
+      ['鼠标滚轮', '音量调节'],
+      ['画面双击', '全屏 / 退出全屏'],
+    ];
+    sheet.innerHTML = `<div class="player-sheet__head">按键帮助 <button data-sheet-close>✕</button></div>
+      <div class="key-help-list">${rows.map(([k, v]) =>
+        `<div class="key-help-row"><span class="key-help-key">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>`;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+    showControls();
+  };
+
+  // 桌面键盘快捷键：对齐上游 playerKeyActionOf（普通版语义）。
+  // 空格=播放/暂停，↑/↓=音量±5%，←/→=快退/快进10s，F=全屏，M=静音，Esc=返回，H/F1=按键帮助。
+  const onKeyDown = (e: KeyboardEvent) => {
+    // 弹窗/面板打开时只认 Esc（关面板），其余交给面板自身。
+    if (sheet.style.display === 'block') {
+      if (e.key === 'Escape') { e.preventDefault(); sheet.style.display = 'none'; }
+      return;
+    }
+    // 焦点在可编辑控件里时不抢按键。
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target as HTMLElement)?.isContentEditable) return;
+    switch (e.code) {
+      case 'Space':
+        e.preventDefault(); void togglePlay(); break;
+      case 'ArrowUp':
+        e.preventDefault(); setVolume(volume + 5); break;
+      case 'ArrowDown':
+        e.preventDefault(); setVolume(volume - 5); break;
+      case 'ArrowLeft':
+        e.preventDefault(); mpv.seek(-10).catch(() => {}); showControls(); break;
+      case 'ArrowRight':
+        e.preventDefault(); mpv.seek(10).catch(() => {}); showControls(); break;
+      case 'KeyF':
+        e.preventDefault(); toggleFullscreen(); break;
+      case 'KeyM':
+        e.preventDefault(); toggleMute(); break;
+      case 'Escape':
+        e.preventDefault();
+        if (immersive) toggleFullscreen(); else onBack();
+        break;
+      case 'KeyH':
+      case 'F1':
+        e.preventDefault(); showKeyHelp(); break;
+      default:
+        break;
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
 
   // 弹幕演示条目（真实项目应从弹幕接口拉取；此处按进度推送少量示例）
   const demoDanmaku = ['前方高能', '画质不错', '来了来了', '经典重现', '打卡打卡'];
@@ -798,6 +915,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 该属性在部分 libmpv 构建上对 "no" 会报 ErrorPropertyFormat 并触发 VideoReconfig。
     // 仅在用户从设置面板明确选择非默认比例时才调用（见 openPlaybackSettings）。
     await mpv.setRate(rate).catch(() => {});
+    setVolume(100, false); // 同步音量条填充与图标，不弹 HUD
     await mpv.setVolume(100).catch(() => {});
     setPlayingIcon();
     showControls();
@@ -828,6 +946,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(dmTimer);
     clearTimeout(clickTimer);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('keydown', onKeyDown);
     clearSleep();
     danmaku.stop();
     mpv.destroy().catch(() => {});

@@ -562,8 +562,14 @@ body:has(.player-page[data-ready="true"]) .page-host {
   flex-direction: column; align-items: center; gap: 8px;
   background: rgba(0,0,0,.7); padding: 14px 18px; border-radius: 16px; color: #fff; font-size: 12px; z-index: 6;
 }
-.player-volume__bar { width: 8px; height: 120px; border-radius: 8px; background: rgba(255,255,255,.2); position: relative; overflow: hidden; }
+.player-volume__bar { width: 8px; height: 120px; border-radius: 8px; background: rgba(255,255,255,.2); position: relative; overflow: hidden; cursor: pointer; touch-action: none; }
 .player-volume__fill { position: absolute; bottom: 0; left: 0; right: 0; height: 100%; background: var(--accent); }
+#btn-loop.is-active { color: var(--accent); }
+#btn-loop.is-active svg { filter: drop-shadow(0 0 4px rgba(168,217,155,.6)); }
+.key-help-list { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+.key-help-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 2px; font-size: 12px; color: var(--text-dim); border-bottom: 1px solid color-mix(in srgb, var(--text-dim) 12%, transparent); }
+.key-help-row:last-child { border-bottom: 0; }
+.key-help-key { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* 桌面播放器控制栏：对齐上游截图为纯图标条（不显示文字标签）。 */
 .player-text-btn__label { display: none; }
