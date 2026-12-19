@@ -89,6 +89,7 @@
 
 | v2.33 | `82a93cc` | 尝试修复「装了新版却显示旧布局」，当作 WebView 缓存问题处理：版本号 `0.1.0`→`2.33.0` + 版本变化时清一次 WebView 缓存。**事后证明此判断错误**——日志确认缓存清理成功、exe 内嵌新 JS/CSS、关于页显示 v2.33，但外观页仍居中。真正根因见 v2.34。 |
 | v2.34 | `0ec4d64` | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
+| v2.41 | `0fac9df` | **把 v2.39 承诺但没接线的三项补成真功能**：①详情页线路加「屏蔽/恢复」按钮，写入 `sourceQuality.blockedLines`，播放与追剧中心同时跳过/显示已屏蔽线路；②设置页「画质偏好」与追剧中心「线路」双向同步，不再各存一份；③跨源续播接上行为：开启后按同标题、不同作品 ID 的历史进度比例，在时长就绪后近似续播一次（缺上游版本/片长强阳性元数据，故只做近似并标 Toast）；版本号 2.40→2.41。 |
 | v2.40 | `d477a9c` | **v2.39 追剧中心接线修复**：①逐集「已看」写入 `作品ID|集ID`，但渲染只读 `集ID`，点已看不会变色——渲染改为优先读复合键并兼容旧存档；②播放器保存书签时回调未传当前分集名，桌面端固定写成第 1 集——改为把播放器当前 `epName` 传到 `AppState.bookmarks`；③年度报告未按当前家庭成员过滤——改为只统计 `activeViewerId` 的非无痕观看事件，对齐上游 ViewerProfile 各自统计；版本号 2.39→2.40。 |
 | v2.39 | `4512cc1` | **对齐上游 1.7.0 全部 8 大功能组**（上游 `1f69c606` 300 文件大版本，采用"功能契约对齐"：Dart 技术栈无法逐行翻译，但数据模型/持久化/UI/交互/术语对齐上游契约）。新增 `src/pages/follow.ts` 追剧中心：逐集已看标记/分组/追剧日历/更新提醒/书签/线路管理(画质偏好+屏蔽站点线路)/播放诊断/家庭成员(儿童档案+分级)/年度报告，入口在「追片」页顶部与设置→协同与媒体。Rust `AppState` 新增 `ViewerProfile`（家庭档案，默认成员 `viewer-default`）、`SourceQualityPrefs`（线路偏好）、`ViewingEvent`（观看统计）、`Bookmark`（书签）及 `followWatched/followGroups/followReminders/perTitleRates/subtitleShifts/liveChannelLines` 等映射字段（全部 `#[serde(default)]` 兼容旧存档）；`AppSettings` 新增 `loudnessNormalize/timelinePreview/embeddedSubtitle/prefetchNext/rememberRatePerTitle/followReminderEnabled/preferQuality/crossSourceResume`。播放器加书签/截图按钮、按剧记住倍速、字幕时间偏移(-5~-1/0/+1/+5s)、本片书签跳转、观看事件上报(年度报告)；设置页「播放行为」加 8 项 1.7.0 开关；直播频道记住上次线路；多端同步页加「手机协助」面板(配对码+本机地址+连接说明)。版本号 2.38→2.39（前端 + tauri.conf + Cargo.toml/Cargo.lock）。 |
 | v2.38 | `0dad5be` | **对齐上游 1.7.0 主推功能「长按快进倍率」**：上游 `1f69c606`（1.7.0，300 文件）把长按加速列为主推。①Rust `AppSettings` 加 `hold_to_speed_rate`（serde 默认 1.5 + 自定义反序列化归一，档位 `[0,1.25,1.5,1.75,2,2.5,3]` 外的值回退 1.5，对齐上游 `normalizeHoldToSpeedRate`）；②前端 `api.ts` 导出 `HOLD_RATE_CHOICES`/`holdRateLabel`/`normalizeHoldRate`，设置页「播放行为」加「长按快进倍率」档位选择（说明「松开恢复原倍速」）；③播放器长按画面 350ms 临时把 mpv rate 设为档位倍率、松手恢复普通倍速，右上角显示「N× 快进」小提示（按内容收缩、不占画面中间，对齐上游 hold-rate-chip 测试断言），与单击/双击/滑动音量手势互斥（pointermove 超阈值取消长按、pointercancel/leave 恢复、清理函数兜底）；④版本号 2.37→2.38（前端 + tauri.conf + Cargo.toml/Cargo.lock）。 |
@@ -836,11 +837,22 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.40-portable.zip` 11,339,631 B，SHA256 `e1263defb1972178170ba81e356152b2b7704c64225cf5428c9baa9f1e5f6963`
 - 全内置 artifact 24 段 Range 并发下载，zip `testzip()` 通过，MSI 头 `d0cf11e0`。待真机验证：追剧中心点已看即时变色、书签显示正确分集名、切换成员后年度报告数据隔离。
 
+### 交付校验（v2.41，2026-12-19，接线补齐）
+
+- 静态审计发现 v2.39 的三项承诺只有入口没有行为：详情页从未有「屏蔽线路」按钮；设置页 `settings.preferQuality` 与追剧中心 `state.sourceQuality.preferQuality` 各存一份；`crossSourceResume` 只在设置与诊断里出现，播放入口从未使用。
+- 修复：①`detail.ts` 新增 `lineBlockKey()`、`renderDetail(..., blockedLines)` 与 `bindDetail(..., blockedLines, onBlockLine)`，线路行加「屏蔽/恢复」按钮，写入 `sourceQuality.blockedLines`；`main.ts` 用 `playableEpisodes()` 在开详情/异步补详情时自动跳过被屏蔽线路，追剧中心线路页可恢复。②设置页画质偏好与追剧中心线路页双向同步写两处字段。③`crossSourceResumeRatio()` 按「同标题 + 不同作品 ID + 历史进度 5%~95%」找候选，`PlayerContext.resumeRatio` 在时长就绪后按近似比例 seek 一次并 Toast（上游需版本/片长强阳性元数据，本端缺元数据故明确标注近似）。本地 `npm run build` 通过（`index-Bmi42y4Z.js`）。
+- 代码 commit `0fac9dfd31ba10a7e32105fc7c9560207f45af46`；CI run `50499668179` success；Release v2.41（id `489178704`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.41
+- 全内置 MSI `MisaTV-Tauri-v2.41-full.msi` 181,321,889 B，SHA256 `e6b17f37ffc5d4dee8e4fa36ad6a5e419f14e268300c60023a0cac2f7d42347d`
+- 瘦包 MSI `MisaTV-Tauri-v2.41-thin.msi` 6,922,240 B，SHA256 `2cb91d2d79e091eab4da1b7d035872a3b99e5a9a1f01c4b4b8db039a4c6f2625`
+- 便携 ZIP `MisaTV-Tauri-v2.41-portable.zip` 11,342,067 B，SHA256 `074c8b2d415512025c7e1a23b5c7162f22f46412a9b97e55e5d3fa7414ddd712`
+- 坑：推送 `Cargo.lock`（127KB）时遇到 `WinError 10053` 网络抖动，未在远端留下半成品提交；给 Git Data API 调用加重试后一次成功。全内置 artifact 24 段并发下载 8 分钟，`testzip()` 通过。
+- 待真机验证：详情页屏蔽线路后播放自动换线、追剧中心可恢复；设置页改画质偏好后追剧中心同步；跨源续播 Toast 与落点合理。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.40 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.40`，下载 `MisaTV-Tauri-v2.40-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.40-thin.msi` 或 `MisaTV-Tauri-v2.40-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.41 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.41`，下载 `MisaTV-Tauri-v2.41-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.41-thin.msi` 或 `MisaTV-Tauri-v2.41-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
