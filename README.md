@@ -89,6 +89,7 @@
 
 | v2.33 | `82a93cc` | 尝试修复「装了新版却显示旧布局」，当作 WebView 缓存问题处理：版本号 `0.1.0`→`2.33.0` + 版本变化时清一次 WebView 缓存。**事后证明此判断错误**——日志确认缓存清理成功、exe 内嵌新 JS/CSS、关于页显示 v2.33，但外观页仍居中。真正根因见 v2.34。 |
 | v2.34 | `0ec4d64` | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
+| v2.35 | `0c189dc` | **修复直播播放不了 + 主题模式切换不生效**。直播根因（据 `misatv-2026-12-19.log` 铁证）：mpv 请求 `http://101.35.240.114:88/live.php?id=CCTV1` 时 `headers=0` → curl HTTP 404；实测该地址必须用订阅 `#EXTINF` 里的 `http-user-agent="AptvPlayer-UA"` 请求才 302 到真实 m3u8，而旧 `parse_subscription` 丢弃 UA。修复：①后端 `LiveChannel` 加 `ua/referer/origin` 字段，`parse_subscription` 解析 `http-user-agent/http-referer/http-origin`；②新增 `resolve_live_url` 命令，逐跳跟随 302（每跳带频道 UA，对齐上游 `_resolveFinalUrl`），在用户本机解析使 CDN 签名 IP 有效；③前端 `enterLivePlayer` 先 resolve 再带 UA/Referer 进 mpv，绕开蜘蛛 resolvePlay；④加 Rust 单测验证 UA 解析通过。主题根因：`render()` 读 `store.state.theme`，而设置写 `settings.themeMode`，切页面被覆盖回旧主题；且「跟随系统」从未实现（`system` 被当浅色）。修复：新增 `resolveThemeMode()`/`applyTheme()` 统一解析（system 按 `prefers-color-scheme`），加 `matchMedia` change 监听，切换后经 applyTheme 落地；关于页主题开关同步 themeMode。另：全局审计 + Edge 实渲染复核所有页面，确认居中冲突仅设置页 4 处（已修），其余页面无同类问题；三种主题下外观页均左对齐。版本号 v2.34→v2.35。 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -764,11 +765,24 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.34-portable.zip` 11,121,143 B，SHA256 `b5efad5486385af77cfe08ceaadeee5800aa5da49679465454dc2583a7ec28a7`
 - MSI 头均 `d0cf11e0`、便携包头 `504b0304`；三包已复制到工作区根目录。待真机验证：覆盖安装后外观页为左对齐布局（主题整条三等分、主题色/横条左对齐）。
 
+### 交付校验（v2.35，2026-12-19，直播 + 主题修复）
+- 用户反馈"直播播放不了"，据 `misatv-2026-12-19.log`：16:18:18 `[Mpv] load_file: url=http://101.35.240.114:88/live.php?id=CCTV1 headers=0` → `[curl] HTTP error 404` → `Failed to open`。实测该地址用默认/浏览器 UA 均 404；用订阅 `#EXTINF` 的 `http-user-agent="AptvPlayer-UA"` 请求则 302 到真实 m3u8（CCTV5 用 `iPhone`）。重定向链 `live.php(UA) → 302 → gslbmgsplive.migu → 302 → hlsztemgsplive:8080`，CDN 签名绑定出口 IP + timestamp，必须在用户本机实时跟随。
+- 修复：后端 `LiveChannel` 加 `ua/referer/origin`、`parse_subscription` 解析 `http-user-agent/http-referer/http-origin`（`cms.rs` 同步）、新增 `resolve_live_url` 命令逐跳跟 302（每跳带 UA，对齐上游 `_resolveFinalUrl`，异常回退原地址）；前端 `api.ts` 加字段 + `resolveLiveUrl`，`main.ts` 新增 `enterLivePlayer`（先 resolve 再带 UA/Referer 进 mpv，绕开蜘蛛 resolvePlay）+ `liveChannelIndex` 缓存频道 UA，`playLiveChannel`/频道选择弹窗/live 页 onPlay/onFetch 全部登记并走新入口。Rust 单测 `parses_extinf_ua_referer` 通过。
+- 主题 bug：`render()` 读 `store.state.theme`，设置写 `settings.themeMode`，切页面被覆盖回旧主题；「跟随系统」从未实现。修复：新增 `resolveThemeMode()`（themeMode 优先，system 按 `prefers-color-scheme`）/ `applyTheme()`，切换经 applyTheme 落地，加 `matchMedia` change 监听，关于页 onTheme 同步 themeMode。
+- 全页面复核：静态扫描所有 CSS `flex-direction:column` 缺 align-items 的类 + 模板组合类，确认居中冲突仅设置页 4 处（v2.34 已修）；Edge 无头实渲染 10 个页面 light/dark + 外观页三主题截图，布局均正常（空态居中是设计）。
+- 本地 `npm run build` + `cargo check --offline` + `cargo test`（UA 解析）通过。本地提交 `ea0f76f`，远端经 Git Data API 影子提交 `0c189dc`。
+- CI Desktop run `50465922235` success；构建日志确认 JS `index-DZYvXP6Q.js`（v2.35 新 hash）、CSS `index-Cl_a3Rcb.css`、编译 `misatv-rust v2.35.0`。
+- Release v2.35（id `488930740`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.35
+- 全内置 MSI `MisaTV-Tauri-v2.35-full-offline-x64.msi` 181,211,297 B，SHA256 `af9a90168d798ad010b89a420761b6977f5f9a890535145f1684e36ab2ccc44a`
+- 瘦包 MSI `MisaTV-Tauri-v2.35-thin-x64.msi` 6,815,744 B，SHA256 `f0f20c6709451a1120f10a59094c7d9343b23af4624a5d84299627f9376b8b12`
+- 便携 ZIP `MisaTV-Tauri-v2.35-portable.zip` 11,160,621 B，SHA256 `ce4a1acac247c1c860301ecba2e1d743a0b3bfd8e8b63d2deb67666858ddab3c`
+- MSI 头均 `d0cf11e0`、便携包头 `504b0304`；全内置 zip 16 段 Range 下载合并后 `testzip()` 通过。待真机验证：直播点播能出画面、主题三模式切换后切页面不回退、跟随系统随系统外观变化。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.34 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.34`，下载 `MisaTV-Tauri-v2.34-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.34-thin-x64.msi` 或 `MisaTV-Tauri-v2.34-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.35 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.35`，下载 `MisaTV-Tauri-v2.35-full-offline-x64.msi`（推荐离线版）、`MisaTV-Tauri-v2.35-thin-x64.msi` 或 `MisaTV-Tauri-v2.35-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
