@@ -82,7 +82,7 @@
 | v2.26 | `9cd64f257fc1` | 播放器双击画面切换全屏（放大）：桌面版旧代码把 `dblclick` 误绑成 `togglePlay`，双击不能放大。对齐上游 `player_page.dart` 的 `onDoubleTap → _toggleFullscreen`，双击改调窗口级全屏；单击延迟 260ms 等过双击判定窗口再执行，取消双击误触发的两次播放/暂停；全屏按钮与双击共用同一入口、状态一致；切换失败回滚按钮文案 |
 | v2.27 | `10ad7b30` | 控制栏按上游修复：①音量条可点击/拖动（竖条填充改 `height`，旧代码改 `width` 无效）、鼠标滚轮调音量、点音量图标静音（M 键同），补 `volumeOff`/`volumeDown` 图标；②补全桌面键盘快捷键（上游 `playerKeyActionOf`）：空格播放/暂停、↑↓ 音量±5%、←→ seek±10s、F 全屏、M 静音、Esc 返回、H/F1 按键帮助面板；③播放/暂停图标无条件以 mpv 真实 `paused` 为准（旧 `if(playing)` 门控导致在播却显示「▶」），乐观更新失败回滚；④「循环」图标按钮改切 mpv `loop-file`（inf/no），不再 `loadFile` 同一地址导致视频从头播放 |
 | v2.28 | `fcc3f7b6` | 主页三修：①「点设置却跳回主页」——首页 case 的 `await fetchHomeCached/fetchHome` 耗时数秒，期间用户切 Tab 后旧 renderTab 从 await 恢复仍 `paintHome` 覆盖新页面；所有 await 后加 `currentTab/overlay/generation` 守卫，切走即放弃；②「主页多一条正在更新提醒」——删掉 renderHome 常驻的 `.updating-row` 装饰行；③「主页加载慢」——`ensureDefaultSite()` 总给 `activeSiteKey` 赋值，使缓存分支条件 `!activeSiteKey` 永远为 false，缓存命中 1904 条却不用、每次冷启动重新起 JVM 抓 16 条耗时 7 秒；去掉该条件，命中缓存即秒开、后台静默刷新 |
-| v2.29 | 待提交 | 控制栏+重播+加载提示：①「点个别按钮又重新播放」真因是 seek 后看门狗误判——日志 09:59:11 seek 到 1122s、09:59:16 停滞 6s、09:59:19 判卡死换源重取→进度回到 2.24 从头播。修复：用户 seek（拖进度条/←→/跳集）后刷新看门狗基准并给 9s 缓冲宽限、停滞阈值 8s→12s（对齐上游 _watchDriveThroughput「避免起播/seek 被误判」）；②换源重取保留进度：`ctx.onReload(resumeAt)` → `pendingResumeAt` → mpv `loadfile ... start=<秒>`（对齐上游 `openEpisode(startMs: resume)`），不再从头播；③上/下控制栏对齐上游 ChromeAutoHide：鼠标停在栏上保持显示、离开后 4s 收起；④用户要求「主页留个加载」：恢复 `.updating-row`，缓存秒开后后台静默刷新期间显示、完成/失败即移除（非常驻装饰行）；⑤设置页版本号 v2.25→v2.29 |
+| v2.29 | `fb27bdb` | 控制栏+重播+加载提示：①「点个别按钮又重新播放」真因是 seek 后看门狗误判——日志 09:59:11 seek 到 1122s、09:59:16 停滞 6s、09:59:19 判卡死换源重取→进度回到 2.24 从头播。修复：用户 seek（拖进度条/←→/跳集）后刷新看门狗基准并给 9s 缓冲宽限、停滞阈值 8s→12s（对齐上游 _watchDriveThroughput「避免起播/seek 被误判」）；②换源重取保留进度：`ctx.onReload(resumeAt)` → `pendingResumeAt` → mpv `loadfile ... start=<秒>`（对齐上游 `openEpisode(startMs: resume)`），不再从头播；③上/下控制栏对齐上游 ChromeAutoHide：鼠标停在栏上保持显示、离开后 4s 收起；④用户要求「主页留个加载」：恢复 `.updating-row`，缓存秒开后后台静默刷新期间显示、完成/失败即移除（非常驻装饰行）；⑤设置页版本号 v2.25→v2.29 |
 
 ### 交付校验（v2.24，2026-12-19）
 
@@ -131,6 +131,23 @@
 - 瘦包 MSI `MisaTV-Tauri-v2.28-thin-x64.msi` 6,762,496 B，SHA256 `b042483499bf105d351f26cbd8c0d643d5d3cd0d1421bc264902ef8e587b1ed9`
 - 便携 ZIP `MisaTV-Tauri-v2.28-portable.zip` 11,074,392 B，SHA256 `de95cc46cfbdcb8e0bc0274f4d4ea157e4db0717d09432cecdb4049daae36ee7`
 - MSI 头均 `d0cf11e0`，便携包头 `504b0304`。**待真机验证**：音量条拖动/滚轮/静音、键盘快捷键、播放图标随真实状态、循环按钮不再重播；点设置不再跳回主页、主页无多余提醒且秒开。
+
+### 交付校验（v2.29，2026-12-19）
+
+- 用户随截图 + 当天日志 `misatv-2026-12-19.log` 反馈「按上游对齐上下控制栏，点个别按钮还是重新播放」以及「主页留个加载，怎么全删了」。
+- **重播真因（日志铁证）**：09:59:11 进度 `2.76 → 1122.56`（用户拖动进度条 seek 到 18 分钟），09:59:16 `stale=6s`，09:59:19 看门狗判「取流停滞 1/3 → 换源重取」，随后 `create → loadFile`，进度回到 `lastPos=2.24` 从头播。不是按钮触发 loadFile，而是 **seek 后 mpv 重新缓冲分片被误判卡死 + 换源不保留进度**。
+- 修复：
+  - ① seek（拖进度条 / ←→ / 跳集）走 `onUserSeek()`：刷新看门狗基准并给 9s 缓冲宽限；停滞阈值 8s→12s。对齐上游 `_watchDriveThroughput`「宽限期 8 秒后…避免起播/seek 被误判」。
+  - ② 换源保留进度：`ctx.onReload(resumeAt)` → `pendingResumeAt` → Rust `LoadFileRequest.start` → mpv `loadfile url replace start=<秒>`。对齐上游 `openEpisode(startMs: resume)`，不再从头播。
+  - ③ 上/下控制栏对齐上游 `PlayerChromeAutoHide`：鼠标停在控制栏上保持显示、离开后 4s 收起（旧实现固定 3.5s，鼠标在栏上也会消失，点按钮易误触）。
+  - ④ 主页加载提示恢复：缓存秒开后后台静默刷新期间 `showHomeUpdating()` 显示「正在更新…」，刷新完成/失败 `hideHomeUpdating()` 移除 —— 非常驻装饰行（兼顾用户早先「多一条提醒」与现在「留个加载」的要求）。
+  - ⑤ 设置页版本号 v2.25 → v2.29。
+- `npm run build` 通过；`cargo check` 通过（仅历史 warning）。代码 commit `fb27bdb`，CI Desktop run `50430111584` success（Android `50430111619` 同批触发）。
+- Release v2.29：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.29
+- 全内置 MSI `MisaTV-Tauri-v2.29-full-offline-x64.msi` 181,158,047 B，SHA256 `61f617bb9857d0a66e5b043429c98a078f4fa577d7cf176cf811d2f8f54a8d22`
+- 瘦包 MSI `MisaTV-Tauri-v2.29-thin-x64.msi` 6,758,400 B，SHA256 `dd0020e449dcfac8d9fab13059ef2c1356a644b6d6980875686db1e493970495`
+- 便携 ZIP `MisaTV-Tauri-v2.29-portable.zip` 11,055,874 B，SHA256 `ba33ffd326fe4988fc7e9ac02af84b14b2aa1b54fcf551d2c84b01cb84462fe8`
+- MSI 头均 `d0cf11e0`，便携包头 `504b0304`。**待真机验证**：seek 后不再从头播、换源续播、控制栏悬停保持、主页刷新提示。
 
 ## 交付校验（v2.9 / v2.10 页面 1:1 对齐，2026-12-18）
 
