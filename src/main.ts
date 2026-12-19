@@ -1418,11 +1418,10 @@ async function renderTab() {
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
-      onSaveBookmark: (positionMs: number, label: string) => {
-        const epName = currentEpisodes[0]?.name ?? currentTitle;
+      onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
         const bm = {
           id: `bm-${Date.now().toString(16)}`, workKey, title: currentTitle,
-          episodeName: epName, positionMs, label, createdAt: Date.now(),
+          episodeName: episodeName || currentTitle, positionMs, label, createdAt: Date.now(),
         };
         void store.patch({ bookmarks: [...(store.state?.bookmarks ?? []), bm] });
       },

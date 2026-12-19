@@ -71,7 +71,8 @@ export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
       .map((h) => ({
         id: h.id,
         label: h.title.includes('第') ? (h.title.split('第').pop() ?? h.title) : (h.title || '正片'),
-        watched: watched[h.id] ?? (h.progress > 0.9),
+        // 追剧中心写入的是「作品ID|集ID」复合键；兼容旧存档里直接用集ID的格式。
+        watched: watched[`${f.id}|${h.id}`] ?? watched[h.id] ?? (h.progress > 0.9),
         progress: h.progress,
       }));
     return {
@@ -257,7 +258,9 @@ function avatarGlyph(m: ViewerProfile): string {
 }
 
 function renderStats(state: AppState | null): string {
-  const events = (state?.viewingEvents ?? []).filter((e) => !e.incognito && e.activeMs > 0);
+  // 年度报告按当前家庭成员隔离（对齐上游 ViewerProfile 各自统计）。
+  const memberId = state?.activeViewerId || 'viewer-default';
+  const events = (state?.viewingEvents ?? []).filter((e) => e.memberId === memberId && !e.incognito && e.activeMs > 0);
   const now = new Date();
   const year = now.getFullYear();
   const yearEvents = events.filter((e) => new Date(e.startedAtMs).getFullYear() === year);

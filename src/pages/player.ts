@@ -35,7 +35,7 @@ export interface PlayerContext {
   /** 作品稳定 key（workKey），用于按剧记住倍速/字幕偏移/书签。 */
   workKey?: string;
   /** 保存书签（对齐上游 playback bookmark）。 */
-  onSaveBookmark?: (positionMs: number, label: string) => void;
+  onSaveBookmark?: (positionMs: number, label: string, episodeName: string) => void;
   /** 查询本作品已保存的书签（跳转用）。 */
   bookmarks?: Array<{ id: string; episodeName: string; positionMs: number; label: string }>;
   /** 观看事件上报（对齐上游 ViewingEvent，用于年度报告）。 */
@@ -579,7 +579,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const st = await mpv.getProperty('time-pos');
       const pos = Math.max(0, Number(st) || 0) * 1000;
       const epName = ctx.episodes?.[currentEpisode]?.name ?? ctx.title;
-      ctx.onSaveBookmark?.(pos, '');
+      ctx.onSaveBookmark?.(pos, '', epName);
       toast(`已保存书签：${epName} ${fmt(pos / 1000)}`);
     } catch { toast('书签保存失败：无法读取当前进度'); }
   });
