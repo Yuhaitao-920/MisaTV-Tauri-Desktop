@@ -1257,7 +1257,11 @@ body:has(.player-page[data-ready="true"]) .page-host {
 /* ============================================================
    设置页扩展控件（对齐上游截图：分段选择 / 主题色 / 订阅卡片 / 站点 / 直播 / 运行时）
    ============================================================ */
-.setting-item--stack { display: flex; flex-direction: column; gap: 10px; }
+/* 关键：base .setting-item 带 align-items:center（横向行用：label 左 / switch 右）。
+   本类是纵向 stack，必须显式覆盖为 stretch，否则在 column 方向 align-items:center
+   会让所有子控件水平居中并收缩到内容宽度（主题模式胶囊 / 主题色圆点 / 底部横条胶囊
+   全部居中），与上游截图左对齐不一致。stretch 后子控件撑满整行、内容左对齐。 */
+.setting-item--stack { display: flex; flex-direction: column; align-items: stretch; gap: 10px; }
 .set-section__body .setting-item--stack { padding: 13px 0; }
 .seg-group { display: flex; flex-wrap: wrap; gap: 6px; background: var(--card-2); border-radius: 12px; padding: 5px; }
 .seg-btn {
