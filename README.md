@@ -874,11 +874,20 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.43-portable.zip` 11,383,849 B，SHA256 `7f643007c0cd82ccabf5d1d93f7244f2eebd3b77f3b6ced14969ffb066ab87d0`
 - 待真机验证：切到成员 B 后历史/收藏为空且不影响成员 A；在 B 下看过的作品只进 B 的历史，切回 A 不受影响；清空历史只清当前成员。
 
+### 交付校验（v2.44，2026-12-20，播放器设置开关真实落地）
+
+- 静态审计发现一批空头承诺：设置页 20 个开关里，`loudnessNormalize`/`timelinePreview`/`embeddedSubtitle`/`prefetchNext`/`followReminderEnabled` 等只有 UI、无任何行为代码（连 class/Rust 侧都没有引用）。`rememberRatePerTitle`/`crossSourceResume`/`autoPlay`/`progressMemory`/`edgeCache` 等已核实为真实实现。
+- 上游契约：`audio_loudness_capability.dart`（响度标准化）、`embedded_subtitle.dart`（内嵌字幕轨选择）、`timeline_preview/*`（时间轴预览层）、`prefetch_controls.dart`（连播预取）。
+- 落地：①`loudnessNormalize` → mpv `af=loudnorm=I=-23:TP=-2:LRA=11`（关闭时清空，失败静默）。②`embeddedSubtitle` → 加载后优先选第一条内嵌字幕轨（`sid`，非外挂）。③`timelinePreview` → 拖动进度条时浮出目标时间点气泡（轻量时间提示，桌面端无 trickplay/VTT 素材，按近似实现）。④`prefetchNext` → 新增 Rust `prefetch_url` 命令，播放就绪后 Range 预热下一集首字节，只建连不落盘。⑤`followReminderEnabled` → 关闭时追剧日历不显示任何提醒项并给出提示。
+- 说明：上游对 loudnorm 的结论是内核（fvp/libmdk）不支持、仅规划；桌面端 mpv 有 `af` 滤镜，故能做真实现。
+- 本地 `npm run build` 通过（`index-g6bCdO6f.js`）；Rust `rustfmt` 格式化 + CI 真编译。
+- 待真机验证：开音量标准化后不同片源响度趋同；开内嵌字幕优先后自动选中内嵌轨；开时间轴预览后拖进度条出气泡；开连播预取后切集更快；关追剧提醒总开关后日历为空。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.43 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.43`，下载 `MisaTV-Tauri-v2.43-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.43-thin.msi` 或 `MisaTV-Tauri-v2.43-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.44 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.44`，下载 `MisaTV-Tauri-v2.44-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.44-thin.msi` 或 `MisaTV-Tauri-v2.44-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。

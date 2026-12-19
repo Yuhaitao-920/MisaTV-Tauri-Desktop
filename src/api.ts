@@ -1585,3 +1585,8 @@ export async function downloadLocalIp(): Promise<string> {
 export async function downloadOpenDir(): Promise<void> {
   return invoke<void>('download_open_dir');
 }
+
+/** 预热下一集连接首字节（对齐上游 prefetch_controls 连播预取）。 */
+export async function prefetchUrl(url: string, headers?: Record<string, string>): Promise<boolean> {
+  return invoke<boolean>('prefetch_url', { url, headers: headers ?? {} });
+}

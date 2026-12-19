@@ -32,7 +32,11 @@ pub fn run() {
             let ver_marker = dir.join("webview-cache-version");
             let prev_ver = fs::read_to_string(&ver_marker).ok().unwrap_or_default();
             if prev_ver.trim() != ver {
-                log::info!("检测到版本变化 {} -> {}，清除 WebView 缓存", prev_ver.trim(), ver);
+                log::info!(
+                    "检测到版本变化 {} -> {}，清除 WebView 缓存",
+                    prev_ver.trim(),
+                    ver
+                );
                 for (_label, window) in app.webview_windows() {
                     match window.clear_all_browsing_data() {
                         Ok(_) => log::info!("WebView 缓存已清除: {}", window.label()),
@@ -140,6 +144,7 @@ pub fn run() {
             commands::download_remove,
             commands::download_local_ip,
             commands::download_open_dir,
+            commands::prefetch_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

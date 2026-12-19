@@ -1395,3 +1395,33 @@ pub fn download_open_dir(app: tauri::AppHandle) -> Result<(), String> {
         .open_path(dir.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|e| e.to_string())
 }
+
+// ---------- 连播预取（对齐上游 prefetch_controls）：预热下一集连接首字节 ----------
+#[tauri::command]
+pub async fn prefetch_url(
+    url: String,
+    headers: Option<HashMap<String, String>>,
+) -> Result<bool, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client
+        .get(&url)
+        .header("Range", "bytes=0-1023")
+        .header("User-Agent", "Mozilla/5.0");
+    if let Some(hs) = headers {
+        for (k, v) in hs {
+            req = req.header(k, v);
+        }
+    }
+    match req.send().await {
+        Ok(resp) => {
+            // 只读极少字节即可建立连接与 TLS 会话；不缓存整段、不落盘。
+            let _ = resp.bytes().await.ok();
+            Ok(true)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}

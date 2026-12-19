@@ -1,7 +1,7 @@
 import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
-  windowSetAlwaysOnTop, windowTogglePip, logFrontend,
+  windowSetAlwaysOnTop, windowTogglePip, logFrontend, prefetchUrl,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   normalizeHoldRate, holdRateLabel,
 } from '../api';
@@ -167,6 +167,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <div class="player-progress__buffer" id="player-progress-buffer"></div>
             <div class="player-progress__fill" id="player-progress-fill"></div>
             <div class="player-progress__thumb" id="player-progress-thumb"></div>
+            <div class="player-progress__preview" id="player-progress-preview" hidden></div>
           </div>
           <span class="player-time" id="player-time-total">0:00</span>
         </div>
@@ -905,6 +906,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
 
   // 进度条拖拽
   const progress = root.querySelector<HTMLElement>('#player-progress')!;
+  const preview = root.querySelector<HTMLElement>('#player-progress-preview');
   let seeking = false;
   const seekToRatio = (clientX: number) => {
     if (!duration) return;
@@ -920,10 +922,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (thumb) thumb.style.left = `${ratio * 100}%`;
     if (timeEl) timeEl.textContent = fmt(target);
     if (totalEl) totalEl.textContent = fmt(duration);
+    // 时间轴预览（对齐上游 timeline_preview）：拖动时在拇指上方浮出目标时间点。
+    if (preview && s.timelinePreview) {
+      preview.hidden = false;
+      preview.textContent = `${fmt(target)} / ${fmt(duration)}`;
+      preview.style.left = `${ratio * 100}%`;
+    }
   };
   progress?.addEventListener('pointerdown', (e) => { seeking = true; seekToRatio(e.clientX); });
   window.addEventListener('pointermove', (e) => { if (seeking) seekToRatio(e.clientX); });
-  window.addEventListener('pointerup', () => { seeking = false; });
+  window.addEventListener('pointerup', () => {
+    seeking = false;
+    if (preview) preview.hidden = true;
+  });
 
   // 手势对齐上游 player_page.dart：
   //   - 右半屏上下滑动调音量，左半屏上下滑动调亮度（本包无系统亮度插件，仅提示）；
@@ -1361,6 +1372,31 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     await mpv.setRate(rate).catch(() => {});
     setVolume(100, false); // 同步音量条填充与图标，不弹 HUD
     await mpv.setVolume(100).catch(() => {});
+
+    // 音量标准化（对齐上游 audio_loudness_capability）：libmpv 支持 FFmpeg
+    // loudnorm 滤镜，开启时挂上、关闭时移除。滤镜失败不影响播放，静默忽略。
+    void mpv.setProperty('af', s.loudnessNormalize ? 'loudnorm=I=-23:TP=-2:LRA=11' : '').catch(() => {});
+
+    // 内嵌字幕优先（对齐上游 embedded_subtitle.select）：加载后若存在内嵌
+    // 字幕轨（非外挂）则选中第一条；关闭时交由 mpv 默认策略（外挂优先）。
+    if (s.embeddedSubtitle) {
+      void mpv.tracks().then((list) => {
+        const embedded = list.find((t) => t.kind === 'sub' && !t.external);
+        if (embedded) void mpv.selectTrack('sid', embedded.id).catch(() => {});
+      }).catch(() => {});
+    }
+
+    // 连播预取下一集（对齐上游 prefetch_controls）：开启后预热下一集连接首字节，
+    // 减少切集首帧等待；只建立连接、不缓存整段、不落盘，失败静默不影响当前播放。
+    if (s.prefetchNext && episodes.length > 1) {
+      const nextEp = episodes[(currentEpisode + 1) % episodes.length];
+      if (nextEp?.url) {
+        void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
+          pdiag(`预取下一集 ${ok ? '成功' : '失败'} idx=${currentEpisode + 1}`);
+        }).catch(() => {});
+      }
+    }
+
     setPlayingIcon();
     showControls();
     void tick();

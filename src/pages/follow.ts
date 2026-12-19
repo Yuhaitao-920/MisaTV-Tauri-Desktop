@@ -152,6 +152,16 @@ function renderWorks(state: AppState | null): string {
 }
 
 function renderCalendar(state: AppState | null): string {
+  // 追剧更新提醒总开关（对齐上游 followReminderEnabled）：关闭时不展示任何提醒项。
+  const reminderEnabled = state?.settings?.followReminderEnabled !== false;
+  if (!reminderEnabled) {
+    return `<div class="follow-calendar">
+      <div class="follow-section-title">更新日历<small>提醒已在「设置 → 播放行为」关闭</small></div>
+      <div class="sub-empty"><div class="sub-empty__icon">${icons.timer}</div>
+        <div class="sub-empty__title">追剧更新提醒已关闭</div>
+        <div class="sub-empty__msg">前往「设置 → 播放行为」打开「追剧更新提醒」即可恢复日历与提醒列表</div></div>
+    </div>`;
+  }
   const works = buildFollowWorks(state).filter((w) => w.reminder);
   const now = new Date();
   const days = Array.from({ length: 14 }, (_, i) => {
