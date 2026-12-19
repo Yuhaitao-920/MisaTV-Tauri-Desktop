@@ -862,11 +862,20 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.42-portable.zip` 11,348,024 B，SHA256 `294cec387e765d2a663cd1f356c7caed878dc0453d4a9a0b63de3a4f8b5b6bf6`
 - 待真机验证：点集数立即播放、分段 chips 1-50 切换、长文件名按钮布局；播放器点下载后下载页出现任务并跑进度、暂停后续传不重下、完成文件在下载目录可打开、HLS 线路点下载给出不支持提示、手机协助生成配对码与本机地址正确。
 
+### 交付校验（v2.43，2026-12-20，家庭成员历史/收藏隔离）
+
+- 静态审计发现空头承诺：`active_viewer_id` 与「切换成员」提示「历史与收藏按成员隔离」，但 Rust 侧 `history`/`favorites` 是全局单份、`HistoryItem`/`FavoriteItem` 无成员字段，切换成员后历史/收藏完全串在一起。
+- 上游契约：`lib/services/viewer/member_runtime.dart` + `progress_service.dart` 按 `viewerId` 命名空间隔离（默认成员 `viewer-default`，其它成员 `kniephos.viewer.<memberId>.*`），每个成员各自保存历史/进度/收藏。
+- Rust：`HistoryItem`/`FavoriteItem` 加 `member_id`（`#[serde(default)]`，空=viewer-default，兼容旧存档）；`record_history`/`toggle_favorite` 写入时烙印当前成员且只顶掉自己的同作品记录；`clear_history` 只清当前成员；历史按成员各自保留 `historyLimit` 上限。新增 `active_member()`/`belongs_to_member()` 归一化 helper。
+- 前端：`api.ts` 的 history/favorites 类型加 `memberId`，新增 `currentMemberId()`/`memberHistory()`/`memberFavorites()`；`main.ts`（搜索联想、追片打开、跨源续播、设置计数、诊断）、`library.ts`（追片历史/收藏）、`follow.ts`（追剧中心作品列表）全部改用按成员过滤后的数据。
+- 本地 `npm run build` 通过（`index-QL1w3rHf.js`）；Rust 用 `rustfmt` 格式化 + CI 真编译。
+- 待真机验证：切到成员 B 后历史/收藏为空且不影响成员 A；在 B 下看过的作品只进 B 的历史，切回 A 不受影响；清空历史只清当前成员。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.42 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.42`，下载 `MisaTV-Tauri-v2.42-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.42-thin.msi` 或 `MisaTV-Tauri-v2.42-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.43 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.43`，下载 `MisaTV-Tauri-v2.43-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.43-thin.msi` 或 `MisaTV-Tauri-v2.43-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。

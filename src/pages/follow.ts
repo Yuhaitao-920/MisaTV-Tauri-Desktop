@@ -15,6 +15,7 @@ import { icons } from '../components/icons';
 import type {
   AppState, ViewerProfile, ViewingEvent, Bookmark,
 } from '../api';
+import { memberHistory, memberFavorites } from '../api';
 
 export type FollowView = 'works' | 'calendar' | 'members' | 'stats' | 'lines' | 'diagnosis' | 'bookmarks';
 
@@ -61,8 +62,8 @@ export interface FollowWorkView {
 }
 
 export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
-  const favorites = state?.favorites ?? [];
-  const history = state?.history ?? [];
+  const favorites = memberFavorites(state);
+  const history = memberHistory(state);
   const watched = state?.followWatched ?? {};
   return favorites.map((f) => {
     // 同作品的历史记录（按 id 前缀匹配，上游用 trusted episode identity；桌面端用 id 关联）。

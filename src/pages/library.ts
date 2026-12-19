@@ -3,7 +3,7 @@
  * 顶部「追片」标题与历史/收藏分段控件同排；历史页内嵌时不再重复大标题。
  */
 import { icons } from '../components/icons';
-import { clearHistory, relayImageUrl, type AppState } from '../api';
+import { clearHistory, relayImageUrl, memberHistory, memberFavorites, type AppState } from '../api';
 import { escapeHtml } from './home';
 import { store } from '../store';
 
@@ -21,7 +21,7 @@ type Row = {
 export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history'): string {
   const isHistory = tab === 'history';
   const raw: Row[] = isHistory
-    ? (state?.history ?? []).map((h) => ({
+    ? memberHistory(state).map((h) => ({
         id: h.id,
         title: h.title,
         cover: h.cover,
@@ -29,7 +29,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
         sub: `观看至 ${formatTime(h.progress)}`,
         source: extractSource(h.title),
       }))
-    : (state?.favorites ?? []).map((f) => ({
+    : memberFavorites(state).map((f) => ({
         id: f.id,
         title: f.title,
         cover: f.cover,

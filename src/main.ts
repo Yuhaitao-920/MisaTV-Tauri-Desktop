@@ -39,6 +39,8 @@ import {
   downloadLocalIp,
   downloadOpenDir,
   probeSites,
+  memberHistory,
+  memberFavorites,
   toggleFavorite,
   HOLD_RATE_CHOICES,
   holdRateLabel,
@@ -1151,7 +1153,7 @@ async function runDiagnosis(host: HTMLElement) {
   ok('状态已加载', !!st);
   ok('站点已配置', (st?.sites?.length ?? 0) > 0, `${st?.sites?.length ?? 0} 个站点`);
   ok('网盘凭据', (st?.netdisks ?? []).some((n) => n.cookie || n.token || n.session), `${(st?.netdisks ?? []).length} 个账户`);
-  ok('追剧收藏', (st?.favorites?.length ?? 0) > 0, `${st?.favorites?.length ?? 0} 部`);
+  ok('追剧收藏', memberFavorites(st).length > 0, `${memberFavorites(st).length} 部`);
   const s = st?.settings;
   ok('取流代理/边播缓存', !!s?.edgeCache, s?.edgeCache ? '已开启' : '未开启（可用直连）');
   ok('自动换线', !!s?.autoLineSwitch);
@@ -1590,8 +1592,8 @@ async function renderTab() {
     case 'search':
       // 本地联想源：观看历史 + 收藏（对齐上游 search_page.dart _localSuggestions）
       const localSources = [
-        ...(store.state?.history ?? []).map((h) => ({ title: h.title, kind: 'history' as const })),
-        ...(store.state?.favorites ?? []).map((f) => ({ title: f.title, kind: 'favorite' as const })),
+        ...memberHistory(store.state).map((h) => ({ title: h.title, kind: 'history' as const })),
+        ...memberFavorites(store.state).map((f) => ({ title: f.title, kind: 'favorite' as const })),
       ].filter((x, i, arr) => arr.findIndex((y) => y.title === x.title) === i);
       host.innerHTML = imShell(renderSearch(
         store.state?.searchHistory ?? [],
@@ -1651,7 +1653,7 @@ async function renderTab() {
           void renderTab();
         },
         onOpen: (id, title) => {
-          const all = [...(store.state?.history ?? []), ...(store.state?.favorites ?? [])];
+          const all = [...memberHistory(store.state), ...memberFavorites(store.state)];
           const found = all.find((h) => h.id === id);
           openDetail(id, title, found ? { id, name: title, cover: found.cover } : null);
         },
@@ -1700,8 +1702,8 @@ async function renderTab() {
         activeSiteName: activeSite?.name,
         activeSiteKind: activeSite?.api?.includes('spider') || activeSite?.api?.includes('jar') ? 'JAR' : 'CMS',
         liveCount: liveChannels.length,
-        historyCount: st?.history?.length ?? 0,
-        favoriteCount: st?.favorites?.length ?? 0,
+        historyCount: memberHistory(st).length,
+        favoriteCount: memberFavorites(st).length,
         searchCount: st?.searchHistory?.length ?? 0,
         netdiskSummary: loggedDisks.length ? `${loggedDisks.join(' / ')} 已登录` : '夸克网盘 / 百度网盘 未登录',
         webdavCount: st?.webdavs?.length ?? 0,
@@ -1936,7 +1938,7 @@ function siteKeyOf(source: string | null | undefined): string {
 function crossSourceResumeRatio(title: string, currentId: string): number {
   const s = store.state?.settings;
   if (!s?.crossSourceResume || s.incognito) return 0;
-  const hit = (store.state?.history ?? []).find(
+  const hit = memberHistory(store.state).find(
     (h) => h.title === title && h.id !== currentId && h.progress > .05 && h.progress < .95,
   );
   return hit?.progress ?? 0;

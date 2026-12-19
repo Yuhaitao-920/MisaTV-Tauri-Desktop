@@ -227,8 +227,8 @@ export interface AppState {
   sites: string[];
   siteConfigs?: SiteConfig[];
   liveChannels?: LiveChannel[];
-  history: Array<{ id: string; title: string; cover?: string; progress: number }>;
-  favorites: Array<{ id: string; title: string; cover?: string }>;
+  history: Array<{ id: string; title: string; cover?: string; progress: number; memberId?: string }>;
+  favorites: Array<{ id: string; title: string; cover?: string; memberId?: string }>;
   searchHistory?: string[];
   settings?: AppSettings;
   netdisks?: NetdiskAccount[];
@@ -377,6 +377,27 @@ export async function setState(patch: Partial<AppState>): Promise<void> {
   } catch {
     // 预览环境忽略
   }
+}
+
+// ===== 家庭成员隔离（对齐上游 viewerId 命名空间：默认成员用 viewer-default）=====
+/** 当前活动成员 ID；空视为默认成员。 */
+export function currentMemberId(state: AppState | null | undefined): string {
+  const id = (state?.activeViewerId ?? '').trim();
+  return id || 'viewer-default';
+}
+/** 记录是否归属某成员；旧存档缺 memberId 视为默认成员。 */
+function ownedByMember(rec: { memberId?: string }, member: string): boolean {
+  return (rec.memberId?.trim() || 'viewer-default') === member;
+}
+/** 当前成员的历史（其余成员不可见）。 */
+export function memberHistory(state: AppState | null | undefined): NonNullable<AppState['history']> {
+  const m = currentMemberId(state);
+  return (state?.history ?? []).filter((h) => ownedByMember(h, m));
+}
+/** 当前成员的收藏（其余成员不可见）。 */
+export function memberFavorites(state: AppState | null | undefined): NonNullable<AppState['favorites']> {
+  const m = currentMemberId(state);
+  return (state?.favorites ?? []).filter((f) => ownedByMember(f, m));
 }
 
 /** 设置老板键（全局快捷键）：未设置时传空串，后端不会占用任何组合键。 */

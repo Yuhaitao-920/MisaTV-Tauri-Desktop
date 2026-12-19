@@ -472,20 +472,46 @@ fn default_auto() -> String {
 fn default_fifteen() -> f64 {
     15.0
 }
-fn default_theme_mode() -> String { "system".into() }
-fn default_bottom_bar_mode() -> String { "fixed".into() }
-fn default_bar_size() -> String { "standard".into() }
-fn default_page() -> String { "page".into() }
-fn default_grid() -> String { "grid".into() }
-fn default_history_limit() -> i32 { 200 }
-fn default_cache_limit() -> i32 { 1024 }
-fn default_aria2() -> String { "aria2".into() }
-fn default_direct() -> String { "直连".into() }
-fn default_danmaku_font_size() -> i32 { 24 }
-fn default_danmaku_area() -> i32 { 100 }
-fn default_danmaku_speed() -> i32 { 110 }
+fn default_theme_mode() -> String {
+    "system".into()
+}
+fn default_bottom_bar_mode() -> String {
+    "fixed".into()
+}
+fn default_bar_size() -> String {
+    "standard".into()
+}
+fn default_page() -> String {
+    "page".into()
+}
+fn default_grid() -> String {
+    "grid".into()
+}
+fn default_history_limit() -> i32 {
+    200
+}
+fn default_cache_limit() -> i32 {
+    1024
+}
+fn default_aria2() -> String {
+    "aria2".into()
+}
+fn default_direct() -> String {
+    "直连".into()
+}
+fn default_danmaku_font_size() -> i32 {
+    24
+}
+fn default_danmaku_area() -> i32 {
+    100
+}
+fn default_danmaku_speed() -> i32 {
+    110
+}
 /// 长按快进倍率默认 1.5×（对齐上游 const PlayerSettings().holdToSpeedRate）。
-fn default_hold_rate() -> f64 { 1.5 }
+fn default_hold_rate() -> f64 {
+    1.5
+}
 /// 长按快进倍率档位归一：只在 [0, 1.25, 1.5, 1.75, 2, 2.5, 3] 内保留，
 /// 其余（含负数、NaN、坏值）回退默认 1.5，避免界面出现内核不支持的倍率。
 fn normalize_hold_rate(v: f64) -> f64 {
@@ -576,6 +602,9 @@ pub struct HistoryItem {
     pub cover: Option<String>,
     #[serde(default)]
     pub progress: f64,
+    /// 归属成员 ID（对齐上游按 viewerId 隔离历史）；空=默认成员 viewer-default。
+    #[serde(default)]
+    pub member_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -687,6 +716,9 @@ pub struct FavoriteItem {
     pub title: String,
     #[serde(default)]
     pub cover: Option<String>,
+    /// 归属成员 ID（对齐上游按 viewerId 隔离收藏）；空=默认成员 viewer-default。
+    #[serde(default)]
+    pub member_id: String,
 }
 
 impl Default for AppState {

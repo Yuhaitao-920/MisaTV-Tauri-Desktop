@@ -25,6 +25,26 @@ async fn with_timeout<T>(future: impl std::future::Future<Output = T>) -> Option
 /// 98 站点里常有一二十个 DNS 失败/超时站点，等齐它们会把首页拖到 90 秒以上。
 const HOME_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// 当前活动成员 ID；空值归一为默认成员（对齐上游 ViewerId.defaultMember）。
+fn active_member(state: &AppState) -> String {
+    let id = state.active_viewer_id.trim();
+    if id.is_empty() {
+        "viewer-default".to_string()
+    } else {
+        id.to_string()
+    }
+}
+
+/// 记录是否归属当前成员（旧存档无 member_id 视为默认成员）。
+fn belongs_to_member(raw: &str, member: &str) -> bool {
+    let id = if raw.is_empty() {
+        "viewer-default"
+    } else {
+        raw
+    };
+    id == member
+}
+
 #[tauri::command]
 pub fn get_state(store: State<'_, StateStore>) -> AppState {
     store.snapshot()
@@ -305,14 +325,21 @@ pub fn import_live(store: State<'_, StateStore>, text: String) -> Result<usize, 
 #[tauri::command]
 pub fn toggle_favorite(store: State<'_, StateStore>, vod: Vod) -> Result<bool, String> {
     let mut next = store.snapshot();
-    let existed = next.favorites.iter().any(|f| f.id == vod.id);
+    let member = active_member(&next);
+    // 对齐上游按 viewerId 隔离收藏：只判定/操作当前成员自己的收藏。
+    let existed = next
+        .favorites
+        .iter()
+        .any(|f| f.id == vod.id && belongs_to_member(&f.member_id, &member));
     if existed {
-        next.favorites.retain(|f| f.id != vod.id);
+        next.favorites
+            .retain(|f| !(f.id == vod.id && belongs_to_member(&f.member_id, &member)));
     } else {
         next.favorites.push(FavoriteItem {
             id: vod.id,
             title: vod.name,
             cover: vod.cover,
+            member_id: member,
         });
     }
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
@@ -322,7 +349,10 @@ pub fn toggle_favorite(store: State<'_, StateStore>, vod: Vod) -> Result<bool, S
 #[tauri::command]
 pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> Result<(), String> {
     let mut next = store.snapshot();
-    next.history.retain(|h| h.id != vod.id);
+    let member = active_member(&next);
+    // 对齐上游按 viewerId 隔离历史：只顶掉当前成员自己的同作品记录，别动其它成员。
+    next.history
+        .retain(|h| !(h.id == vod.id && belongs_to_member(&h.member_id, &member)));
     next.history.insert(
         0,
         HistoryItem {
@@ -330,9 +360,22 @@ pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> 
             title: vod.name,
             cover: vod.cover,
             progress,
+            member_id: member,
         },
     );
-    next.history.truncate(300);
+    // 每个成员各自保留上限，避免一个成员刷历史把其它成员的记录挤掉。
+    let mut per_member: HashMap<String, usize> = HashMap::new();
+    let limit = next.settings.history_limit.max(1) as usize;
+    next.history.retain(|h| {
+        let m = if h.member_id.is_empty() {
+            "viewer-default"
+        } else {
+            &h.member_id
+        };
+        let c = per_member.entry(m.to_string()).or_insert(0);
+        *c += 1;
+        *c <= limit
+    });
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
     Ok(())
 }
@@ -340,7 +383,10 @@ pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> 
 #[tauri::command]
 pub fn clear_history(store: State<'_, StateStore>) -> Result<(), String> {
     let mut next = store.snapshot();
-    next.history.clear();
+    let member = active_member(&next);
+    // 对齐上游：清空历史只清当前成员，不影响其它家庭成员。
+    next.history
+        .retain(|h| !belongs_to_member(&h.member_id, &member));
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
     Ok(())
 }
@@ -1239,7 +1285,8 @@ pub fn window_toggle_pip(window: tauri::Window) -> bool {
         return false;
     }
     if let Ok(size) = window.inner_size() {
-        let pos = window.outer_position()
+        let pos = window
+            .outer_position()
             .map(|p| tauri::PhysicalPosition { x: p.x, y: p.y })
             .unwrap_or(tauri::PhysicalPosition { x: 80, y: 80 });
         *guard = Some((size, pos));
