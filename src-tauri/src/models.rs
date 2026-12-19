@@ -283,6 +283,13 @@ pub struct AppSettings {
     /// Yaozhi MPV 扩展已安装
     #[serde(default)]
     pub mpv_ext_installed: bool,
+    /// 长按画面快进倍率（对齐上游 PlayerSettings.holdToSpeedRate）：
+    /// 档位 [0(关闭), 1.25, 1.5, 1.75, 2, 2.5, 3]，默认 1.5，坏值回退 1.5。
+    #[serde(
+        default = "default_hold_rate",
+        deserialize_with = "deserialize_hold_rate"
+    )]
+    pub hold_to_speed_rate: f64,
 }
 
 fn default_true() -> bool {
@@ -321,6 +328,25 @@ fn default_direct() -> String { "直连".into() }
 fn default_danmaku_font_size() -> i32 { 24 }
 fn default_danmaku_area() -> i32 { 100 }
 fn default_danmaku_speed() -> i32 { 110 }
+/// 长按快进倍率默认 1.5×（对齐上游 const PlayerSettings().holdToSpeedRate）。
+fn default_hold_rate() -> f64 { 1.5 }
+/// 长按快进倍率档位归一：只在 [0, 1.25, 1.5, 1.75, 2, 2.5, 3] 内保留，
+/// 其余（含负数、NaN、坏值）回退默认 1.5，避免界面出现内核不支持的倍率。
+fn normalize_hold_rate(v: f64) -> f64 {
+    const CHOICES: [f64; 7] = [0.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+    if v.is_finite() && CHOICES.iter().any(|c| (*c - v).abs() < 1e-6) {
+        v
+    } else {
+        1.5
+    }
+}
+fn deserialize_hold_rate<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = f64::deserialize(deserializer).unwrap_or(1.5);
+    Ok(normalize_hold_rate(v))
+}
 
 impl Default for AppSettings {
     fn default() -> Self {
@@ -372,6 +398,7 @@ impl Default for AppSettings {
             danmaku_offset: 0.0,
             danmaku_api_count: 1,
             mpv_ext_installed: false,
+            hold_to_speed_rate: 1.5,
         }
     }
 }

@@ -33,6 +33,9 @@ import {
   windowStartDrag,
   probeSites,
   toggleFavorite,
+  HOLD_RATE_CHOICES,
+  holdRateLabel,
+  normalizeHoldRate,
   type AppSettings,
   type SourceHealth,
   type Vod,
@@ -1552,6 +1555,16 @@ async function renderTab() {
               renderChoiceDialog('历史保留条数', '超出后按更新时间淘汰最旧记录（30-500）',
                 ['30', '50', '100', '200', '300', '500'], String(store.state?.settings?.historyLimit ?? 200),
                 (v) => { void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), historyLimit: Number(v) } }).then(() => void renderTab()); });
+              return;
+            }
+            if (key === 'holdToSpeedRate') {
+              const labels = HOLD_RATE_CHOICES.map(holdRateLabel);
+              renderChoiceDialog('长按快进倍率', '播放时长按画面临时加速，松开恢复原倍速（默认 1.5×）',
+                labels, holdRateLabel(normalizeHoldRate(store.state?.settings?.holdToSpeedRate)),
+                (v) => {
+                  const rate = HOLD_RATE_CHOICES[labels.indexOf(v)];
+                  void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), holdToSpeedRate: rate } }).then(() => void renderTab());
+                });
               return;
             }
             const s = store.state?.settings;

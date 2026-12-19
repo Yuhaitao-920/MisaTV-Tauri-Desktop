@@ -3,6 +3,7 @@ import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, logFrontend,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
+  normalizeHoldRate, holdRateLabel,
 } from '../api';
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
@@ -836,6 +837,42 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   //   - 避开上下系统栏手势区，滑动量按可用高度的 65% 换算（上游 _onVerticalDragUpdate）。
   let touchStart: { x: number; y: number; t: number } | null = null;
   let clickTimer = 0; // 单击延迟执行，给双击判定留出窗口（对齐上游手势仲裁）
+
+  // 长按快进倍率（对齐上游 PlayerSettings.holdToSpeedRate / _holdToSpeed）：
+  // 长按画面超过阈值 → 临时把 mpv rate 设为档位倍率，松手恢复普通倍速；
+  // 右上角小提示（不占画面中间），与单击/双击/滑动音量手势互斥。
+  const holdRate = normalizeHoldRate(s.holdToSpeedRate);
+  let holdTimer = 0;
+  let holdActive = false;
+  let holdChip = root.querySelector<HTMLElement>('#player-hold-rate-chip');
+  if (!holdChip) {
+    holdChip = document.createElement('div');
+    holdChip.id = 'player-hold-rate-chip';
+    holdChip.className = 'player-hold-rate-chip';
+    root.appendChild(holdChip);
+  }
+  const cancelHold = () => {
+    clearTimeout(holdTimer);
+    holdTimer = 0;
+    if (holdActive) {
+      holdActive = false;
+      mpv.setRate(rate).catch(() => {}); // 恢复长按前的普通倍速
+      if (holdChip) holdChip.style.display = 'none';
+    }
+  };
+  const startHold = () => {
+    if (holdRate <= 0) return; // 0=关闭
+    clearTimeout(holdTimer);
+    holdTimer = window.setTimeout(() => {
+      holdTimer = 0;
+      holdActive = true;
+      mpv.setRate(holdRate).catch(() => {});
+      if (holdChip) {
+        holdChip.textContent = `${holdRateLabel(holdRate)} 快进`;
+        holdChip.style.display = 'block';
+      }
+    }, 350); // 对齐移动端长按判定窗口
+  };
   let volume = 100;
   let lastVolume = 100; // 静音前的音量，M 键/静音按钮取消静音时恢复（对齐上游 _lastVolume）
   const volumeIcon = () => (volume <= 0 ? icons.volumeOff : volume < 50 ? icons.volumeDown : icons.volume);
@@ -890,7 +927,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const guard = 48; // 上游 topGuard/bottomGuard：避开状态栏与系统导航栏手势区
     return clientY >= rect.top + guard && clientY <= rect.bottom - guard;
   };
-  surface.addEventListener('pointerdown', (e) => { touchStart = { x: e.clientX, y: e.clientY, t: Date.now() }; });
+  surface.addEventListener('pointerdown', (e) => {
+    touchStart = { x: e.clientX, y: e.clientY, t: Date.now() };
+    startHold(); // 长按快进：阈值内不移动即触发
+  });
+  surface.addEventListener('pointermove', (e) => {
+    if (!touchStart) return;
+    // 滑动（调音量/亮度）与长按互斥：移动超过阈值就取消长按判定。
+    if (Math.abs(e.clientX - touchStart.x) > 12 || Math.abs(e.clientY - touchStart.y) > 12) {
+      clearTimeout(holdTimer);
+      holdTimer = 0;
+    }
+  });
   surface.addEventListener('pointerup', (e) => {
     if (!touchStart) return;
     const dx = e.clientX - touchStart.x;
@@ -898,6 +946,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const dt = Date.now() - touchStart.t;
     const volZone = isVolumeZone(e.clientX);
     touchStart = null;
+    const wasHolding = holdActive;
+    cancelHold(); // 松手恢复普通倍速（若已长按）
+    if (wasHolding) {
+      // 长按已触发：抑制单击（不切换播放/暂停），对齐上游松手只恢复倍速。
+      clearTimeout(clickTimer);
+      showControls();
+      return;
+    }
     if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) && inSafeDragZone(e.clientY)) {
       // 上游 delta = -dy / (usableHeight * 0.65)，再按 0..1 音量映射。
       const rect = surface.getBoundingClientRect();
@@ -916,6 +972,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     }
     showControls();
   });
+  // 指针取消 / 离开画面：必须恢复倍速，避免长按后卡在加速态。
+  surface.addEventListener('pointercancel', () => { touchStart = null; cancelHold(); });
+  surface.addEventListener('pointerleave', () => { cancelHold(); });
   // 对齐上游 player_page.dart：双击画面切换全屏（放大），单击才是播放/暂停。
   // 桌面版旧实现双击绑成了 togglePlay，导致「双击不能放大」。
   surface.addEventListener('dblclick', (e) => {
@@ -1218,6 +1277,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(watchdogTimer);
     clearInterval(dmTimer);
     clearTimeout(clickTimer);
+    cancelHold(); // 离开页面时恢复倍速并清掉长按定时器
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeyDown);
     clearSleep();

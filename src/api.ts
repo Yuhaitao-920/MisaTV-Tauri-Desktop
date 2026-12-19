@@ -142,6 +142,21 @@ export interface AppSettings {
   danmakuApiCount?: number;
   /** Yaozhi MPV 扩展是否已下载 */
   mpvExtInstalled?: boolean;
+  /** 长按画面快进倍率：0=关闭，档位见 HOLD_RATE_CHOICES，默认 1.5（对齐上游 holdToSpeedRate） */
+  holdToSpeedRate?: number;
+}
+
+/** 长按快进倍率档位（对齐上游 kHoldToSpeedRateChoices）。 */
+export const HOLD_RATE_CHOICES: number[] = [0, 1.25, 1.5, 1.75, 2, 2.5, 3];
+/** 档位标签：0 显示「关闭」，其余显示「N×」。 */
+export function holdRateLabel(v: number): string {
+  return v === 0 ? '关闭' : `${v}×`;
+}
+/** 坏值归一到档位，默认 1.5×（对齐上游 normalizeHoldToSpeedRate）。 */
+export function normalizeHoldRate(v: number | undefined): number {
+  return typeof v === 'number' && HOLD_RATE_CHOICES.some((c) => Math.abs(c - v) < 1e-6)
+    ? v
+    : 1.5;
 }
 
 export interface AppState {
@@ -253,6 +268,7 @@ export const defaultSettings: AppSettings = {
   danmakuOffset: 0,
   danmakuApiCount: 1,
   mpvExtInstalled: false,
+  holdToSpeedRate: 1.5,
 };
 
 const fallback: AppState = {

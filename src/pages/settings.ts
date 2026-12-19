@@ -5,12 +5,12 @@
  * - 所有控件实时保存；二级页面交给 main.ts 的 onFeature/onSetting 承载。
  */
 import type { AppSettings, SiteConfig, LiveChannel, SourceHealth } from '../api';
-import { defaultSettings, openExternal } from '../api';
+import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel } from '../api';
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.37';
+const APP_VERSION = 'v2.38';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -389,6 +389,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('miniWindowDrag', '允许拖动小窗', s.miniWindowDrag ?? false, '小窗模式下按住画面即可拖动窗口；关闭时只有顶栏能拖')}
         ${valueRow('historyLimit', '历史保留条数', `${s.historyLimit ?? 200} 条`, '超出后按更新时间淘汰最旧记录（30-500）')}
         ${toggleRow('hoverControls', '鼠标移动唤出控制栏', s.hoverControls ?? true, '移动鼠标就显示顶栏 / 底栏，静止几秒后自动收起；关闭后需要单击画面才唤出')}
+        ${valueRow('holdToSpeedRate', '长按快进倍率', holdRateLabel(normalizeHoldRate(s.holdToSpeedRate)), '播放时长按画面临时加速，松开恢复原倍速（对齐上游长按快进）')}
         ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
       `, true, `自动连播${s.autoPlay ? '开启' : '关闭'} 自动换线${s.autoLineSwitch ? '开启' : '关闭'} 进度记忆${s.progressMemory ? '开启' : '关闭'} 无痕${s.incognito ? '开启' : '关闭'} 去广告${s.adSkip ? '开启' : '关闭'} 点击展开`)}
       ${section('缓冲与缓存', 'speed', s.edgeCache ? `缓存 ${s.cacheLimitMb ?? 1024} MB` : '不缓存', `
