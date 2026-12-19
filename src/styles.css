@@ -895,6 +895,9 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .episode-range-chip { padding: 7px 14px; font-size: 12px; }
 /* 选集按钮显示完整文件名：横向拉伸、3 列、单行省略 */
 .episode-grid--names { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* 网盘资源长文件名（对齐上游截图）：2 列宽按钮，文件名显示更完整 */
+.episode-grid--files { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 559px) { .episode-grid--files { grid-template-columns: 1fr; } }
 .episode--name {
   height: auto; min-height: 40px; padding: 9px 12px; border-radius: 12px;
   display: block; text-align: left; line-height: 1.3;

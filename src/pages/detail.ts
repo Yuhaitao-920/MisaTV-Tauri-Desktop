@@ -100,6 +100,9 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
   const lines = parseLines(vod);
   const initialLine = firstUsableLine(lines, vod, blockedLines);
   const episodes = lines[initialLine]?.episodes ?? [];
+  // 网盘资源的集名是长文件名（对齐截图），用宽按钮布局；普通「第 N 集」用紧凑 3 列。
+  const fileNames = (episodes[0]?.name ?? '').length > 16;
+  const gridClass = fileNames ? 'episode-grid--files' : 'episode-grid--names';
   const cover = relayImageUrl(vod?.cover);
   const tags = [vod?.year, vod?.area, vod?.typeName].filter(Boolean) as string[];
   return `
@@ -154,7 +157,7 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
             : ''
         }
         <div id="episode-ranges">${rangeChips(episodes.length, 0)}</div>
-        <div class="episode-grid episode-grid--names" id="episode-grid">
+        <div class="episode-grid ${gridClass}" id="episode-grid">
           ${episodeButtons(episodes, 0, 0)}
         </div>
         <div class="detail-epname" id="detail-epname">${escapeHtml(episodes[0]?.name ?? '')}</div>
@@ -223,6 +226,9 @@ export function bindDetail(
       });
     }
     if (epGrid) {
+      // 线路切换后集名风格可能变化（长文件名 vs 第 N 集），同步按钮布局。
+      epGrid.classList.toggle('episode-grid--files', (episodes[0]?.name ?? '').length > 16);
+      epGrid.classList.toggle('episode-grid--names', (episodes[0]?.name ?? '').length <= 16);
       epGrid.innerHTML = episodeButtons(episodes, page, selectedIndex);
       epGrid.querySelectorAll<HTMLButtonElement>('[data-ep]').forEach((btn) => {
         btn.addEventListener('click', () => {
