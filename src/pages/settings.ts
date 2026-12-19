@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.36';
+const APP_VERSION = 'v2.37';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -71,6 +71,7 @@ export interface SettingsHandlers {
   onEditSubscription?: (url: string) => void;
   onDeleteSubscription?: (url: string) => void;
   onToggleSite?: (key: string) => void;
+  isFavoriteSite?: (key: string) => boolean;
   onDeleteSite?: (key: string) => void;
   onEditSite?: (key: string) => void;
   onDeleteLive?: (url: string) => void;
@@ -273,6 +274,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         <span class="site-row__name">${site.name}<span class="site-badge">${site.api?.includes('spider') || site.api?.includes('jar') ? 'JAR' : 'CMS'}</span></span>
         <span class="site-row__sub">${site.api}</span>
         <span class="site-row__ops">
+          <button class="site-fav-btn${handlers.isFavoriteSite?.(site.key) ? ' is-on' : ''}" data-action="site-favorite:${encodeURIComponent(site.key)}" title="${handlers.isFavoriteSite?.(site.key) ? '取消收藏站点' : '收藏站点'}">${icons.heart}</button>
           ${site.enabled !== false ? `<button class="is-on" data-action="site-toggle:${encodeURIComponent(site.key)}" title="已启用">${icons.check}</button>` : `<button data-action="site-toggle:${encodeURIComponent(site.key)}" title="已停用">${icons.check}</button>`}
           <button data-action="site-open:${encodeURIComponent(site.key)}" title="打开">${icons.search}</button>
           <button data-action="site-detail:${encodeURIComponent(site.key)}" title="详情">${icons.details}</button>
@@ -295,6 +297,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     content = `
       ${section('订阅配置', 'library', `${subs.length || siteCount ? subs.length || 1 : 0} 个`, `
         <div class="sub-actions">
+          <button class="sub-action" data-action="site-favorites">${icons.heart} 站点收藏夹</button>
           <button class="sub-action" data-action="import-json">${icons.file ?? icons.folder} 本地 JSON</button>
           <button class="sub-action" data-action="import-py">${icons.code ?? icons.details} 本地 PY（可多选）</button>
           <button class="sub-action" data-action="import-pkg">${icons.folder} 本地包</button>
@@ -590,6 +593,8 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'sub-edit': h.onEditSubscription?.(val); break;
     case 'sub-delete': h.onDeleteSubscription?.(val); break;
     case 'site-toggle': h.onToggleSite?.(val); break;
+    case 'site-favorite': h.onFeature?.(`site-favorite:${val}`); break;
+    case 'site-favorites': h.onFeature?.('site-favorites'); break;
     case 'site-delete': h.onDeleteSite?.(val); break;
     case 'site-edit': h.onEditSite?.(val); break;
     case 'site-open': h.onFeature?.(`site-open:${val}`); break;

@@ -840,6 +840,72 @@ function selectSite(siteKey: string | null) {
   }
 }
 
+/* ===== 站点收藏夹（对齐上游 site_favorites.dart）===== */
+const FAV_SITES_KEY = 'misatv.favoriteSites';
+
+/** 读取收藏的站点 key 列表（本机持久化，隐私模式下退化为内存）。 */
+function favoriteSiteKeys(): string[] {
+  try {
+    const raw = localStorage.getItem(FAV_SITES_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function isFavoriteSite(key: string): boolean {
+  return favoriteSiteKeys().includes(key);
+}
+
+/** 切换站点收藏；返回切换后是否收藏。 */
+function toggleFavoriteSite(key: string): boolean {
+  const set = new Set(favoriteSiteKeys());
+  const on = !set.has(key);
+  if (on) set.add(key);
+  else set.delete(key);
+  try {
+    localStorage.setItem(FAV_SITES_KEY, JSON.stringify([...set]));
+  } catch {
+    // 隐私模式下忽略写入失败
+  }
+  return on;
+}
+
+/** 打开站点收藏夹：列出已收藏站点，点选立即切换为当前站点。 */
+function openSiteFavoritesDialog() {
+  const all = store.state?.siteConfigs ?? [];
+  const favs = favoriteSiteKeys()
+    .map((k) => all.find((s) => s.key === k))
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
+  if (!favs.length) {
+    showToast('还没有收藏站点：在「内容订阅 → 站点」里点 ♡ 收藏');
+    return;
+  }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  const activeKey = activeSiteKey;
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>站点收藏夹</h2>
+      <p>已收藏 ${favs.length} 个站点，点选即可切换为当前站点。</p>
+      <div class="choice-list">
+        ${favs.map((s) => `<button class="choice-item ${s.key === activeKey ? 'is-active' : ''}" data-key="${escapeHtml(s.key)}">${escapeHtml(s.name)} <small>${s.key === activeKey ? '当前 ✓' : '切换'}</small></button>`).join('')}
+      </div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelectorAll<HTMLButtonElement>('[data-key]').forEach((b) => b.addEventListener('click', () => {
+    const key = b.dataset.key ?? '';
+    selectSite(key);
+    el.remove();
+    homeCategoryCache.clear();
+    showToast(`已切换到：${favs.find((s) => s.key === key)?.name ?? key}`);
+    void renderTab();
+  }));
+}
+
 /**
  * 新用户默认选中第一个启用站点：对齐上游 activeSite 单站点模式。
  * 默认聚合全部站点会并发初始化上百个加固壳，把应用拖到 ANR / 反复重启，
@@ -1112,9 +1178,22 @@ function openFeatureFromSettings(feature: string) {
     case 'site-multi':
       showToast('站点管理：请在首页顶部站点栏切换，或在内容订阅里编辑 / 删除');
       return;
+    case 'site-favorites':
+      openSiteFavoritesDialog();
+      return;
     case 'live-open':
       showToast('直播源已设为当前，请到直播页查看');
       return;
+    default:
+      if (feature.startsWith('site-favorite:')) {
+        const key = decodeURIComponent(feature.slice('site-favorite:'.length));
+        const on = toggleFavoriteSite(key);
+        const name = (store.state?.siteConfigs ?? []).find((s) => s.key === key)?.name ?? key;
+        showToast(on ? `已收藏站点：${name}` : `已取消收藏：${name}`);
+        void renderTab();
+        return;
+      }
+      break;
   }
   openFeatureDialog(feature, {
     settings: store.state?.settings,
@@ -1409,6 +1488,7 @@ async function renderTab() {
         sites: siteConfigs,
         liveChannels,
         sourceHealth: lastSourceHealth,
+        isFavoriteSite,
       }), 'setting');
       bindSettings(host, {
         page: settingsPage,

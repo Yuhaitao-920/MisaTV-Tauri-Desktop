@@ -1372,6 +1372,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .sub-card__ops button svg, .site-row__ops button svg, .live-row__ops button svg { width: 16px; height: 16px; }
 .sub-card__ops button:hover, .site-row__ops button:hover, .live-row__ops button:hover { color: var(--accent); }
 .site-row__ops button.is-on, .live-row__ops button.is-on { color: var(--accent); }
+/* 站点收藏夹：未收藏的 ♡ 淡化，收藏后高亮（对齐上游收藏心形） */
+.site-fav-btn { opacity: .45; }
+.site-fav-btn.is-on { opacity: 1; color: #e0526a; }
+.choice-item small { color: var(--text-faint); font-size: 12px; margin-left: 6px; }
 
 /* 站点列表 */
 .site-ops { display: flex; gap: 10px; padding: 4px 0 10px; }
