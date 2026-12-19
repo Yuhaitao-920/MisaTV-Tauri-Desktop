@@ -269,7 +269,15 @@ impl<R: Runtime> Mpv<R> {
                 hb.as_ref().map(|v| v.is_some())
             );
             let t0 = std::time::Instant::now();
-            s.command(json!(["loadfile", payload.url, "replace"]))?;
+            // 对齐上游 openEpisode(startMs: resume)：换源重取带 start 续播，
+            // 不再从头播。mpv loadfile 第 4 个参数是 options 串（start=秒）。
+            if payload.start > 0.0 {
+                let opts = format!("start={:.3}", payload.start);
+                log::info!("[Mpv] load_file: 续播 start={:.3}s", payload.start);
+                s.command(json!(["loadfile", payload.url, "replace", opts]))?;
+            } else {
+                s.command(json!(["loadfile", payload.url, "replace"]))?;
+            }
             log::info!(
                 "[Mpv] load_file: loadfile 命令返回 ms={}",
                 t0.elapsed().as_millis()

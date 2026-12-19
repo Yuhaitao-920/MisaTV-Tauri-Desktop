@@ -555,7 +555,8 @@ export interface MpvHandle {
   create(): Promise<void>;
   /** Windows：把 mpv 视频子窗口对齐到 Tauri 主窗口并压到 WebView2 之下。 */
   syncVideo(): Promise<void>;
-  loadFile(url: string, headers?: Record<string, string>): Promise<void>;
+  /** start：换源重取时的续播起点（秒），对齐上游 startMs: resume；0 表示从头。 */
+  loadFile(url: string, headers?: Record<string, string>, start?: number): Promise<void>;
   play(): Promise<void>;
   pause(): Promise<void>;
   seek(seconds: number): Promise<void>;
@@ -583,8 +584,8 @@ const mpvEmpty = { payload: {} };
 export const mpv: MpvHandle = {
   create: () => invoke('plugin:mpv|create', mpvEmpty),
   syncVideo: () => invoke('plugin:mpv|sync_video'),
-  loadFile: (url, headers) =>
-    invoke('plugin:mpv|load_file', { payload: { url, headers: headers ?? {} } }),
+  loadFile: (url, headers, start) =>
+    invoke('plugin:mpv|load_file', { payload: { url, headers: headers ?? {}, start: start ?? 0 } }),
   play: () => invoke('plugin:mpv|play', mpvEmpty),
   pause: () => invoke('plugin:mpv|pause', mpvEmpty),
   seek: (seconds) => invoke('plugin:mpv|seek', { payload: { seconds } }),

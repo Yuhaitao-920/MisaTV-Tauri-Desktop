@@ -44,6 +44,8 @@ export interface HomeRenderState {
   /** 当前选中的分类 id；null / 空串 = 上游的「推荐」。 */
   activeCategoryId?: string | null;
   loading?: boolean;
+  /** 缓存已秒开、正在后台静默刷新：显示轻量「正在更新…」条（用户要求保留加载提示）。 */
+  updating?: boolean;
   /** 是否显示台词轮换头部，对齐上游 showMovieQuotes。 */
   showQuote?: boolean;
   /** 档案名（默认「本地优先 · 无账号 · 无遥测」）。 */
@@ -134,6 +136,15 @@ export function renderHome(
           ${icons.filter}<span>筛选</span>
         </button>
       </div>
+
+      ${
+        state.updating
+          ? `<div class="updating-row">
+               <span class="updating-row__spin">${icons.refresh}</span>
+               <span>正在更新「${escapeHtml(siteName)}」的最新内容...</span>
+             </div>`
+          : ''
+      }
 
       ${
         folderPath.length

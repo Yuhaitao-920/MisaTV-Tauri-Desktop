@@ -19,8 +19,11 @@ export interface PlayerContext {
    * 卡死换源重取：重新走 resolve_play 拿一条全新的 chunk 会话再进播放器。
    * 对齐上游「读不出索引→换源重取」——同一 chunk id 会话 reset 后 loadFile 同一
    * 地址无效（日志里 /raw 反复 206 + Connection reset by peer，进度一直 0）。
+   * @param resumeAt 当前播放进度（秒），换源后必须从此处续播，对齐上游 startMs: resume。
    */
-  onReload?: () => void;
+  onReload?: (resumeAt: number) => void;
+  /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
+  resumeAt?: number;
 }
 
 function esc(s: string) {
@@ -284,6 +287,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const WATCHDOG_MAX_RETRIES = 3;
   let watchdogFired = false;
   let createDone = false; // create() 是否成功返回（仅用于日志诊断，不作为看门狗门槛）
+  // 用户主动 seek（拖进度条 / ←→ / 键盘跳集）后的缓冲宽限：对齐上游
+  // _watchDriveThroughput「宽限期 8 秒后...避免起播/seek 被误判」。
+  // seek 后 mpv 要重新加载分片，time-pos 短时间不动；若不刷新基准，看门狗
+  // 会把这次正常缓冲误判成「取流停滞」→ 换源重取 → 从头播（日志铁证
+  // 09:59:11 seek 到 1122s → 09:59:19 换源 → lastPos 回到 2.24）。
+  let seekGuardUntil = 0;
+  const onUserSeek = (note: string) => {
+    seekGuardUntil = Date.now() + 9000;
+    // 同步把 lastPos 归到当前真实进度，避免把「seek 前的旧值」当成停滞基准。
+    void mpv.getState().then((st) => {
+      if (Number.isFinite(st.timePos) && st.timePos > 0) lastPos = st.timePos;
+    }).catch(() => {});
+    pdiag(`用户 seek(${note})，看门狗宽限 9s`);
+  };
   const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
 
   const setPlayingIcon = () => {
@@ -292,19 +309,31 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     bigPlay.innerHTML = icon;
   };
 
+  // 对齐上游 PlayerChromeAutoHide：鼠标停在上下控制栏上时保持显示，
+  // 离开后重新计时（4s）；这样用户能从容点按钮，不会「找按钮时整条消失」。
+  let chromeHovering = false;
+  const armHide = () => {
+    clearTimeout(controlsTimer);
+    if (playing && !chromeHovering) {
+      controlsTimer = window.setTimeout(() => {
+        if (playing && !chromeHovering) { controls.style.opacity = '0'; top.style.opacity = '0'; }
+      }, 4000);
+    }
+  };
   const showControls = () => {
     controls.style.opacity = '1';
     top.style.opacity = '1';
-    clearTimeout(controlsTimer);
-    controlsTimer = window.setTimeout(() => {
-      if (playing) { controls.style.opacity = '0'; top.style.opacity = '0'; }
-    }, 3500);
+    armHide();
   };
   const hideControls = () => {
     clearTimeout(controlsTimer);
     controls.style.opacity = '0';
     top.style.opacity = '0';
   };
+  for (const bar of [controls, top]) {
+    bar.addEventListener('pointerenter', () => { chromeHovering = true; clearTimeout(controlsTimer); });
+    bar.addEventListener('pointerleave', () => { chromeHovering = false; armHide(); });
+  }
 
   const togglePlay = async () => {
     const wasPlaying = playing;
@@ -559,6 +588,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const target = ratio * duration;
     mpv.seek(target - lastPos).catch(() => {});
     lastPos = target;
+    // 拖动进度条是用户主动 seek：刷新看门狗基准，避免正常缓冲被误判卡死重取流。
+    onUserSeek(`进度条 → ${target.toFixed(1)}s`);
+    lastProgressAt = Date.now();
     fill.style.width = `${ratio * 100}%`;
     thumb.style.left = `${ratio * 100}%`;
     timeEl.textContent = fmt(target);
@@ -733,14 +765,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const staleMs = Date.now() - lastProgressAt;
     // 诊断日志：每 5 秒一条，落盘到运行日志，用于下次一眼定位卡在哪个阶段。
     // 正常播放不会有这些日志（elapsed<10000 直接返回）。
+    const seeking = Date.now() < seekGuardUntil;
     if (++diagTick % 5 === 0) {
       pdiag(`watchdog elapsed=${Math.round(elapsed / 1000)}s stale=${Math.round(staleMs / 1000)}s ` +
-        `started=${started} createDone=${createDone} lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)} retry=${watchdogRetries}`);
+        `started=${started} createDone=${createDone} seekGuard=${seeking} lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)} retry=${watchdogRetries}`);
     }
     // 起播宽限期：给 create（管道连接最多 8s）+ demuxer 读索引留足时间。
     if (elapsed < 10000) return;
+    // 用户主动 seek 后的缓冲宽限：seek 要重新加载分片，这段停顿是正常的，
+    // 绝不能判卡死（对齐上游 _watchDriveThroughput 的 8s 宽限 + seek 免误判）。
+    if (seeking) return;
     // 进度仍在推进 → 正常播放。
-    if (staleMs < 8000) return;
+    if (staleMs < 12000) return;
 
     watchdogRetries += 1;
     pdiag(`取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES} → 换源重取 lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)}`);
@@ -751,7 +787,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // 换源会让上层重新渲染播放器，本实例即将销毁；置 fired 防止旧定时器再触发。
       watchdogFired = true;
       toast('取流卡住，正在换源重取…');
-      ctx.onReload();
+      // 传当前进度给上层，新播放器从此处续播（对齐上游 startMs: resume），
+      // 不再从头播——这是「点个别按钮又重新播放」的直接修复。
+      ctx.onReload(Math.max(0, lastPos));
     } else {
       // 无上层回调时的兜底：重建 mpv 会话再载入，重置基准允许再试。
       toast('取流卡住，正在重建播放器…');
@@ -811,9 +849,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       case 'ArrowDown':
         e.preventDefault(); setVolume(volume - 5); break;
       case 'ArrowLeft':
-        e.preventDefault(); mpv.seek(-10).catch(() => {}); showControls(); break;
+        e.preventDefault(); mpv.seek(-10).catch(() => {}); onUserSeek('← -10s'); showControls(); break;
       case 'ArrowRight':
-        e.preventDefault(); mpv.seek(10).catch(() => {}); showControls(); break;
+        e.preventDefault(); mpv.seek(10).catch(() => {}); onUserSeek('→ +10s'); showControls(); break;
       case 'KeyF':
         e.preventDefault(); toggleFullscreen(); break;
       case 'KeyM':
@@ -860,7 +898,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         toast('播放器启动超时，正在重建…');
         watchdogFired = true;
         void mpv.destroy().catch(() => {});
-        ctx.onReload();
+        ctx.onReload(Math.max(0, lastPos));
       } else {
         pdiag('create 失败且无 onReload，展示降级');
         throw new Error('播放器初始化超时（mpv 无响应）');
@@ -893,8 +931,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       started = true;
       watchdogStart = Date.now();
       lastProgressAt = watchdogStart;
-      pdiag('loadFile 开始');
-      await mpv.loadFile(ctx.url, ctx.headers).then(() => {
+      const resumeAt = Math.max(0, ctx.resumeAt ?? 0);
+      pdiag(`loadFile 开始 resumeAt=${resumeAt.toFixed(2)}s`);
+      await mpv.loadFile(ctx.url, ctx.headers, resumeAt).then(() => {
         pdiag('loadFile 返回成功');
       }).catch((e) => {
         pdiag(`loadFile 抛错 ${String(e)}`);

@@ -115,6 +115,9 @@ let currentPlayHeaders: Record<string, string> = {};
 /** 进入播放器前的原始选集地址：看门狗换源重取时必须用它重新 resolve_play，
  *  currentPlayUrl 是已解析出的 /chunk 代理地址，不能当成源地址再解析。 */
 let currentPlaySourceUrl = '';
+/** 看门狗换源重取的续播起点（秒）：对齐上游 openEpisode(startMs: resume)。
+ *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
+let pendingResumeAt = 0;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 当前页面影片列表，供打开详情时取回完整 Vod（含 source）。 */
 let listCache: Vod[] = [];
@@ -605,6 +608,24 @@ function render() {
  * 渲染首页并缓存影片列表，供打开详情时取回完整 Vod。
  * activeSiteName / activeCategoryId 让站点名与分类高亮跟随实际选中状态。
  */
+/** 轻量「正在更新…」提示：缓存秒开后后台静默刷新期间显示，完成后移除。
+ *  直接操作 DOM 而非整页重绘，避免刷新期间打断用户的分类/滚动操作。
+ *  用户要求保留加载提示，但不要常驻装饰行——只在真正刷新时存在。 */
+function showHomeUpdating(host: HTMLElement, siteName: string) {
+  if (host.querySelector('#home-updating-row')) return;
+  const page = host.querySelector('#page-home');
+  const anchor = page?.querySelector('.category-bar');
+  if (!anchor) return;
+  const row = document.createElement('div');
+  row.className = 'updating-row';
+  row.id = 'home-updating-row';
+  row.innerHTML = `<span class="updating-row__spin">${icons.refresh}</span><span>正在更新「${escapeHtml(siteName)}」的最新内容...</span>`;
+  anchor.after(row);
+}
+function hideHomeUpdating(host: HTMLElement) {
+  host.querySelector('#home-updating-row')?.remove();
+}
+
 function paintHome(host: HTMLElement, list: VodList, loading = false, activeSiteName?: string) {
   listCache = list.list;
   const siteNames = availableSiteNames();
@@ -938,12 +959,15 @@ async function renderTab() {
   if (overlay === 'player') {
     // 看门狗换源重取：重新解析一条全新的 chunk 会话再进播放器。
     // 必须先停掉当前播放器的轮询/mpv 会话，避免两个 chunk 会话互相 reset。
-    const onReload = () => {
+    const onReload = (resumeAt: number) => {
       const old = host.querySelector<HTMLElement>('#page-player') as
         | (HTMLElement & { _cleanup?: () => void }) | null;
       old?._cleanup?.();
       void mpv.destroy().catch(() => {});
       const src = currentPlaySourceUrl || currentPlayUrl;
+      // 记住续播进度：doEnterPlayer 重新解析出新的 chunk 地址后，renderTab 会
+      // 再把 pendingResumeAt 传给新播放器，从此处续播（对齐上游 startMs: resume）。
+      pendingResumeAt = Math.max(0, resumeAt || 0);
       // 换源要绕过 enterPlayer 的 url 去重锁（源地址未变，锁可能仍在），
       // 直接走 doEnterPlayer 重新 resolve_play 拿新的 chunk id。
       void doEnterPlayer(currentTitle, src, false);
@@ -955,10 +979,13 @@ async function renderTab() {
       settings: store.state?.settings,
       episodes: currentEpisodes,
       headers: currentPlayHeaders,
+      resumeAt: pendingResumeAt,
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
     };
+    // 续播起点只消费一次。
+    pendingResumeAt = 0;
     host.innerHTML = renderPlayer(playerCtx);
     await bindPlayer(host, playerCtx);
     return;
@@ -1018,14 +1045,18 @@ async function renderTab() {
         }
         if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
         if (age === null || age > 300) {
+          // 缓存已秒开，后台静默刷新期间显示轻量「正在更新…」提示，让用户知道
+          // 内容在刷新；刷新完成/失败立即移除（用户要求保留加载提示但不要常驻）。
+          showHomeUpdating(host, currentSiteDisplayName() ?? '当前站点');
           void fetchHome(activeSiteKey)
             .then((fresh) => {
+              hideHomeUpdating(host);
               if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
               if (!fresh.list.length) return;
               homeAllList = fresh;
               paintHome(host, filteredHome(fresh, activeCategoryId), false, currentSiteDisplayName());
             })
-            .catch(() => {});
+            .catch(() => { hideHomeUpdating(host); });
         }
         break;
       }

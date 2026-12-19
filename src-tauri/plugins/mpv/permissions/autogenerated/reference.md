@@ -5,6 +5,7 @@
 #### This default permission set includes the following:
 
 - `allow-create`
+- `allow-sync-video`
 - `allow-load-file`
 - `allow-play`
 - `allow-pause`
@@ -416,6 +417,32 @@ Enables the set_volume command without any pre-configured scope.
 <td>
 
 Denies the set_volume command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:allow-sync-video`
+
+</td>
+<td>
+
+Enables the sync_video command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`mpv:deny-sync-video`
+
+</td>
+<td>
+
+Denies the sync_video command without any pre-configured scope.
 
 </td>
 </tr>
