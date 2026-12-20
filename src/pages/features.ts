@@ -141,6 +141,10 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
             <span class="setting-item__label">网盘免登录直链<small>粘贴分享链接，只解析直链，不转存到你的网盘</small></span>
             <button class="btn-ghost feat-row__action" data-feature="netdisk-share">取流 ›</button>
           </div>
+          <div class="feat-row">
+            <span class="setting-item__label">推送播放<small>粘贴 HTTP(S) 视频直链立即播放，支持从剪贴板粘贴</small></span>
+            <button class="btn-ghost feat-row__action" data-feature="push-play">播放 ›</button>
+          </div>
         </div>
       </section>
 
@@ -480,6 +484,70 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
   });
 }
 
+/**
+ * 对齐上游 drive_share_push.dart 的「推送播放」：粘贴 HTTP(S) 视频直链立即播放。
+ * directPushUrl 口径与上游一致——排除空白/控制字符/反斜杠、非 http(s)、无 host、
+ * 带 userinfo、网盘分享链接、疑似网页链接；网盘分享交给「网盘免登录直链」处理。
+ */
+function directPushUrl(input: string): string | null {
+  const text = input.trim();
+  if (/[\s\x00-\x1F\\]/.test(text)) return null;
+  let uri: URL;
+  try { uri = new URL(text); } catch { return null; }
+  if (uri.protocol !== 'http:' && uri.protocol !== 'https:') return null;
+  if (!uri.hostname || uri.username || uri.password) return null;
+  if (looksLikeShareLink(text)) return null;
+  if (isLikelyVideoPage(text)) return null;
+  return text;
+}
+
+function looksLikeShareLink(text: string): boolean {
+  // 夸克 / UC / 百度 / 115 / 阿里 等网盘分享域名，交给网盘解析流程
+  return /(pan\.quark\.cn|pan\.uc\.cn|pan\.baidu\.com|share\.aliyundrive\.com|www\.aliyundrive\.com|115\.com|www\.115\.com|caiyun\.115\.com)/i.test(text);
+}
+
+function isLikelyVideoPage(text: string): boolean {
+  // 常见视频站点网页（非直链）：腾讯/爱奇艺/优酷/B站/抖音 等
+  return /(v\.qq\.com|iqiyi\.com|youku\.com|bilibili\.com|douyin\.com|kuaishou\.com|mgtv\.com|sohu\.com)/i.test(text);
+}
+
+export function pushPlayDialog(handlers: FeatureHandlers) {
+  const el = dialog('推送播放', `
+    <p>粘贴 HTTP(S) 视频直链（m3u8 / mp4 / mkv 等）立即播放；网盘分享请用「网盘免登录直链」。</p>
+    <input id="push-url" class="dialog-input" placeholder="https://example.com/video.m3u8" />
+    <div id="push-msg" style="margin-top:10px;min-height:18px;color:var(--text-faint);font-size:12px"></div>
+    <div class="dialog__actions">
+      <button class="btn-ghost" data-close>关闭</button>
+      <button class="btn-ghost" id="push-paste">粘贴并播放</button>
+      <button class="btn-primary" id="push-go">播放</button>
+    </div>
+  `);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const input = el.querySelector<HTMLInputElement>('#push-url')!;
+  const msg = el.querySelector<HTMLElement>('#push-msg')!;
+  const play = () => {
+    const direct = directPushUrl(input.value);
+    if (!direct) {
+      msg.textContent = '请提供 HTTP(S) 视频直链，或到「网盘免登录直链」解析分享链接';
+      return;
+    }
+    handlers.onOpenUrl?.(direct, '直链播放');
+    el.remove();
+  };
+  el.querySelector('#push-go')?.addEventListener('click', play);
+  el.querySelector('#push-paste')?.addEventListener('click', async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      input.value = text.trim();
+      play();
+    } catch {
+      msg.textContent = '读取剪贴板失败，请手动粘贴后点「播放」';
+    }
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') play(); });
+  input.focus();
+}
+
 function webdavDialog(handlers: FeatureHandlers) {
   const el = dialog('WebDAV 浏览', `
     <p>填写你自己的 WebDAV 地址与凭据。</p>
@@ -710,6 +778,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
       switch (el.dataset.feature) {
         case 'netdisk': void netdiskAccountsDialog(handlers); break;
         case 'netdisk-share': void netdiskShareDialog(handlers); break;
+        case 'push-play': pushPlayDialog(handlers); break;
         case 'webdav': webdavDialog(handlers); break;
         case 'bt': btDialog(); break;
         case 'relay': relayDialog(); break;
@@ -746,6 +815,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
   switch (feature) {
     case 'netdisk': void netdiskAccountsDialog(handlers); break;
     case 'netdisk-share': void netdiskShareDialog(handlers); break;
+    case 'push-play': pushPlayDialog(handlers); break;
     case 'webdav': webdavDialog(handlers); break;
     case 'bt': btDialog(); break;
     case 'relay': relayDialog(); break;

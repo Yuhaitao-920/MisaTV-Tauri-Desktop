@@ -68,7 +68,7 @@ import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
-import { bindFeatures, renderFeatures, openFeatureDialog } from './pages/features';
+import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
 import { bindPlayer, renderPlayer, type LivePlayerInfo, type LiveLine } from './pages/player';
@@ -806,6 +806,7 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
         openDetail(id, title, vod);
       },
       onPickSource: () => homeHandlers(host).onSiteManager(),
+      onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url) }),
       onCategory: (typeId) => homeHandlers(host).onCategory(typeId),
     });
     return;
@@ -1138,6 +1139,8 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
       openDetail(id, title, vod);
     },
     openImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
+    // 对齐上游 home_page.dart「推送播放」：粘贴 HTTP(S) 直链立即播放
+    onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url) }),
     onSiteManager: () =>
       renderSiteManager(
         activeSiteKey,

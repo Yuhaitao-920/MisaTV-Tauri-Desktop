@@ -13,6 +13,7 @@ export function escapeHtml(s: string) {
 export interface ImmersiveHandlers {
   openDetail: (id: string, title: string) => void;
   onPickSource: () => void;
+  onPushPlay?: () => void;
   onCategory: (typeId: string) => void;
 }
 
@@ -105,6 +106,7 @@ export function renderImmersiveHome(
           <span class="im-source__dot"></span>${escapeHtml(siteName || '选择站点')}
         </button>
         <div class="im-topbar__spacer"></div>
+        <button class="im-source" data-action="push-play" title="推送播放：粘贴视频直链">${icons.share}<span>推送</span></button>
         <div class="im-clock" id="im-clock"></div>
       </div>
 
@@ -182,6 +184,7 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     btn.addEventListener('click', () => handlers.onCategory(btn.dataset.category ?? ''));
   });
   root.querySelector('[data-action="pick-source"]')?.addEventListener('click', handlers.onPickSource);
+  root.querySelector('[data-action="push-play"]')?.addEventListener('click', () => handlers.onPushPlay?.());
 
   // 焦点高亮：聚焦某卡片时移除兄弟卡片的 focused 类（遥控器/方向键体验）。
   root.querySelectorAll<HTMLButtonElement>('.im-card, .im-hero__card').forEach((card) => {

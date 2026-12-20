@@ -102,6 +102,7 @@ export function renderHome(
           </button>
           <div class="home-header__profile">${escapeHtml(profileName)}</div>
         </div>
+        <button class="icon-btn home-header__import" data-action="push-play" title="推送播放：粘贴视频直链立即播放">${icons.share}</button>
         <button class="icon-btn home-header__import" data-action="add-source" title="导入配置">${icons.addCircle}</button>
       </div>`
           : ''
@@ -215,6 +216,7 @@ export function renderHome(
 export interface HomeHandlers {
   openDetail: (id: string, title: string) => void;
   openImport: () => void;
+  onPushPlay?: () => void;
   onCategory: (typeId: string) => void;
   onSiteManager?: () => void;
   onQuoteSearch?: (keyword: string) => void;
@@ -252,6 +254,9 @@ export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
   });
   root.querySelectorAll<HTMLButtonElement>('[data-title]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.openDetail(btn.dataset.id ?? '', btn.dataset.title ?? ''));
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-action="push-play"]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onPushPlay?.());
   });
   root.querySelectorAll<HTMLButtonElement>('[data-action="add-source"]').forEach((btn) => {
     btn.addEventListener('click', handlers.openImport);
