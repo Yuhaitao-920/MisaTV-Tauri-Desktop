@@ -1018,6 +1018,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 - 推送说明：沿用 GitHub Git Data API（`push_v260.py` + 修复增量 `push_v260_fix.py`）；远端 main `aba0be5b` 的 tree `0fe8b231` 与本地 commit `57d4e9f` 的 tree 完全一致（等效 0 0）。Android APK failure 为既有无关问题。
 
+### 交付校验（v2.62）
+
+- **代码提交**：`13095a5`（7 文件 49 行；本次 git push 通道正常，无需 API 兜底）。
+- **云端构建**：Desktop run `50656811990` `completed success`（一次通过，无编译错误重试）。
+- **Release**：v2.62（id `490252600`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.62
+- 瘦包 MSI `MisaTV-Tauri-v2.62-thin.msi` 7,241,728 B，SHA256 `375468d9e730c59d7764e60088920ec859b7c98d771d6a8bfdbc1267dd4abd1f`
+- 便携 ZIP `MisaTV-Tauri-v2.62-portable.zip` 11,854,049 B，SHA256 `41e218cd371a194eed6e59ef6c7f26a12366ce3672d165979f2ffbbd68289846`
+- 全内置 MSI `MisaTV-Tauri-v2.62-full.msi` 181,653,665 B，SHA256 `51fb6c156deeb34121a7d20cf3acbba4a07404c0f405bbde71692e2fa1da55a0`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；便携 ZIP 内文件名含 `2.62.0`；Release 三资产 digest 与本地计算一致。
+- 本地 `HEAD...origin/main = 0 0`（HEAD `13095a540b45`）；`npm run build` 通过、`rustfmt --check` 改动段无差异。Android APK failure 为既有无关问题。
+
 ### 交付校验（v2.61）
 
 - **代码提交**：`1e5e554`（12 文件 454 行）+ 3 个编译修复增量（`20cf7e2c` / `2d0a9e1c` / `9a606a98`）。git push 遇 502/连接挂起，全程用 GitHub Git Data API 推送。
