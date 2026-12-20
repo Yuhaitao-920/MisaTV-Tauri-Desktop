@@ -956,6 +956,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.50-portable.zip` 11,491,062 B，SHA256 `2847549d5c37a60948a691854b94c623e664e2fbe43392c506cbd202b0e194a5`
 - 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。说明：本轮 git push 通道 502/超时，改用 GitHub Git Data API 影子提交（本地 commit `5dfffac` / 远端 `be54c1b`+`51d3d1a` SHA 不同但 tree 全等 `000d4a98`）；Android APK failure 是既有问题，与桌面版无关。
 
+### 交付校验（v2.56，2026-12-20，第十二轮审计：m3u8 去广告 adSkip 接真功能）
+
+- 会话启动同步：用户要求先 `git fetch origin main && git reset --hard origin/main` 确认 `0 0`。本地目录历史上非 git 仓库（停 v2.44），本次挂远端 `.git` 转为真仓库并对齐到 v2.55（HEAD `3972b2c5`）；读 README「接续开发须知」后继续。
+- 缺口与修复：`adSkip` 是 v2.45 明确承认未接后端的唯一功能开关，上游有完整 `m3u8_purify.dart`（TVBox `M3u8.java` 五级清洗）。新增 Rust `services/m3u8_purify.rs`（少数派 URL 前缀 + 广告 URI 特征/CDN 域名 + SCTE-35/CUE/DATERANGE + 订阅规则 + DISCONTINUITY 短块，三道回退保护，仅点播 ENDLIST），8 单测覆盖；`relay.rs` 换用新模块；`resolve_play` 在 `ad_skip` 且远程 `.m3u8` 时包成 relay `?url=...&m3u8=1&noad=1` 交 mpv。关键坑：分片须与前导 `#EXTINF` 成组删除，否则孤立 EXTINF 触发回退保护。
+- 本地 `npm run build` 通过；m3u8 模块用 `rustc --test` 独立编译 8 单测全绿；本机 `cargo check` 仍缺 `dlltool.exe`（已知环境限制），Rust 以 CI 真编译为准。
+- CI run `50622296984` success（桌面 workflow）；Release v2.56（id `489989138`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.56
+- 全内置 MSI `MisaTV-Tauri-v2.56-full.msi` 181,473,441 B，SHA256 `98d77d49d4d0bde43b82d1c3a0f5e5476e46f17487a8c06df09689d802a226f1`
+- 瘦包 MSI `MisaTV-Tauri-v2.56-thin.msi` 7,053,312 B，SHA256 `315a66dcbb92134cf996163471d89d0d210f238dfeb3af3a6e6eb685c3ca79e5`
+- 便携 ZIP `MisaTV-Tauri-v2.56-portable.zip` 11,568,012 B，SHA256 `9d164bc114530b30d34c7691abc17510aee051b48fb758a50ed7d5bc9aec1bc4`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；三包 artifact 24/8/8 段 Range 并发下载完整。
+- 推送说明：本轮 git 通道全程 502 / schannel 中断，改用 GitHub Git Data API 推送（脚本 `push_api_v256.py`）。首次 API 推送误用工作区 CRLF 字节导致 4 个文本 blob 与本地 commit 不一致，改用 `git cat-file blob HEAD:<path>` 读 commit 原始字节重推后，远端 main `5e5c015765e3` 的 9 个文件 blob SHA 与本地 commit `a907119` 全一致（等效 `HEAD...origin/main = 0 0`；API 因时间格式不同 commit hash 不同但内容一致）。Android APK failure 是既有问题（本仓库无安卓源码），与桌面版无关。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
