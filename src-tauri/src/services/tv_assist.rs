@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager};
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -389,7 +389,7 @@ struct ServerHandle {
 static RUNTIME: std::sync::OnceLock<Runtime> = std::sync::OnceLock::new();
 
 fn runtime() -> &'static Runtime {
-    runtime().get_or_init(|| Runtime {
+    RUNTIME.get_or_init(|| Runtime {
         state: Mutex::new(AssistState::new()),
         app: Mutex::new(None),
         running: AtomicBool::new(false),
@@ -665,7 +665,7 @@ pub fn state(app_state: &AppState) -> SessionState {
 pub fn action_result(request_id: String, result: serde_json::Value) {
     let mut st = runtime().state.lock().unwrap();
     if let Some(tx) = st.waiting.remove(&request_id) {
-        let _ = tx.send(result);
+        let _ = tx.send(result.clone());
     }
     // 记录回执用于去重（保留最近 32 条）。
     if st.receipts.len() > 32 {
@@ -688,7 +688,7 @@ fn tick() {
             Some("expired")
         } else if st.phase == Phase::Connected
             && s.as_ref()
-                .map(|x| Self::session_expired(x))
+                .map(|x| AssistState::session_expired(x))
                 .unwrap_or(false)
         {
             Some("expired")
@@ -923,14 +923,17 @@ fn handle_apply(body: &[u8], remote_ip: &str) -> Response<Cursor<Vec<u8>>> {
     let app_state = current_app_state().unwrap_or_default();
     let mut st = runtime().state.lock().unwrap();
 
-    // IP 配对失败限流（最近 1 分钟最多 10 次）。
+    // IP 配对失败限流（最近 1 分钟最多 10 次）。用独立作用域，避免可变借用跨越后续字段访问。
     let now = Instant::now();
-    let failures = st
-        .ip_pair_failures
-        .entry(remote_ip.to_string())
-        .or_default();
-    failures.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
-    if failures.len() >= 10 {
+    let rate_limited = {
+        let failures = st
+            .ip_pair_failures
+            .entry(remote_ip.to_string())
+            .or_default();
+        failures.retain(|t| now.duration_since(*t) < Duration::from_secs(60));
+        failures.len() >= 10
+    };
+    if rate_limited {
         return json_response(
             200,
             response_rejected(&request_id, "busy", "尝试次数过多，请稍后再试"),
@@ -964,7 +967,10 @@ fn handle_apply(body: &[u8], remote_ip: &str) -> Response<Cursor<Vec<u8>>> {
     let code_ok = !short_code.is_empty() && constant_time_eq(short_code, &st.short_code);
     if !secret_ok && !code_ok {
         st.pair_attempts += 1;
-        failures.push(now);
+        st.ip_pair_failures
+            .entry(remote_ip.to_string())
+            .or_default()
+            .push(now);
         let exhausted = st.pair_attempts >= MAX_PAIR_ATTEMPTS;
         if exhausted {
             st.clear_entry();
