@@ -89,15 +89,14 @@ pub const LOGIN_WINDOW_LABEL: &str = "netdisk-login";
 pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConfig, String> {
     let cfg = web_login_config(provider)
         .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
+    let login_url: url::Url = cfg.login_url.parse().map_err(|e| e.to_string())?;
     if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         let _ = win.show();
         let _ = win.set_focus();
-        let _ = win.navigate(&cfg.login_url.parse().map_err(|e| e.to_string())?);
+        let _ = win.navigate(&login_url);
         return Ok(cfg);
     }
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW_LABEL, WebviewUrl::External(
-        cfg.login_url.parse().map_err(|e| e.to_string())?,
-    ))
+    WebviewWindowBuilder::new(app, LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url))
     .title(format!("登录 {} · MisaTV", cfg.name))
     .inner_size(720.0, 900.0)
     .center()
@@ -112,9 +111,9 @@ pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConf
 pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
-            ICoreWebView2Cookie, ICoreWebView2GetCookiesCompletedHandler, ICoreWebView2_2,
+            ICoreWebView2Cookie, ICoreWebView2_2,
         },
-        take_pwstr, wait_with_pump,
+        GetCookiesCompletedHandler, take_pwstr, wait_with_pump,
     };
     use windows::core::{Interface, PWSTR};
     use std::sync::mpsc;
@@ -141,7 +140,7 @@ pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
                 let (inner_tx, inner_rx) = mpsc::channel::<Result<Vec<(String, String, String)>, String>>();
                 manager.GetCookies(
                     windows::core::PCWSTR::null(),
-                    &ICoreWebView2GetCookiesCompletedHandler::create(Box::new(
+                    &GetCookiesCompletedHandler::create(Box::new(
                         move |error_code, cookie_list| {
                             let out = (|| -> Result<Vec<(String, String, String)>, String> {
                                 error_code
