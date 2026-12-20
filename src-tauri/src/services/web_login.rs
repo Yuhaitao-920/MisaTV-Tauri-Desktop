@@ -89,7 +89,7 @@ pub const LOGIN_WINDOW_LABEL: &str = "netdisk-login";
 pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConfig, String> {
     let cfg = web_login_config(provider)
         .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
-    let login_url: url::Url = cfg.login_url.parse().map_err(|e| e.to_string())?;
+    let login_url = cfg.login_url.parse::<url::Url>().map_err(|e: url::ParseError| e.to_string())?;
     if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         let _ = win.show();
         let _ = win.set_focus();
