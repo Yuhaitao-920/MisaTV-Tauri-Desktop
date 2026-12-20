@@ -1017,6 +1017,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 - 推送说明：沿用 GitHub Git Data API（`push_v260.py` + 修复增量 `push_v260_fix.py`）；远端 main `aba0be5b` 的 tree `0fe8b231` 与本地 commit `57d4e9f` 的 tree 完全一致（等效 0 0）。Android APK failure 为既有无关问题。
 
+### 交付校验（v2.61）
+
+- **代码提交**：`1e5e554`（12 文件 454 行）+ 3 个编译修复增量（`20cf7e2c` / `2d0a9e1c` / `9a606a98`）。git push 遇 502/连接挂起，全程用 GitHub Git Data API 推送。
+- **云端构建**：Desktop run `50649715975` `completed success`（前三次 `50648117126` / `50648988813` / `50649368235` 因 web_login COM 编译错误失败：GetCookiesCompletedHandler 包装类型、Url parse 类型注解、navigate 参数值 vs 引用——全部修复后复编通过）。
+- **Release**：v2.61（id `490216802`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.61
+- 瘦包 MSI `MisaTV-Tauri-v2.61-thin.msi` 7,237,632 B，SHA256 `48081d473d4ce730d06efc79b7e02fff785889f5b5bf122d20d3e9b701e3f58b`
+- 便携 ZIP `MisaTV-Tauri-v2.61-portable.zip` 11,859,323 B，SHA256 `ba4603f860b4a2e6c97c837212c0f168c8350cdfe86dba49ad472535f77e7e81`
+- 全内置 MSI `MisaTV-Tauri-v2.61-full.msi` 181,645,473 B，SHA256 `e4df6d62eae9ca5569277d3b1df0046d2704bf6a6cb5180e972447be49933c18`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；Release 三资产 digest 与本地计算一致。
+- 本地 `HEAD...origin/main = 0 0`（HEAD `9a606a98f921`）；纯逻辑单测 3 项全绿、`npm run build` 通过。Android APK failure 为既有无关问题。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
