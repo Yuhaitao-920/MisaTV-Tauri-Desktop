@@ -137,8 +137,8 @@ export function renderPlayer(ctx: PlayerContext): string {
           <small>${esc(ctx.episodes?.[0]?.name ?? '第01集')}${ctx.vod?.source ? ` · ${esc(ctx.vod.source)}` : ''}</small>
         </div>
         <span class="player-top__actions">
-          <button class="icon-btn" id="btn-pin" title="置顶">${icons.pin}</button>
-          <button class="icon-btn" id="btn-cast" title="画中画">${icons.cast}</button>
+          <button class="icon-btn" id="btn-pin" title="窗口置顶（仅本次播放生效）">${icons.pin}</button>
+          <button class="icon-btn" id="btn-cast" title="画中画 / 小窗播放">${icons.cast}</button>
           <button class="icon-btn" id="btn-episodes" title="播放列表">${icons.list}</button>
           <button class="icon-btn" id="btn-win-min" title="最小化">${icons.minimize}</button>
           <button class="icon-btn" id="btn-win-close" title="关闭">${icons.power}</button>
@@ -290,6 +290,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const episodes = ctx.episodes ?? [];
   const page = root.querySelector<HTMLElement>('#page-player')!;
   const surface = root.querySelector<HTMLElement>('#player-surface')!;
+  // 小窗状态：Rust 侧 windowTogglePip 是切换语义，前端需记住当前是否处于小窗，
+  // 离开播放器时只在真处于小窗时退出一次（否则 cleanup 会误把正常窗口切成小窗）。
+  let pipActive = false;
 
   // 「允许拖动小窗」：小窗尺寸下按住画面即可拖动窗口（对齐上游 miniWindowDrag）。
   if (s.miniWindowDrag) {
@@ -478,14 +481,38 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   root.querySelectorAll<HTMLButtonElement>('[data-player-back]').forEach((btn) => {
     btn.addEventListener('click', (e) => { e.stopPropagation(); onBack(); });
   });
-  root.querySelector('#btn-pin')?.addEventListener('click', (e) => { e.stopPropagation(); toast('已置顶'); });
-  root.querySelector('#btn-cast')?.addEventListener('click', (e) => { e.stopPropagation(); toast('投屏功能由系统播放器提供'); });
+  // 置顶 / 画中画：对齐上游 _toggleAlwaysOnTop / _toggleMini，桌面端真切窗口状态
+  // （此前只弹 Toast 是空头承诺；直播分支早已真接，VOD 分支补齐）。
+  let vodOnTop = false;
+  const pinBtn = root.querySelector<HTMLButtonElement>('#btn-pin');
+  pinBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    vodOnTop = !vodOnTop;
+    void windowSetAlwaysOnTop(vodOnTop)
+      .then(() => {
+        pinBtn.classList.toggle('is-active', vodOnTop);
+        toast(vodOnTop ? '窗口已置顶（仅本次播放生效）' : '已取消窗口置顶');
+      })
+      .catch(() => { vodOnTop = !vodOnTop; toast('置顶切换失败'); });
+  });
+  // 顶栏画中画与底栏画中画共用同一窗口状态，切换后两处高亮同步。
+  const syncPipActive = (mini: boolean) => {
+    root.querySelector('#btn-cast')?.classList.toggle('is-active', mini);
+    root.querySelector('#btn-cast2')?.classList.toggle('is-active', mini);
+  };
+  const togglePip = (e: Event) => {
+    e.stopPropagation();
+    void windowTogglePip()
+      .then((mini) => { pipActive = mini; syncPipActive(mini); toast(mini ? '小窗播放' : '已退出小窗'); })
+      .catch(() => toast('小窗切换失败'));
+  };
+  root.querySelector('#btn-cast')?.addEventListener('click', togglePip);
   // 顶栏窗口控制（对齐上游桌面播放器）
   root.querySelector('#btn-win-min')?.addEventListener('click', (e) => { e.stopPropagation(); void windowMinimize(); });
   root.querySelector('#btn-win-close')?.addEventListener('click', (e) => { e.stopPropagation(); void windowClose(); });
   // 底部新增入口（裁剪 / 画中画）接入既有功能
   root.querySelector('#btn-aspect')?.addEventListener('click', (e) => { e.stopPropagation(); openPlaybackSettings(); });
-  root.querySelector('#btn-cast2')?.addEventListener('click', (e) => { e.stopPropagation(); toast('画中画由系统播放器提供'); });
+  root.querySelector('#btn-cast2')?.addEventListener('click', togglePip);
   // 顶栏已移除字幕按钮（功能并入下方「设置」面板），保留兼容：若存在则打开设置面板。
   root.querySelector('#btn-subtitle')?.addEventListener('click', (e) => { e.stopPropagation(); openPlaybackSettings(); });
   // 对齐上游 _showEpisodes：网格选集底部面板（120px 上限、44px 高），当前集高亮。
@@ -771,7 +798,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 画中画/小窗：对齐上游 _toggleMini，桌面等效为缩小并置顶
     root.querySelector('#btn-live-pip')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      void windowTogglePip().then((mini) => toast(mini ? '小窗播放' : '已退出小窗')).catch(() => toast('小窗切换失败'));
+      void windowTogglePip().then((mini) => { pipActive = mini; toast(mini ? '小窗播放' : '已退出小窗'); }).catch(() => toast('小窗切换失败'));
     });
     // 线路切换：顶栏「N 条线路」→ 底部 sheet 列出本频道全部线路（对齐上游 _showLines）
     const showLines = () => {
@@ -1479,6 +1506,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     window.removeEventListener('keydown', onKeyDown);
     clearSleep();
     danmaku.stop();
+    // 对齐上游 dispose：置顶/小窗只在本次播放会话内有效，离开播放器一律复位，
+    // 否则回到首页/详情后窗口仍置顶、尺寸仍是 480×300 小窗（上游 5002-5004）。
+    void windowSetAlwaysOnTop(false).catch(() => {});
+    if (pipActive) void windowTogglePip().catch(() => {});
     mpv.destroy().catch(() => {});
   };
 }
