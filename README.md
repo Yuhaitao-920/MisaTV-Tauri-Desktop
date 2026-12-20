@@ -903,7 +903,11 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 审计方法：①比对前端 `invoke` 命令名与 Rust `generate_handler!` 注册命令的双向差集；②比对 `AppSettings` 前后端字段（camelCase 映射）；③比对页面 `data-action` 与 main.ts 处理分支，并逐个核实 handler 传参；④扫描 handler 里的纯 Toast 占位。前两类均为假阳性（`plugin:` 前缀是 Tauri 插件命令、`netdisk_poll` 是嵌套泛型正则漏匹配、AppSettings 是 serde camelCase 命名差）。
 - 真问题三个：分享按钮 `data-share` 在 `bindDetail` 里根本没绑定、只有一句假复制 Toast；「清空播放缓存」只弹 Toast 没删任何文件；「记住当前窗口尺寸」只弹 Toast、尺寸固定 1280×800 从不恢复。
 - 本次修复：①`bindDetail` 新增 `onShare` 回调，点分享把「标题 + 当前选中集地址」真写入剪贴板；②新增 Rust `clear_play_cache` 真删 `img-cache` 封面缓存并返回文件数，确认对话框文案同步更正；③`AppState` 加 `window_size`（`#[serde(default)]` 兼容旧存档），新增 Rust `window_save_size` / `window_get_size`，setup 启动时按逻辑尺寸 × DPI 恢复主窗口（只恢复尺寸不恢复位置）；设置页实时回显「已记住 N×M」。
-- 本地 `npm run build` 通过（`index-JSwj6Y3o.js`），`cargo check --offline` 通过（本机缺 rustfmt 组件，格式以 CI 为准）。待 CI / Release / 哈希补齐。
+- 本地 `npm run build` 通过（`index-JSwj6Y3o.js`），`cargo check --offline` 通过（本机缺 rustfmt 组件，格式以 CI 为准）。代码提交 `d57b4eb`，CI run `50571040410` success；Release v2.46（id `489651946`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.46
+- 全内置 MSI `MisaTV-Tauri-v2.46-full.msi` 181,407,905 B，SHA256 `4f22858317d9d7adbdb38c301a8911b279d726d93ea19a80dcf8e52718e681f9`
+- 瘦包 MSI `MisaTV-Tauri-v2.46-thin.msi` 6,991,872 B，SHA256 `e48234a597708377a4e016ee8718654b32a2b8687997c696dc46eda47152d22d`
+- 便携 ZIP `MisaTV-Tauri-v2.46-portable.zip` 11,444,681 B，SHA256 `c20e38f448ba4d72049872114079515c7bc57ecba5d9e955d202bd83b36f7e2f`
+- 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。待真机验证：分享剪贴板实际写入、清空缓存后 `img-cache` 文件数归零、点「记住当前窗口尺寸」后重启按该尺寸打开。
 
 ### 另一台电脑如何更新
 
