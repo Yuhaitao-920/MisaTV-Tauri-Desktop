@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.46';
+const APP_VERSION = 'v2.47';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -93,6 +93,12 @@ const PAGES: Array<{ key: SettingsPageKey; label: string; icon: string }> = [
 ];
 
 const ico = (name: string) => icons[name as keyof typeof icons] ?? icons.settings;
+
+/** 第三方订阅数据（站点名/API、订阅名/URL、直播源名/URL）来自用户导入的 JSON/M3U，
+ *  拼进 innerHTML 前必须转义，避免名称或 URL 中的 < > " ' & 破坏标签结构或注入脚本。 */
+function esc(s: string | null | undefined): string {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
 
 /** 开关行：label + hint 副标题 + switch（对齐截图：标题下一行灰色说明）。 */
 function toggleRow(key: keyof AppSettings, label: string, on: boolean, hint = ''): string {
@@ -229,12 +235,12 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
   const sites = handlers.sites ?? [];
   const lives = handlers.liveChannels ?? [];
   const profileSummary = handlers.profileName
-    ? `当前 ${handlers.profileName}${handlers.profileLazy ? '（未加载）' : ''} · ${handlers.profilePointCount ?? 0} 个点播 · 点击展开管理`
+    ? `当前 ${esc(handlers.profileName)}${handlers.profileLazy ? '（未加载）' : ''} · ${handlers.profilePointCount ?? 0} 个点播 · 点击展开管理`
     : '还没有配置，点击展开导入订阅';
   const siteSummary = handlers.activeSiteName
-    ? `当前 ${handlers.activeSiteName}${handlers.activeSiteKind ? `<span class="site-badge"> ${handlers.activeSiteKind}</span>` : ''} 点击展开切换`
+    ? `当前 ${esc(handlers.activeSiteName)}${handlers.activeSiteKind ? `<span class="site-badge"> ${esc(handlers.activeSiteKind)}</span>` : ''} 点击展开切换`
     : '点击展开选择站点';
-  const liveSummary = handlers.activeLiveName ? `当前 ${handlers.activeLiveName} · 点击展开切换` : '点击展开管理直播源';
+  const liveSummary = handlers.activeLiveName ? `当前 ${esc(handlers.activeLiveName)} · 点击展开切换` : '点击展开管理直播源';
   const dataSummary = `历史 ${handlers.historyCount ?? 0} · 收藏 ${handlers.favoriteCount ?? 0} · 搜索 ${handlers.searchCount ?? 0} · 点击展开清理`;
   const themeMode = s.themeMode ?? (theme === 'dark' ? '深色' : '浅色');
   const themeLabel = { system: '跟随系统', light: '浅色', dark: '深色' }[themeMode as 'system' | 'light' | 'dark'] ?? '跟随系统';
@@ -257,10 +263,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <div class="sub-card">
             <span class="sub-card__dot">${icons.dns}</span>
             <span class="sub-card__text">
-              <span class="sub-card__title">${sub.name}</span>
+              <span class="sub-card__title">${esc(sub.name)}</span>
               <span class="sub-card__hint">${sub.siteCount} 站点 · ${sub.liveCount} 直播 · ${sub.usableCount} 可用</span>
-              <span class="sub-card__url">${sub.url}</span>
-              <span class="sub-card__time">上次刷新 ${sub.refreshedAt}</span>
+              <span class="sub-card__url">${esc(sub.url)}</span>
+              <span class="sub-card__time">上次刷新 ${esc(sub.refreshedAt)}</span>
             </span>
             <span class="sub-card__ops">
               <button data-action="sub-refresh:${encodeURIComponent(sub.url)}" title="刷新">${icons.refresh}</button>
@@ -271,9 +277,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       : `<div class="set-empty"><span>${icons.cloud}</span><p>还没有订阅配置，点击上方导入订阅。</p></div>`;
 
     const siteRows = sites.slice(0, 40).map((site) => `
-      <div class="site-row ${site.enabled === false ? 'is-disabled' : ''}" data-site-key="${site.key}">
-        <span class="site-row__name">${site.name}<span class="site-badge">${site.api?.includes('spider') || site.api?.includes('jar') ? 'JAR' : 'CMS'}</span></span>
-        <span class="site-row__sub">${site.api}</span>
+      <div class="site-row ${site.enabled === false ? 'is-disabled' : ''}" data-site-key="${esc(site.key)}">
+        <span class="site-row__name">${esc(site.name)}<span class="site-badge">${site.api?.includes('spider') || site.api?.includes('jar') ? 'JAR' : 'CMS'}</span></span>
+        <span class="site-row__sub">${esc(site.api)}</span>
         <span class="site-row__ops">
           <button class="site-fav-btn${handlers.isFavoriteSite?.(site.key) ? ' is-on' : ''}" data-action="site-favorite:${encodeURIComponent(site.key)}" title="${handlers.isFavoriteSite?.(site.key) ? '取消收藏站点' : '收藏站点'}">${icons.heart}</button>
           ${site.enabled !== false ? `<button class="is-on" data-action="site-toggle:${encodeURIComponent(site.key)}" title="已启用">${icons.check}</button>` : `<button data-action="site-toggle:${encodeURIComponent(site.key)}" title="已停用">${icons.check}</button>`}
@@ -287,7 +293,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     const liveRows = lives.map((ch, i) => `
       <div class="live-row" data-live-index="${i}">
         <span class="live-row__icon">${icons.live}</span>
-        <span class="set-nav-row__text"><span class="set-nav-row__label">${ch.name || `直播 ${i + 1}`}<span class="site-badge"> TXT</span></span><span class="set-nav-row__hint">${ch.url}</span></span>
+        <span class="set-nav-row__text"><span class="set-nav-row__label">${ch.name ? esc(ch.name) : `直播 ${i + 1}`}<span class="site-badge"> TXT</span></span><span class="set-nav-row__hint">${esc(ch.url)}</span></span>
         <span class="live-row__ops">
           ${i === 0 ? `<button class="is-on" title="当前">${icons.check}</button>` : `<button data-action="live-open:${i}" title="设为当前">›</button>`}
           <button data-action="live-edit:${i}" title="编辑">${icons.details}</button>
@@ -329,10 +335,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <div class="sub-card">
             <span class="sub-card__dot">${icons.live}</span>
             <span class="sub-card__text">
-              <span class="sub-card__title">${subs[0].name}</span>
+              <span class="sub-card__title">${esc(subs[0].name)}</span>
               <span class="sub-card__hint">${subs[0].liveCount} 个直播源 · 只切换直播，不影响点播</span>
-              <span class="sub-card__url">${subs[0].url}</span>
-              <span class="sub-card__time">上次刷新 ${subs[0].refreshedAt}</span>
+              <span class="sub-card__url">${esc(subs[0].url)}</span>
+              <span class="sub-card__time">上次刷新 ${esc(subs[0].refreshedAt)}</span>
             </span>
             <span class="sub-card__ops">
               <button data-action="sub-refresh:${encodeURIComponent(subs[0].url)}">${icons.refresh}</button>
