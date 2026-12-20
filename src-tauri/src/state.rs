@@ -28,6 +28,22 @@ impl StateStore {
         let mut value = serde_json::to_value(current.clone()).map_err(|e| e.to_string())?;
         merge(&mut value, patch);
         let next: AppState = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        self.persist(&mut current, next)
+    }
+
+    /// 原子修改：闭包可直接增删改 AppState 字段（patch 的递归 merge 无法删除 key，
+    /// 用于「资源级片头片尾设置」这类先清旧记录再写入的场景，对齐上游 putResourceSkipRecord）。
+    pub fn mutate<F>(&self, f: F) -> Result<AppState, String>
+    where
+        F: FnOnce(&mut AppState),
+    {
+        let mut current = self.inner.lock().expect("state lock poisoned");
+        let mut next = current.clone();
+        f(&mut next);
+        self.persist(&mut current, next)
+    }
+
+    fn persist(&self, current: &mut AppState, next: AppState) -> Result<AppState, String> {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }

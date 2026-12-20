@@ -5,7 +5,7 @@ use tauri::{Manager, State};
 use tauri_plugin_sniff::SniffExt;
 
 use crate::{
-    models::{AppState, FavoriteItem, HistoryItem, MediaServer, SiteConfig, Vod, VodList},
+    models::{AppState, FavoriteItem, HistoryItem, MediaServer, SiteConfig, SkipSegment, Vod, VodList},
     services::{self, cms},
     state::StateStore,
 };
@@ -659,6 +659,59 @@ pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize
         serde_json::from_value(value.clone()).map_err(|e| format!("备份结构不兼容: {e}"))?;
     store.patch(value)?;
     Ok(1)
+}
+
+/// 片头片尾秒数上限（6 小时），对齐上游 skipSecMax，防手滑输入天文数字。
+const SKIP_SEC_MAX: i64 = 6 * 3600;
+
+fn clamp_skip_seconds(value: i64) -> i64 {
+    if value <= 0 {
+        0
+    } else if value > SKIP_SEC_MAX {
+        SKIP_SEC_MAX
+    } else {
+        value
+    }
+}
+
+/// 保存片头片尾设置（对齐上游 putResourceSkipRecord）：
+/// 按资源级生效——先删除该 resource 下所有集的旧记录，只保留当前一条；
+/// 两项都为 0 = 清除整个资源的设置。key 格式 `resource|episode` 保留兼容。
+#[tauri::command]
+pub fn save_skip_segment(
+    store: State<'_, StateStore>,
+    resource: String,
+    episode: String,
+    intro: i64,
+    outro: i64,
+    label: String,
+) -> Result<AppState, String> {
+    let resource = resource.trim();
+    if resource.is_empty() {
+        return Err("资源标识不能为空".into());
+    }
+    let intro = clamp_skip_seconds(intro);
+    let outro = clamp_skip_seconds(outro);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0);
+    let prefix = format!("{}|", resource);
+    store.mutate(|state| {
+        state.skip_segments.retain(|k, _| !k.starts_with(&prefix));
+        if intro > 0 || outro > 0 {
+            let key = format!("{}|{}", resource, episode.trim());
+            state.skip_segments.insert(
+                key,
+                SkipSegment {
+                    intro,
+                    outro,
+                    at,
+                    from: label,
+                },
+            );
+        }
+    })
 }
 
 #[tauri::command]

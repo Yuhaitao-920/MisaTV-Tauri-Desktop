@@ -90,6 +90,26 @@ pub struct AppState {
     /// 记住的窗口尺寸（设置页「记住当前窗口尺寸」写入，启动时恢复；null=未记住）。
     #[serde(default)]
     pub window_size: Option<WindowSize>,
+    /// 片头片尾跳过设置（对齐上游 skip_segments.dart）：key = `resource|episode`，
+    /// 但按资源级生效——同一资源所有剧集共用最近一次保存的 intro/outro 秒数。
+    #[serde(default)]
+    pub skip_segments: std::collections::HashMap<String, SkipSegment>,
+}
+
+/// 片头片尾跳过记录（对齐上游 skip_segments.dart 的 SkipRecord）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkipSegment {
+    /// 片头跳过秒数（起播直接跳到该位置）。
+    pub intro: i64,
+    /// 片尾跳过秒数（距结尾还剩这么多秒时跳下一集）。
+    pub outro: i64,
+    /// 写入时间（毫秒），用于「本资源最近一次设置」排序。
+    #[serde(default)]
+    pub at: i64,
+    /// 写入时的集展示名（如「第12集」），用于「沿用 X 的设置」提示。
+    #[serde(default)]
+    pub from: String,
 }
 
 /// 家庭档案成员（对齐上游 family_profile_models.FamilyMember / viewer_identity.ViewerProfile）。
@@ -783,6 +803,7 @@ impl Default for AppState {
             subtitle_shifts: std::collections::HashMap::new(),
             live_channel_lines: std::collections::HashMap::new(),
             window_size: None,
+            skip_segments: std::collections::HashMap::new(),
         }
     }
 }

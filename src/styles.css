@@ -674,10 +674,12 @@ body:has(.player-page[data-ready="true"]) .page-host {
 /* VOD 顶栏置顶 / 顶栏与底栏画中画：激活态高亮（对齐直播端同款反馈） */
 .player-top__actions #btn-pin.is-active,
 .player-top__actions #btn-cast.is-active,
-.player-controls #btn-cast2.is-active { color: var(--accent); }
+.player-controls #btn-cast2.is-active,
+.player-controls #btn-skip.is-active { color: var(--accent); }
 .player-top__actions #btn-pin.is-active svg,
 .player-top__actions #btn-cast.is-active svg,
-.player-controls #btn-cast2.is-active svg { filter: drop-shadow(0 0 4px rgba(168,217,155,.6)); }
+.player-controls #btn-cast2.is-active svg,
+.player-controls #btn-skip.is-active svg { filter: drop-shadow(0 0 4px rgba(168,217,155,.6)); }
 .player-top--live #btn-live-lines { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; color: #fff; font-size: 12px; }
 .player-controls--live { padding-top: 30px; }
 .player-controls--live .player-row__right { gap: 2px; }

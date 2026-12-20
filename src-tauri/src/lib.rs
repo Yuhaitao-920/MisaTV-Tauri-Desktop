@@ -112,6 +112,7 @@ pub fn run() {
             commands::export_backup,
             commands::validate_backup,
             commands::import_backup,
+            commands::save_skip_segment,
             commands::import_live,
             commands::fetch_live_subscription,
             commands::resolve_live_url,

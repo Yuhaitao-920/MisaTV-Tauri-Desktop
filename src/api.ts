@@ -261,6 +261,16 @@ export interface AppState {
   liveChannelLines?: Record<string, string>;
   /** 记住的窗口尺寸（逻辑像素） */
   windowSize?: { width: number; height: number };
+  /** 片头片尾跳过设置（对齐上游 skip_segments.dart）：key = `resource|episode`，按资源级生效 */
+  skipSegments?: Record<string, SkipSegment>;
+}
+
+/** 片头片尾跳过记录（对齐上游 SkipRecord）。 */
+export interface SkipSegment {
+  intro: number;
+  outro: number;
+  at?: number;
+  from?: string;
 }
 
 export interface ParseConfig {
@@ -759,6 +769,17 @@ export async function validateBackup(json: string): Promise<BackupValidation> {
 
 export async function importBackup(json: string): Promise<number> {
   return invoke<number>('import_backup', { json });
+}
+
+/** 保存片头片尾设置（对齐上游 putResourceSkipRecord：资源级清理旧记录后写入当前一条）。 */
+export async function saveSkipSegment(
+  resource: string,
+  episode: string,
+  intro: number,
+  outro: number,
+  label: string,
+): Promise<AppState> {
+  return invoke<AppState>('save_skip_segment', { resource, episode, intro, outro, label });
 }
 
 /** 导出最近 7 天的运行日志到可访问目录，返回目标路径。 */

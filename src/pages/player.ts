@@ -3,7 +3,7 @@ import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
-  normalizeHoldRate, holdRateLabel,
+  normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
@@ -54,6 +54,12 @@ export interface PlayerContext {
   onScreenshot?: (path: string) => void;
   /** 离线下载当前视频（对齐上游 video_download_manager：断点续传 + 进度）。 */
   onDownload?: (url: string, title: string, headers: Record<string, string>) => void;
+  /** 片头片尾跳过记录全集（对齐上游 skip_segments.dart），key = `resource|episode`。 */
+  skipSegments?: Record<string, SkipSegment>;
+  /** 本作品资源 key（源 key|影片 id），用于解析资源级跳过设置。 */
+  skipResourceKey?: string;
+  /** 保存片头片尾设置（对齐上游 saveSkipSegment：资源级清理旧记录后写入当前一条）。 */
+  onSaveSkip?: (intro: number, outro: number, label: string) => void;
 }
 
 /** 直播频道的一条线路（对齐上游 LiveLine）。 */
@@ -184,7 +190,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn player-text-btn" id="btn-offline-download" title="离线下载（对齐上游 video_download）">${icons.download}<span class="player-text-btn__label">下载</span></button>
             <button class="icon-btn player-text-btn" id="btn-screenshot" title="画面截图（对齐上游 frame_capture）">${icons.crop}<span class="player-text-btn__label">截图</span></button>
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
-            <button class="icon-btn player-text-btn" id="btn-skip" title="音轨">${icons.audio}<span class="player-text-btn__label">音轨</span></button>
+            <button class="icon-btn player-text-btn" id="btn-skip" title="跳过片头/片尾">${icons.timer}<span class="player-text-btn__label">跳过</span></button>
             <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
             <button class="icon-btn player-text-btn" id="btn-aspect" title="画面比例/裁剪">${icons.crop}<span class="player-text-btn__label">裁剪</span></button>
             <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情/均衡器">${icons.tune}<span class="player-text-btn__label">均衡</span></button>
@@ -434,6 +440,130 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     bigPlay.innerHTML = icon;
   };
 
+  // ==== 片头片尾跳过（对齐上游 skip_segments.dart）====
+  // 资源级语义：同一资源的所有剧集共用「最近一次保存」的 intro/outro，
+  // 不按集单独存——这点和上游 resolveSkip / latestSkipOfResource 完全一致。
+  const skipResource = (ctx.skipResourceKey || ctx.workKey || ctx.title).trim();
+  const SKIP_SEC_MAX = 6 * 3600;
+  const clampSkip = (v: number): number => {
+    if (!Number.isFinite(v) || v <= 0) return 0;
+    return v > SKIP_SEC_MAX ? SKIP_SEC_MAX : Math.floor(v);
+  };
+  const resolveSkip = (): { intro: number; outro: number; from: string } => {
+    const prefix = `${skipResource}|`;
+    let best: { at: number; intro: number; outro: number; from: string } | null = null;
+    for (const [key, rec] of Object.entries(ctx.skipSegments ?? {})) {
+      if (!key.startsWith(prefix) || !rec) continue;
+      const at = Number(rec.at ?? 0);
+      if (!best || at > best.at) {
+        best = { at, intro: Number(rec.intro ?? 0), outro: Number(rec.outro ?? 0), from: String(rec.from ?? '') };
+      }
+    }
+    return best ? { intro: best.intro, outro: best.outro, from: best.from } : { intro: 0, outro: 0, from: '' };
+  };
+  let skipState = resolveSkip();
+  let introApplied = false;   // 起播片头只跳一次
+  let outroFired = false;     // 片尾跳集只触发一次
+  const syncSkipBtn = () => {
+    const btn = root.querySelector<HTMLElement>('#btn-skip');
+    if (!btn) return;
+    const active = skipState.intro > 0 || skipState.outro > 0;
+    btn.classList.toggle('is-active', active);
+    btn.title = active
+      ? `跳过片头/片尾（片头 ${skipState.intro}s · 片尾 ${skipState.outro}s）`
+      : '跳过片头/片尾';
+    setLabel(btn, active ? '跳过✓' : '跳过');
+  };
+  syncSkipBtn();
+  // 起播跳过片头：时长就绪且当前位置还在片头区间时跳到 intro，只做一次。
+  const applyIntroSkip = () => {
+    if (looksLive || introApplied || skipState.intro <= 0 || duration <= 0) return;
+    if (lastPos >= skipState.intro) { introApplied = true; return; }
+    introApplied = true;
+    const target = Math.min(skipState.intro, Math.max(0, duration - 1));
+    void mpv.setProperty('time-pos', String(target)).catch(() => {});
+    lastPos = target;
+    onUserSeek(`跳过片头 → ${target.toFixed(1)}s`);
+    toast(`已跳过片头 ${fmt(target)}`);
+  };
+  // 片尾跳下一集：对齐上游 shouldSkipOutro（时长未知/片尾过小/出点落在片外都不跳）。
+  const shouldSkipOutro = (posSec: number, durSec: number, outroSec: number, fired: boolean): boolean => {
+    if (fired || outroSec <= 1 || durSec <= 0) return false;
+    const point = durSec - outroSec;
+    if (point <= 1 || point >= durSec) return false;
+    return posSec >= point;
+  };
+  const fireOutroSkip = () => {
+    if (looksLive || outroFired || !shouldSkipOutro(lastPos, duration, skipState.outro, outroFired)) return;
+    outroFired = true;
+    const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
+    if (ctx.onPlayNext && idx >= 0 && idx < (ctx.episodes?.length ?? 0) - 1) {
+      toast('片尾跳过，播放下一集');
+      ctx.onPlayNext(idx + 1);
+    } else {
+      toast('片尾已到，无下一集');
+    }
+  };
+  // 保存设置：本地即时生效 + 交给上层落盘（资源级，由 Rust 命令清理旧记录）。
+  const saveSkip = (intro: number, outro: number, from: string) => {
+    skipState = { intro: clampSkip(intro), outro: clampSkip(outro), from };
+    introApplied = false;
+    outroFired = false;
+    syncSkipBtn();
+    ctx.onSaveSkip?.(skipState.intro, skipState.outro, from);
+  };
+  // 跳过设置面板（对齐上游 _showSkipSettings：片头/片尾秒数 + 设为当前 + 清除）。
+  const openSkipSheet = () => {
+    if (looksLive) { toast('直播无片头片尾'); return; }
+    sheet.innerHTML = `
+      <div class="player-sheet__head">跳过片头 / 片尾 <button data-sheet-close>✕</button></div>
+      <div class="panel__title">跳过设置<small>本资源所有剧集共用</small></div>
+      <div class="setting-item">
+        <span class="setting-item__label">片头跳过秒数</span>
+        <input class="dialog-input" id="skip-intro" type="number" min="0" max="${SKIP_SEC_MAX}" placeholder="0 = 不跳过" value="${skipState.intro || ''}" style="width:140px" />
+      </div>
+      <div class="setting-item">
+        <span class="setting-item__label">片尾跳过秒数</span>
+        <input class="dialog-input" id="skip-outro" type="number" min="0" max="${SKIP_SEC_MAX}" placeholder="0 = 不跳过" value="${skipState.outro || ''}" style="width:140px" />
+      </div>
+      <div class="setting-chips">
+        <button class="setting-chip" data-skip-intro-now>片头设为当前（${fmt(lastPos)}）</button>
+        <button class="setting-chip" data-skip-outro-now>片尾设为当前（剩 ${fmt(Math.max(0, duration - lastPos))}）</button>
+      </div>
+      <div class="sub-hint" style="margin:10px 0">片头 = 起播直接跳到该秒数；片尾 = 距结尾还剩这么多秒时自动跳下一集。进度条上右键取点：开头 5 分钟算片头，结尾 5 分钟算片尾；右键双击进度条清除本资源记录。</div>
+      <div class="sub-actions">
+        <button class="btn-ghost" data-skip-clear>清除本资源</button>
+        <button class="btn-primary" data-skip-save>保存</button>
+      </div>`;
+    sheet.style.display = 'block';
+    const introInput = sheet.querySelector<HTMLInputElement>('#skip-intro');
+    const outroInput = sheet.querySelector<HTMLInputElement>('#skip-outro');
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+    sheet.querySelector('[data-skip-intro-now]')?.addEventListener('click', () => {
+      if (introInput) introInput.value = String(Math.floor(lastPos));
+    });
+    sheet.querySelector('[data-skip-outro-now]')?.addEventListener('click', () => {
+      if (outroInput) outroInput.value = String(Math.floor(Math.max(0, duration - lastPos)));
+    });
+    sheet.querySelector('[data-skip-clear]')?.addEventListener('click', () => {
+      saveSkip(0, 0, '');
+      sheet.style.display = 'none';
+      toast('已清除本资源的片头/片尾设置');
+    });
+    sheet.querySelector('[data-skip-save]')?.addEventListener('click', () => {
+      const intro = clampSkip(Number(introInput?.value ?? 0));
+      const outro = clampSkip(Number(outroInput?.value ?? 0));
+      const epName = episodes[currentEpisode]?.name || `第${currentEpisode + 1}集`;
+      saveSkip(intro, outro, epName);
+      sheet.style.display = 'none';
+      toast(`已保存：片头 ${intro}s / 片尾 ${outro}s（本资源全部剧集）`);
+      if (intro > 0 && lastPos < intro) {
+        introApplied = false;
+        applyIntroSkip();
+      }
+    });
+  };
+
   // 对齐上游 PlayerChromeAutoHide：鼠标停在上下控制栏上时保持显示，
   // 离开后重新计时（4s）；这样用户能从容点按钮，不会「找按钮时整条消失」。
   let chromeHovering = false;
@@ -594,7 +724,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   });
   root.querySelector('#btn-skip')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    toast('跳过片头尾：在播放设置中调整');
+    openSkipSheet();
   });
 
   // 倍速（对齐上游：按剧记住倍速 per-title speed）
@@ -974,6 +1104,54 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (preview) preview.hidden = true;
   });
 
+  // 进度条右键取点（对齐上游 _onProgressSecondaryDown / _pickSkipFromProgress）：
+  // 单击按位置取片头/片尾——开头 5 分钟内 = 片头，结尾 5 分钟内 = 片尾；
+  // 短片按前后各一半切分；300ms 内同一位置二次右键 = 清除本资源记录。
+  let skipTapLast = 0;
+  let skipTapX = -1000;
+  let skipTapTimer = 0;
+  progress?.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    if (looksLive || !duration) return;
+    const now = Date.now();
+    const rect = progress.getBoundingClientRect();
+    const x = e.clientX;
+    const isDouble = now - skipTapLast <= 300 && Math.abs(x - skipTapX) <= 24;
+    clearTimeout(skipTapTimer);
+    if (isDouble) {
+      skipTapLast = 0;
+      saveSkip(0, 0, '');
+      toast('已清除本资源的片头/片尾记录');
+      return;
+    }
+    skipTapLast = now;
+    skipTapX = x;
+    skipTapTimer = window.setTimeout(() => {
+      const usable = Math.max(1, rect.width - 24);
+      const ratio = Math.min(1, Math.max(0, (x - rect.left - 12) / usable));
+      const picked = ratio * duration;
+      const remaining = duration - picked;
+      const win = 300; // 5 分钟
+      let asIntro: boolean;
+      if (duration <= win * 2) asIntro = picked <= duration / 2;
+      else if (picked <= win) asIntro = true;
+      else if (remaining <= win) asIntro = false;
+      else { toast('右键取点：请在开头或结尾 5 分钟内点击'); return; }
+      if (asIntro) {
+        const intro = clampSkip(picked);
+        if (intro <= 0) { toast('该位置为 0 秒，片头无需跳过'); return; }
+        saveSkip(intro, skipState.outro, `第${currentEpisode + 1}集`);
+        if (lastPos < intro) { introApplied = false; applyIntroSkip(); }
+        toast(`片头已设为 ${fmt(intro)}（本资源所有剧集）`);
+      } else {
+        const outro = clampSkip(remaining);
+        if (outro <= 1) { toast('离结尾太近，请点得更靠前'); return; }
+        saveSkip(skipState.intro, outro, `第${currentEpisode + 1}集`);
+        toast(`片尾已设为剩 ${fmt(outro)}（本资源所有剧集）`);
+      }
+    }, 310);
+  });
+
   // 手势对齐上游 player_page.dart：
   //   - 右半屏上下滑动调音量，左半屏上下滑动调亮度（本包无系统亮度插件，仅提示）；
   //   - 单击只切换播放/暂停，取消「点左右半屏快退/快进」（用户要求，改由进度条拖拽）；
@@ -1183,6 +1361,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           toast(`已从其它源续播至 ${fmt(target)}`);
         }
       }
+      // 片头跳过（对齐上游 skip_segments）：起播时若还在片头区间，跳到 intro；只做一次。
+      // 放在跨源续播之后——若已按历史比例续播到片头之后，applyIntroSkip 会因 lastPos 已够而跳过。
+      if (started && !looksLive) applyIntroSkip();
+      // 片尾跳过（对齐上游 shouldSkipOutro）：到点自动跳下一集，只触发一次。
+      if (started && !looksLive && !st.eofReached) fireOutroSkip();
       // 观看统计（对齐上游 ViewingSessionTracker）：仅在真实播放时累计有效观看秒数。
       if (realPlaying && started && !looksLive) {
         viewingActiveMs += 1000;
@@ -1499,6 +1682,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(watchdogTimer);
     clearInterval(dmTimer);
     clearTimeout(clickTimer);
+    clearTimeout(skipTapTimer);
     cancelHold(); // 离开页面时恢复倍速并清掉长按定时器
     // 上报本次有效观看时长（对齐上游 ViewingEvent，用于年度报告）。
     if (viewingActiveMs > 0) ctx.onViewingEvent?.(viewingActiveMs);

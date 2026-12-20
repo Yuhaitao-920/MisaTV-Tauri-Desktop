@@ -26,6 +26,7 @@ import {
   resolveParse,
   resolvePlay,
   resolveLiveUrl,
+  saveSkipSegment,
   driveHint,
   hasDriveAccount,
   promptDriveLogin,
@@ -1723,6 +1724,16 @@ async function renderTab() {
       savedRate: (store.state?.perTitleRates ?? {})[workKey],
       savedSubShift: (store.state?.subtitleShifts ?? {})[workKey],
       bookmarks: (store.state?.bookmarks ?? []).filter((b) => b.workKey === workKey),
+      // 片头片尾跳过（对齐上游 skip_segments.dart）：资源级 key = 源 key|影片 id。
+      skipSegments: store.state?.skipSegments ?? {},
+      skipResourceKey: `${siteKeyOf(currentVod?.source) || currentVod?.source || ''}|${workKey}`,
+      onSaveSkip: (intro: number, outro: number, label: string) => {
+        const resource = `${siteKeyOf(currentVod?.source) || currentVod?.source || ''}|${workKey}`;
+        void saveSkipSegment(resource, label, intro, outro, label).then((next) => {
+          store.state = next;
+          store.emit();
+        }).catch(() => showToast('片头片尾设置保存失败'));
+      },
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
