@@ -941,11 +941,20 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.49-portable.zip` 11,450,813 B，SHA256 `5f6c7bfef991e25963e34e0b90ae51fbf0e101f81ca0333a195ba9f7ee1cdb33`
 - 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。同 SHA 触发两个 run（`50582429586`/`50582429555`），交付取 success 的 `50582429586`。
 
+### 交付校验（v2.50，2026-12-20，第六轮审计：按上游补齐备份导入安全策略）
+- 审计方法（前五轮未用角度）：①AppState 全字段读写闭合核对（前端零引用的 `parses`/`windowSize` 均由 Rust 端消费，正常）；②`recordHistory`/`recordSearch`/`toggleFavorite` 落盘路径与触发时机（每秒记进度、无痕跳过、Rust 写盘后前端 `store.init()` 同步，均正常）；③备份导出/导入往返与内存同步（正常）；④对照上游 1.7.0 `backup_import_policy.dart`/`backup_restore_flow.dart`/`backup_data.dart` 契约。
+- 唯一真缺口 + 修复：`import_backup` 此前只做 serde 反序列化后全量 merge——损坏/类型错误的备份可直接注入 state，且无校验、无预览、无确认。Rust 新增 `validate_backup` 命令，对四类个人数据（收藏/历史/搜索历史/网盘凭据）逐项校验：混合好坏条目整类拒绝、字段缺失保留本地、显式空列表/有条目需确认覆盖，返回脱敏预览（不泄露凭据内容）；前端备份导入对话框改为「校验 → 脱敏预览 → 确认 → 再次校验 → 执行」五步（确认时二次校验防绕过），`import_backup` 保留 serde 类型校验作第二道防线。
+- 本地 `npm run build` 与 `cargo check --offline` 均通过。CI run `50588177094` success（桌面 workflow）；Release v2.50（id `489760993`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.50
+- 全内置 MSI `MisaTV-Tauri-v2.50-full.msi` 181,444,769 B，SHA256 `a432bc3928f5512005b53e3a0d71250b4789a8e45a6ae67ef45106e24ced6cf8`
+- 瘦包 MSI `MisaTV-Tauri-v2.50-thin.msi` 7,008,256 B，SHA256 `8926a9ccc314759c3d836ebdfa91dfe195f38086a16de5a948370268e6d017cc`
+- 便携 ZIP `MisaTV-Tauri-v2.50-portable.zip` 11,491,062 B，SHA256 `2847549d5c37a60948a691854b94c623e664e2fbe43392c506cbd202b0e194a5`
+- 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。说明：本轮 git push 通道 502/超时，改用 GitHub Git Data API 影子提交（本地 commit `5dfffac` / 远端 `be54c1b`+`51d3d1a` SHA 不同但 tree 全等 `000d4a98`）；Android APK failure 是既有问题，与桌面版无关。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.49 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.49`，下载 `MisaTV-Tauri-v2.49-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.49-thin.msi` 或 `MisaTV-Tauri-v2.49-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.50 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.50`，下载 `MisaTV-Tauri-v2.50-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.50-thin.msi` 或 `MisaTV-Tauri-v2.50-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
