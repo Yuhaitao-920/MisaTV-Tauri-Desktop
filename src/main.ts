@@ -66,6 +66,10 @@ import { icons } from './components/icons';
 import { store } from './store';
 import { bindHome, renderHome } from './pages/home';
 import {
+  resolveFilterConfig, filterActive, blocksVod, blocksCategory,
+  type ContentFilterConfig,
+} from './content-filter';
+import {
   bindImmersive, renderImmersiveHome,
   wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
 } from './pages/immersive';
@@ -967,12 +971,28 @@ function hideHomeUpdating(host: HTMLElement) {
   host.querySelector('#home-updating-row')?.remove();
 }
 
+/** 从当前持久化设置构造内容过滤配置（对齐上游 app.contentFilter）。 */
+function currentContentFilter(): ContentFilterConfig {
+  const s = store.state?.settings ?? ({} as AppSettings);
+  return resolveFilterConfig(s.contentFilterEnabled, s.contentFilterKeywords, s.contentFilterPasswordHash);
+}
+
 function paintHome(host: HTMLElement, list: VodList, loading = false, activeSiteName?: string) {
-  listCache = list.list;
+  // 内容过滤：命中屏蔽词的条目与分类从首页剔除（对齐上游 home_page.dart _visibleItems/_visibleClasses）。
+  const cfg = currentContentFilter();
+  let hiddenCount = 0;
+  let filtered = list;
+  if (filterActive(cfg)) {
+    const kept = list.list.filter((v) => !blocksVod(cfg, v));
+    hiddenCount = list.list.length - kept.length;
+    const keptCats = list.categories.filter((c) => !blocksCategory(cfg, c));
+    filtered = { ...list, list: kept, categories: keptCats };
+  }
+  listCache = filtered.list;
   const siteNames = availableSiteNames();
-  rememberHomeCategories(activeSiteKey, list.categories);
-  const categories = currentHomeCategories(list);
-  const displayList: VodList = { ...list, categories };
+  rememberHomeCategories(activeSiteKey, filtered.categories);
+  const categories = currentHomeCategories(filtered);
+  const displayList: VodList = { ...filtered, categories };
 
   if (viewMode === 'immersive') {
     host.innerHTML = renderImmersiveHome(
@@ -998,8 +1018,9 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
     page: list.page,
     pageCount: list.pageCount,
     hasMore: !!list.pageCount && list.page < list.pageCount,
+    hiddenCount,
   });
-  bindHome(host, homeHandlers(host, list));
+  bindHome(host, homeHandlers(host, filtered));
 }
 
 /**
@@ -2033,6 +2054,10 @@ async function renderTab() {
       ), 'search');
       bindSearch(host, {
         openDetail: (vod) => openDetail(vod.id, vod.name, vod),
+        filterVods: (list) => {
+          const cfg = currentContentFilter();
+          return filterActive(cfg) ? list.filter((v) => !blocksVod(cfg, v)) : list;
+        },
         onSearch: async (keyword) => {
           await recordSearch(keyword);
           await store.init();
@@ -2104,6 +2129,16 @@ async function renderTab() {
         onBossKey: async (value) => {
           const s = store.state?.settings ?? ({} as AppSettings);
           await store.patch({ settings: { ...s, bossKey: value } });
+        },
+        onFilterConfig: async (keywords, passwordHash) => {
+          const s = store.state?.settings ?? ({} as AppSettings);
+          await store.patch({ settings: { ...s, contentFilterKeywords: keywords, contentFilterPasswordHash: passwordHash } });
+          void renderTab();
+        },
+        onFilterToggle: async (enabled) => {
+          const s = store.state?.settings ?? ({} as AppSettings);
+          await store.patch({ settings: { ...s, contentFilterEnabled: enabled } });
+          void renderTab();
         },
       });
       break;

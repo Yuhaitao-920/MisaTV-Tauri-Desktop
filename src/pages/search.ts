@@ -51,6 +51,8 @@ export interface SearchHandlers {
   openDetail: (vod: Vod) => void;
   onSearch: (keyword: string) => void;
   onClearHistory: () => void;
+  /** 内容过滤：搜索结果渲染前按屏蔽词剔除（对齐上游 search_page.dart _visibleItems）。 */
+  filterVods?: (list: Vod[]) => Vod[];
 }
 
 /** 结果封面卡（对齐上游 PosterCard：封面 + 角标 + 来源 + 同名多源变体标记）。 */
@@ -125,7 +127,11 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     syncClear();
     results.innerHTML = '<div class="empty"><span class="home-loading__spinner"></span>搜索中…</div>';
     try {
-      const list = await searchVods(keyword);
+      let list = await searchVods(keyword);
+      if (list.length) {
+        // 内容过滤：命中屏蔽词的结果不展示（对齐上游 search_page.dart）。
+        if (handlers.filterVods) list = handlers.filterVods(list);
+      }
       if (list.length) {
         const grouped = new Map<string, Vod[]>();
         for (const v of list) {

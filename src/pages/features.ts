@@ -7,6 +7,10 @@ import {
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
 } from '../api';
 import { icons } from '../components/icons';
+import {
+  DEFAULT_FILTER_KEYWORDS, FILTER_PASSWORD_MIN_LENGTH, normalizeFilterKeywords,
+  hashFilterPassword, verifyFilterPassword,
+} from '../content-filter';
 
 export interface FeatureHandlers {
   onSettings?: (key: keyof AppSettings, value: boolean) => void;
@@ -15,6 +19,13 @@ export interface FeatureHandlers {
   onOpenUrl?: (url: string, title: string) => void;
   /** 老板键注册成功后回传归一化值，由调用方同步进持久化设置。 */
   onBossKey?: (value: string) => void;
+  /** 内容过滤屏蔽词 / 密码摘要一次性落盘（对齐上游 contentFilter 保存）。 */
+  onFilterConfig?: (keywords: string[], passwordHash: string) => void;
+  /**
+   * 内容过滤开关切换；返回 false 表示取消（如关闭时密码验证失败）。
+   * 由调用方负责落盘 contentFilterEnabled。
+   */
+  onFilterToggle?: (enabled: boolean) => boolean | void | Promise<boolean | void>;
 }
 
 /** 对齐上游 kBossKeyShortcuts：默认未设置，不替用户占用任何全局组合键。 */
@@ -175,6 +186,15 @@ function dialog(title: string, body: string): HTMLDivElement {
   document.body.appendChild(el);
   el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
   return el;
+}
+
+/** 局部轻量提示（复用全局 .toast 样式，避免依赖 main.ts）。 */
+function showToast(message: string) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 2600);
 }
 
 /** 对齐上游 driveProviderNames 的顺序与文案（截图里露出前 7 行，下面还有滚动区）。 */
@@ -787,26 +807,46 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'syncplay':
         case 'syncplay-join': void syncplayDialog(); break;
         case 'device-name': void deviceNameDialog(); break;
-        case 'filter-words': void filterWordsDialog(); break;
+        case 'filter-words': void filterWordsDialog(handlers); break;
         case 'boss-key': void bossKeyDialog(handlers); break;
       }
     });
   });
 
   // 与上游一致：状态标签随开关实时更新
-  const syncSwitch = (key: string, stateId: string) => {
+  const syncSwitch = (key: string, stateId: string, beforeToggle?: (next: boolean) => Promise<boolean>) => {
     const row = root.querySelector<HTMLElement>(`[data-setting="${key}"]`);
-    row?.addEventListener('click', () => {
+    row?.addEventListener('click', async () => {
       const sw = row.querySelector<HTMLElement>('.switch');
       const on = !sw?.classList.contains('is-on');
+      // 关闭内容过滤时若设了密码，先验证（对齐上游 content filter 关闭密码）。
+      if (beforeToggle && !(await beforeToggle(on))) return;
       sw?.classList.toggle('is-on', on);
       const state = root.querySelector<HTMLElement>(stateId);
       if (state) { state.textContent = on ? '已开启' : '已关闭'; state.classList.toggle('is-on', on); }
-      handlers.onSetting?.(key as keyof AppSettings, on);
+      if (key === 'contentFilterEnabled' && handlers.onFilterToggle) {
+        const accepted = await handlers.onFilterToggle(on);
+        if (accepted === false) {
+          sw?.classList.toggle('is-on', !on);
+          if (state) { state.textContent = on ? '已关闭' : '已开启'; state.classList.toggle('is-on', !on); }
+          return;
+        }
+      } else {
+        handlers.onSetting?.(key as keyof AppSettings, on);
+      }
     });
   };
   syncSwitch('flowReceiveEnabled', '#feat-flow-state');
-  syncSwitch('contentFilterEnabled', '#feat-filter-state');
+  syncSwitch('contentFilterEnabled', '#feat-filter-state', async (next) => {
+    if (next) return true; // 开启不需要密码
+    const cfg = handlers.settings ?? defaultSettings;
+    const hash = (cfg as unknown as Record<string, unknown>).contentFilterPasswordHash as string || '';
+    if (!hash) return true;
+    const pwd = window.prompt('关闭内容过滤需要输入密码：');
+    if (pwd == null) return false;
+    if (!(await verifyFilterPassword(pwd, hash))) { showToast('密码错误，过滤保持开启'); return false; }
+    return true;
+  });
   syncSwitch('incognito', '#feat-incognito-state');
 }
 
@@ -824,7 +864,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     case 'syncplay':
     case 'syncplay-join': void syncplayDialog(); break;
     case 'device-name': deviceNameDialog(); break;
-    case 'filter-words': filterWordsDialog(); break;
+    case 'filter-words': void filterWordsDialog(handlers); break;
     case 'boss-key': void bossKeyDialog(handlers); break;
     default: break;
   }
@@ -840,12 +880,80 @@ function deviceNameDialog() {
   el.querySelector('[data-save]')?.addEventListener('click', () => el.remove());
 }
 
-function filterWordsDialog() {
-  const el = dialog('屏蔽词', `
-    <p>每行一个关键词；命中后内容不会出现在首页与搜索结果。修改实时保存在本机。</p>
-    <textarea id="fw-words" class="dialog-input" rows="8" placeholder="例如：广告\n试看"></textarea>
-    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-save>保存</button></div>
+async function filterWordsDialog(handlers: FeatureHandlers = {}) {
+  const s = handlers.settings ?? defaultSettings;
+  const rawKw = (s as unknown as Record<string, unknown>).contentFilterKeywords;
+  // null/undefined = 从未写过 → 用默认词；显式数组（含空）→ 用用户自定义。
+  const keywords: string[] = Array.isArray(rawKw)
+    ? [...rawKw]
+    : normalizeFilterKeywords(DEFAULT_FILTER_KEYWORDS);
+  const passwordHash = (s as unknown as Record<string, unknown>).contentFilterPasswordHash as string || '';
+  const hasPassword = !!passwordHash;
+
+  const el = dialog('内容过滤 · 屏蔽词', `
+    <p>每行一个关键词，也可用逗号 / 顿号 / 分号分隔；命中后内容不会出现在首页、分类、搜索与详情。修改保存在本机。</p>
+    <textarea id="fw-words" class="dialog-input" rows="8" placeholder="每行一个，例如：广告\n试看">${esc(keywords.join('\n'))}</textarea>
+    <div class="fw-toolbar">
+      <button class="btn-ghost" id="fw-reset" type="button">恢复默认词</button>
+      <span class="fw-hint" id="fw-status">${keywords.length} 个关键词</span>
+    </div>
+    <div class="fw-divider"></div>
+    <div class="fw-password">
+      <div class="setting-item__label">关闭密码<small>${hasPassword ? '已设置：关闭过滤前需输入密码' : '未设置：任何人都能关闭过滤'}</small></div>
+      <div class="fw-password__controls">
+        <input id="fw-pwd" class="dialog-input" type="password" maxlength="64" placeholder="${hasPassword ? '输入当前密码以清除' : `至少 ${FILTER_PASSWORD_MIN_LENGTH} 位`}" />
+        <button class="btn-ghost" id="fw-pwd-clear" type="button">${hasPassword ? '清除密码' : '设置密码'}</button>
+      </div>
+    </div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" id="fw-save" type="button">保存</button></div>
   `);
+
+  const wordsBox = el.querySelector<HTMLTextAreaElement>('#fw-words')!;
+  const statusEl = el.querySelector<HTMLElement>('#fw-status')!;
+  const pwdInput = el.querySelector<HTMLInputElement>('#fw-pwd')!;
+  let currentHash = passwordHash;
+
+  const countWords = () => {
+    const n = normalizeFilterKeywords(wordsBox.value.split('\n')).length;
+    statusEl.textContent = `${n} 个关键词`;
+  };
+  wordsBox.addEventListener('input', countWords);
+
+  el.querySelector('#fw-reset')?.addEventListener('click', () => {
+    wordsBox.value = DEFAULT_FILTER_KEYWORDS.join('\n');
+    countWords();
+  });
+
+  el.querySelector('#fw-pwd-clear')?.addEventListener('click', async () => {
+    const pwd = pwdInput.value.trim();
+    if (!pwd) { showToast('请先输入密码'); return; }
+    if (currentHash) {
+      // 已设密码：验证当前密码后才能清除。
+      if (!(await verifyFilterPassword(pwd, currentHash))) {
+        showToast('密码错误，无法清除');
+        return;
+      }
+      currentHash = '';
+      showToast('已清除关闭密码，记得点保存');
+    } else {
+      // 未设密码：校验长度后生成带盐摘要。
+      if (pwd.length < FILTER_PASSWORD_MIN_LENGTH) {
+        showToast(`密码至少 ${FILTER_PASSWORD_MIN_LENGTH} 位`);
+        return;
+      }
+      currentHash = await hashFilterPassword(pwd);
+      showToast('已设置关闭密码，记得点保存');
+    }
+    pwdInput.value = '';
+    const label = el.querySelector<HTMLElement>('.fw-password .setting-item__label small');
+    if (label) label.textContent = currentHash ? '已设置：关闭过滤前需输入密码' : '未设置：任何人都能关闭过滤';
+  });
+
   el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
-  el.querySelector('[data-save]')?.addEventListener('click', () => el.remove());
+  el.querySelector('#fw-save')?.addEventListener('click', () => {
+    const words = normalizeFilterKeywords(wordsBox.value.split('\n'));
+    handlers.onFilterConfig?.(words, currentHash);
+    showToast('内容过滤设置已保存');
+    el.remove();
+  });
 }

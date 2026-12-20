@@ -751,6 +751,14 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .dialog h2 { font-family: var(--font-title); font-size: 18px; margin: 0 0 14px; }
 .dialog p { font-size: 12px; color: var(--text-dim); line-height: 1.7; margin: 0 0 10px; }
 .dialog__actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+/* 内容过滤 · 屏蔽词对话框（对齐上游 content_filter 设置） */
+.fw-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
+.fw-hint { font-size: 11px; color: var(--text-faint); }
+.fw-divider { height: 1px; background: var(--divider); margin: 16px 0; }
+.fw-password .setting-item__label { display: block; margin-bottom: 8px; }
+.fw-password .setting-item__label small { display: block; color: var(--text-dim); font-weight: 400; margin-top: 2px; }
+.fw-password__controls { display: flex; gap: 8px; align-items: center; }
+.fw-password__controls .dialog-input { flex: 1 1 auto; min-width: 0; }
 /* 备份导入校验预览（对齐上游 backup_restore_flow 脱敏确认面板） */
 .restore-preview { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--divider); border-radius: 12px; background: var(--card-2); font-size: 12px; line-height: 1.9; color: var(--text-dim); }
 .restore-preview[hidden] { display: none; }

@@ -70,6 +70,10 @@ export interface AppSettings {
   flowReceiveEnabled?: boolean;
   /** 功能页：内容过滤开关（对齐上游 contentFilter.enabled） */
   contentFilterEnabled?: boolean;
+  /** 内容过滤屏蔽词（对齐上游 contentFilter.keywords）：null = 沿用默认词，[] = 不过滤任何内容 */
+  contentFilterKeywords?: string[] | null;
+  /** 内容过滤关闭密码摘要 `salt:sha256`（对齐上游 contentFilter.passwordHash）；空串 = 未设置 */
+  contentFilterPasswordHash?: string;
   /** 无痕模式：播放不写观看历史/断点（对齐上游 playerSettings.incognito） */
   incognito?: boolean;
   /** 老板键：空串表示未设置，不占用全局热键 */
@@ -377,6 +381,8 @@ export const defaultSettings: AppSettings = {
   homeColumns: 0,
   flowReceiveEnabled: false,
   contentFilterEnabled: true,
+  contentFilterKeywords: null,
+  contentFilterPasswordHash: '',
   incognito: false,
   bossKey: '',
   accentIndex: 0,

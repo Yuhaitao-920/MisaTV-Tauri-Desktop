@@ -340,6 +340,12 @@ pub struct AppSettings {
     /// 功能页：内容过滤开关（对齐上游 contentFilter.enabled）
     #[serde(default = "default_true")]
     pub content_filter_enabled: bool,
+    /// 内容过滤屏蔽词（对齐上游 contentFilter.keywords）。None = 从未写过，沿用默认词；Some([]) = 显式清空、不过滤任何内容。
+    #[serde(default)]
+    pub content_filter_keywords: Option<Vec<String>>,
+    /// 内容过滤关闭密码摘要 `salt:sha256`（对齐上游 contentFilter.passwordHash）；空串 = 未设置。
+    #[serde(default)]
+    pub content_filter_password_hash: String,
     /// 无痕模式：播放不写入观看历史/断点（对齐上游 playerSettings.incognito）
     #[serde(default)]
     pub incognito: bool,
@@ -673,6 +679,8 @@ impl Default for AppSettings {
             home_columns: 3,
             flow_receive_enabled: false,
             content_filter_enabled: true,
+            content_filter_keywords: None,
+            content_filter_password_hash: String::new(),
             incognito: false,
             boss_key: String::new(),
             accent_index: 0,
