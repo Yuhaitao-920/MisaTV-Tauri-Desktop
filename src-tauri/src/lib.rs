@@ -169,6 +169,14 @@ pub fn run() {
             commands::download_local_ip,
             commands::download_open_dir,
             commands::prefetch_url,
+            commands::tv_assist_start,
+            commands::tv_assist_stop,
+            commands::tv_assist_refresh,
+            commands::tv_assist_state,
+            commands::tv_assist_pending,
+            commands::tv_assist_approve,
+            commands::tv_assist_reject,
+            commands::tv_assist_action_result,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

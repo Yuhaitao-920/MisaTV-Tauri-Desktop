@@ -1915,3 +1915,53 @@ pub async fn prefetch_url(
         Err(e) => Err(e.to_string()),
     }
 }
+
+// ---------- 手机协助（对齐上游 tv_assist_service_io）：局域网配对 + 会话 + 动作桥 ----------
+#[tauri::command]
+pub fn tv_assist_start(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+) -> Result<services::tv_assist::SessionState, String> {
+    services::tv_assist::start(app, &store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_stop(store: State<'_, StateStore>) -> services::tv_assist::SessionState {
+    services::tv_assist::stop(&store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_refresh(store: State<'_, StateStore>) -> services::tv_assist::SessionState {
+    services::tv_assist::refresh(&store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_state(store: State<'_, StateStore>) -> services::tv_assist::SessionState {
+    services::tv_assist::state(&store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_pending() -> Vec<services::tv_assist::PairRequest> {
+    services::tv_assist::pending_requests()
+}
+
+#[tauri::command]
+pub fn tv_assist_approve(
+    request_id: String,
+    store: State<'_, StateStore>,
+) -> (services::tv_assist::SessionState, Option<String>) {
+    services::tv_assist::approve(&request_id, &store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_reject(
+    request_id: String,
+    store: State<'_, StateStore>,
+) -> services::tv_assist::SessionState {
+    services::tv_assist::reject(&request_id, &store.snapshot())
+}
+
+#[tauri::command]
+pub fn tv_assist_action_result(request_id: String, result: serde_json::Value) {
+    services::tv_assist::action_result(request_id, result);
+}

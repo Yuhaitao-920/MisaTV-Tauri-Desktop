@@ -42,6 +42,10 @@ import {
   windowSaveSize,
   windowGetSize,
   clearPlayCache,
+  searchVods,
+  epgFetch,
+  tvAssistActionResult,
+  type TvAssistAction,
   downloadStart,
   downloadPause,
   downloadResume,
@@ -2950,3 +2954,129 @@ try {
 } catch { /* 老 WebView 不支持 addEventListener 时忽略 */ }
 void bindRuntimeDownloadProgress();
 void bindVideoDownloadProgress();
+void bindTvAssistActions();
+
+/* ============================================================
+ * 手机协助动作桥（对齐上游 tv_assist_action_router / phone 提交动作）
+ * Rust HTTP 服务收到手机动作后 emit `tv-assist-action`，这里执行真实业务，
+ * 再用 tvAssistActionResult 回传，唤醒等待中的 HTTP 请求。
+ * ============================================================ */
+function assistReply(requestId: string, ok: boolean, message: string, extra: Record<string, unknown> = {}, reason = 'internal') {
+  const payload: Record<string, unknown> = {
+    ok, result: ok ? 'executed' : 'rejected', message,
+    ...(ok ? {} : { reason }),
+    ...extra,
+  };
+  void tvAssistActionResult(requestId, payload).catch(() => {});
+}
+
+/** 地址类动作需本机确认后才生效（对齐上游 localConfirm 语义）。 */
+function assistConfirm(title: string, desc: string, onYes: () => void) {
+  renderConfirmDialog(title, desc, onYes);
+}
+
+async function handleTvAssistAction(cmd: TvAssistAction) {
+  const { requestId, action } = cmd;
+  const p = cmd.params || {};
+  const str = (k: string) => (typeof p[k] === 'string' ? (p[k] as string).trim() : '');
+  try {
+    switch (action) {
+      case 'search': {
+        const q = str('query');
+        if (!q) return assistReply(requestId, false, '搜索词为空', {}, 'invalidParams');
+        const list = await searchVods(q);
+        const results = list.slice(0, 30).map((v) => ({ name: v.name, url: v.id, source: v.source }));
+        return assistReply(requestId, true, results.length ? `找到 ${results.length} 条` : '没有结果', { results });
+      }
+      case 'submitImport': {
+        const url = str('url');
+        if (!/^https?:\/\//i.test(url)) return assistReply(requestId, false, '订阅地址无效', {}, 'invalidParams');
+        return assistConfirm('手机协助 · 导入订阅', `手机提交订阅地址：<br/><code>${escapeHtml(url).slice(0, 200)}</code><br/>确认导入到本机？`, () => {
+          void importSubscription(url).then((n) => assistReply(requestId, true, `已导入 ${n} 个站点`))
+            .catch((e) => assistReply(requestId, false, String(e), {}, 'internal'));
+        });
+      }
+      case 'pushPlayback': {
+        const url = str('url');
+        if (!url) return assistReply(requestId, false, '播放地址为空', {}, 'invalidParams');
+        const title = str('title') || '手机推送';
+        return assistConfirm('手机协助 · 推送播放', `手机推送：<b>${escapeHtml(title)}</b><br/>确认在本机播放？`, () => {
+          void doEnterPlayer(title, url).then(() => assistReply(requestId, true, '已开始播放'));
+        });
+      }
+      case 'submitLive': {
+        const url = str('url');
+        if (!/^https?:\/\//i.test(url)) return assistReply(requestId, false, '直播源地址无效', {}, 'invalidParams');
+        return assistConfirm('手机协助 · 提交直播源', `手机提交直播源：<code>${escapeHtml(url).slice(0, 200)}</code><br/>确认添加到本机？`, () => {
+          void importLive(url).then((n) => assistReply(requestId, true, `已添加 ${n} 个频道`))
+            .catch((e) => assistReply(requestId, false, String(e), {}, 'internal'));
+        });
+      }
+      case 'submitEpg': {
+        const url = str('url');
+        if (!/^https?:\/\//i.test(url)) return assistReply(requestId, false, 'EPG 地址无效', {}, 'invalidParams');
+        return assistConfirm('手机协助 · 提交 EPG', `手机提交节目单：<code>${escapeHtml(url).slice(0, 200)}</code><br/>确认获取预览？`, () => {
+          void epgFetch(url).then((list) => assistReply(requestId, true, `已获取 ${list.length} 条节目`))
+            .catch((e) => assistReply(requestId, false, String(e), {}, 'internal'));
+        });
+      }
+      case 'submitSubtitle': {
+        const url = str('url');
+        const name = str('name') || '手机字幕';
+        if (!url) return assistReply(requestId, false, '字幕地址为空', {}, 'invalidParams');
+        if (overlay !== 'player') return assistReply(requestId, false, '电视当前没有正在播放的视频', {}, 'noPlayer');
+        try { await mpv.addSubtitle(url, name); return assistReply(requestId, true, '字幕已加载'); }
+        catch (e) { return assistReply(requestId, false, String(e), {}, 'targetUnavailable'); }
+      }
+      case 'pause':
+      case 'resume': {
+        if (overlay !== 'player') return assistReply(requestId, false, '电视当前没有正在播放的视频', {}, 'noPlayer');
+        try {
+          if (action === 'pause') await mpv.pause(); else await mpv.play();
+          return assistReply(requestId, true, action === 'pause' ? '已暂停' : '已继续');
+        } catch (e) { return assistReply(requestId, false, String(e), {}, 'internal'); }
+      }
+      case 'volumeUp':
+      case 'volumeDown': {
+        if (overlay !== 'player') return assistReply(requestId, false, '电视当前没有正在播放的视频', {}, 'noPlayer');
+        try {
+          const st = await mpv.getState();
+          const cur = Math.round(Number((st as { volume?: number }).volume ?? 100));
+          const next = Math.max(0, Math.min(100, cur + (action === 'volumeUp' ? 5 : -5)));
+          await mpv.setVolume(next);
+          return assistReply(requestId, true, `音量 ${next}`, { volume: next });
+        } catch (e) { return assistReply(requestId, false, String(e), {}, 'internal'); }
+      }
+      case 'nextEpisode':
+      case 'previousEpisode': {
+        if (!currentEpisodes.length) return assistReply(requestId, false, '当前没有剧集列表', {}, 'noPlayer');
+        const idx = currentEpisodes.findIndex((e) => e.url === currentPlayUrl);
+        const target = idx < 0 ? 0 : Math.max(0, Math.min(currentEpisodes.length - 1, idx + (action === 'nextEpisode' ? 1 : -1)));
+        playEpisode(target);
+        return assistReply(requestId, true, `已切换到第 ${target + 1} 集`, { episode: target + 1 });
+      }
+      case 'direction':
+      case 'confirm':
+      case 'back': {
+        // 映射到播放器方向键 / 确认 / 返回；仅在播放器页有效。
+        if (overlay !== 'player') {
+          if (action === 'back') { goBack(); return assistReply(requestId, true, '已返回'); }
+          return assistReply(requestId, false, '电视当前页面不接受遥控操作', {}, 'targetUnavailable');
+        }
+        const keyMap: Record<string, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
+        const key = action === 'direction' ? (keyMap[str('direction')] || '') : (action === 'confirm' ? 'Enter' : 'Escape');
+        if (!key) return assistReply(requestId, false, '方向无效', {}, 'invalidParams');
+        window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+        return assistReply(requestId, true, '已发送');
+      }
+      default:
+        return assistReply(requestId, false, '电视不支持这个操作', {}, 'unknownAction');
+    }
+  } catch (e) {
+    return assistReply(requestId, false, String(e), {}, 'internal');
+  }
+}
+
+async function bindTvAssistActions() {
+  await listen<TvAssistAction>('tv-assist-action', (e) => { void handleTvAssistAction(e.payload); });
+}

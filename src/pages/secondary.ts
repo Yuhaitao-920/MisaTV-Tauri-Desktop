@@ -19,6 +19,8 @@ import {
   syncList, syncCreate, syncJoin, syncCommand, epgFetch,
   downloadPause, downloadResume, downloadCancel, downloadRemove, downloadLocalIp, downloadOpenDir,
   type SyncRoom,
+  tvAssistStart, tvAssistStop, tvAssistRefresh, tvAssistState, tvAssistPending,
+  tvAssistApprove, tvAssistReject, type TvAssistState, type TvAssistPairRequest,
 } from '../api';
 import { escapeHtml } from './home';
 import { store } from '../store';
@@ -648,25 +650,125 @@ export function renderSync(state: AppState | null): string {
           · 只传「播放地址 + 片名/集数」，不传订阅与账号凭据。<br/>
           · 接收方播完退出后，若已配置 WebDAV 同步，会自动同步一次观看历史。</p>
         </div>
-        <div class="sub-card">
+        <div class="sub-card" id="tv-assist-card">
           <div class="sub-card__head">${icons.devices} 手机协助（对齐上游 tv_assist）</div>
-          <p class="sub-hint">让手机与本机连到同一可信局域网，用手机浏览器辅助搜索、选片与遥控，少用键鼠输入。</p>
-          <div class="sub-field"><label>本机地址</label><code id="tv-assist-addr">${escapeHtml(tvAssistAddress())}</code></div>
-          <div class="sub-field"><label>配对码</label><code id="tv-assist-token">${escapeHtml(s.lanToken || '未生成')}</code></div>
+          <p class="sub-hint">让手机与本机连到同一可信局域网，用手机浏览器辅助搜索、选片与遥控，少用键鼠输入。服务需手动开启，用完可随时停止。</p>
           <div class="sub-actions">
-            <button class="btn-ghost" data-tv-assist-token>${icons.refresh} ${s.lanToken ? '重置配对码' : '生成配对码'}</button>
-            <button class="btn-ghost" data-tv-assist-help>${icons.info} 连接说明</button>
+            <button class="btn-primary" data-tv-assist-toggle id="tv-assist-toggle">${icons.play} 开启手机协助</button>
+            <button class="btn-ghost" data-tv-assist-refresh id="tv-assist-refresh" style="display:none">${icons.refresh} 刷新配对码</button>
           </div>
-          <p class="sub-hint" id="tv-assist-help" style="display:none">1. 手机连同一个局域网；2. 在手机浏览器打开上方本机地址（端口 9978）；3. 输入配对码建立会话；4. 之后可在手机上搜索、选片、提交播放地址，本机确认后生效；5. 用完可随时结束会话。<br/>注：桌面端不提供电视红外遥控，会话内操作需在本机确认。</p>
+          <div id="tv-assist-session" class="tv-assist-session" style="display:none">
+            <div class="sub-field"><label>手机访问地址</label><code id="tv-assist-addr">${escapeHtml(tvAssistAddress())}</code></div>
+            <div class="sub-field"><label>配对短码</label><code class="tv-assist-code" id="tv-assist-code">——</code></div>
+            <div class="sub-field"><label>会话状态</label><span id="tv-assist-phase">未开启</span></div>
+            <div class="sub-field"><label>已连接设备</label><span id="tv-assist-device">无</span></div>
+            <p class="sub-hint" id="tv-assist-last">尚无动作记录。</p>
+          </div>
+          <p class="sub-hint" id="tv-assist-help">1. 点「开启手机协助」；2. 手机连同一局域网，浏览器打开上方地址（端口 19880）；3. 输入 6 位短码，在本机核对确认码后点「批准」；4. 之后可在手机上搜索、选片、遥控，提交地址类操作需本机确认；5. 用完点「结束会话」。<br/>注：仅在可信局域网使用，会话 30 分钟或空闲 10 分钟自动失效。</p>
         </div>
       </div>
     </div>`;
 }
 
-/** 获取本机局域网地址（供手机协助面板展示）。 */
+/** 获取本机局域网地址（供手机协助面板展示，对齐上游 19880 端口）。 */
 function tvAssistAddress(): string {
   // 浏览器预览态无网络接口信息；桌面端给出提示，实际连接以本机 IP:端口为准。
-  return 'http://<本机局域网IP>:9978';
+  return 'http://<本机局域网IP>:19880/assist/';
+}
+
+/** 手机协助会话管理（对齐上游 tv_assist_page / tv_assist_panel）。 */
+function bindTvAssist(root: HTMLElement) {
+  const toggleBtn = root.querySelector<HTMLButtonElement>('#tv-assist-toggle');
+  const refreshBtn = root.querySelector<HTMLButtonElement>('#tv-assist-refresh');
+  const sessionBox = root.querySelector<HTMLElement>('#tv-assist-session');
+  const phaseEl = root.querySelector<HTMLElement>('#tv-assist-phase');
+  const deviceEl = root.querySelector<HTMLElement>('#tv-assist-device');
+  const codeEl = root.querySelector<HTMLElement>('#tv-assist-code');
+  const lastEl = root.querySelector<HTMLElement>('#tv-assist-last');
+  if (!toggleBtn || !sessionBox || !phaseEl || !deviceEl || !codeEl) return;
+
+  let running = false;
+  let pollTimer = 0;
+  let confirmShown = '';
+
+  const phaseText = (s: TvAssistState): string => {
+    switch (s.phase) {
+      case 'waitingScan': return `等待手机扫码 · 剩余 ${Math.ceil((s.remainingMs ?? 0) / 1000)}s`;
+      case 'waitingConfirm': return '等待本机确认配对';
+      case 'connected': return `已连接 · 剩余 ${Math.ceil((s.remainingMs ?? 0) / 60000)} 分钟`;
+      case 'ended': return '已结束';
+      case 'expired': return '已过期';
+      default: return '未开启';
+    }
+  };
+
+  const paint = (s: TvAssistState) => {
+    running = s.phase !== 'off';
+    phaseEl.textContent = phaseText(s);
+    deviceEl.textContent = s.phoneLabel || '无';
+    codeEl.textContent = s.shortCode || '——';
+    sessionBox.style.display = running ? '' : 'none';
+    if (refreshBtn) refreshBtn.style.display = running ? '' : 'none';
+    toggleBtn.innerHTML = running ? `${icons.power} 结束会话` : `${icons.play} 开启手机协助`;
+    toggleBtn.className = running ? 'btn-ghost' : 'btn-primary';
+  };
+
+  const showPending = async () => {
+    const list = await tvAssistPending().catch(() => [] as TvAssistPairRequest[]);
+    const p = list[0];
+    if (!p || confirmShown === p.requestId) return;
+    confirmShown = p.requestId;
+    const mask = document.createElement('div');
+    mask.className = 'dlg-mask';
+    mask.innerHTML = `<div class="dlg-card">
+      <div class="dlg-title">手机协助配对请求</div>
+      <p class="sub-hint">有设备请求连接本机（${escapeHtml(p.addressHint)}）。请核对手机端显示的确认码与下方一致后批准：</p>
+      <div class="tv-assist-verify">${escapeHtml(p.verifyCode)}</div>
+      <p class="sub-hint">设备：${escapeHtml(p.phoneLabel)}${p.switchRequest ? ' · 更换手机请求' : ''}</p>
+      <div class="dlg-actions">
+        <button class="btn-tonal" data-na-reject>拒绝</button>
+        <button class="btn-primary" data-na-approve>批准连接</button>
+      </div>
+    </div>`;
+    document.body.appendChild(mask);
+    const close = () => { mask.remove(); };
+    mask.querySelector('[data-na-approve]')?.addEventListener('click', async () => {
+      const { state } = await tvAssistApprove(p.requestId);
+      paint(state); close();
+    });
+    mask.querySelector('[data-na-reject]')?.addEventListener('click', async () => {
+      const state = await tvAssistReject(p.requestId);
+      paint(state); close();
+    });
+  };
+
+  toggleBtn.addEventListener('click', async () => {
+    if (running) {
+      paint(await tvAssistStop());
+      window.clearInterval(pollTimer);
+    } else {
+      paint(await tvAssistStart());
+      window.clearInterval(pollTimer);
+      pollTimer = window.setInterval(() => {
+        void tvAssistState().then(paint).catch(() => {});
+        void showPending().catch(() => {});
+      }, 1500);
+    }
+  });
+
+  refreshBtn?.addEventListener('click', async () => paint(await tvAssistRefresh()));
+
+  // 立即拉取当前状态（例如从二级页返回时恢复面板）。
+  void tvAssistState().then((s) => {
+    paint(s);
+    if (running) {
+      window.clearInterval(pollTimer);
+      pollTimer = window.setInterval(() => {
+        void tvAssistState().then(paint).catch(() => {});
+        void showPending().catch(() => {});
+      }, 1500);
+    }
+  }).catch(() => {});
 }
 
 export function bindSync(root: HTMLElement, onBack: () => void) {
@@ -677,25 +779,10 @@ export function bindSync(root: HTMLElement, onBack: () => void) {
   // 手机协助：异步填充本机真实局域网地址（render 是同步的，无法直接 await）。
   void downloadLocalIp().then((ip) => {
     const addr = root.querySelector<HTMLElement>('#tv-assist-addr');
-    if (addr) addr.textContent = `http://${ip}:9978`;
+    if (addr) addr.textContent = `http://${ip}:19880/assist/`;
   }).catch(() => { /* 预览态无网络接口，保留占位提示 */ });
 
-  // 配对码：6 位大写字母数字，持久化到 syncSettings.lanToken。
-  root.querySelector('[data-tv-assist-token]')?.addEventListener('click', async () => {
-    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let code = '';
-    for (let i = 0; i < 6; i++) code += alphabet[Math.floor(Math.random() * alphabet.length)];
-    await patch({ lanToken: code });
-    const el = root.querySelector<HTMLElement>('#tv-assist-token');
-    if (el) el.textContent = code;
-    const btn = root.querySelector<HTMLElement>('[data-tv-assist-token]');
-    if (btn) btn.innerHTML = `${icons.refresh} 重置配对码`;
-  });
-
-  root.querySelector('[data-tv-assist-help]')?.addEventListener('click', () => {
-    const el = root.querySelector<HTMLElement>('#tv-assist-help');
-    if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
-  });
+  bindTvAssist(root);
 
   root.querySelector('[data-sync-device]')?.addEventListener('click', async () => {
     await patch({ deviceName: root.querySelector<HTMLInputElement>('#sync-device')?.value.trim() ?? '' });

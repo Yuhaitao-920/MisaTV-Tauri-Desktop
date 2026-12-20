@@ -1810,3 +1810,10 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .ua-policy__rule-text small { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice-item.is-static { cursor: default; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .choice-item.is-static small { color: var(--text-faint); word-break: break-all; }
+
+/* ============================================================
+ * 手机协助（对齐上游 tv_assist：会话面板 + 配对确认码）
+ * ============================================================ */
+.tv-assist-session { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.tv-assist-code { font-size: 28px; font-weight: 800; letter-spacing: 10px; color: var(--accent); font-variant-numeric: tabular-nums; padding: 4px 0; }
+.tv-assist-verify { font-size: 34px; font-weight: 800; letter-spacing: 12px; text-align: center; color: var(--accent); margin: 14px 0; font-variant-numeric: tabular-nums; }

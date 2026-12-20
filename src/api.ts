@@ -1745,3 +1745,72 @@ export async function downloadOpenDir(): Promise<void> {
 export async function prefetchUrl(url: string, headers?: Record<string, string>): Promise<boolean> {
   return invoke<boolean>('prefetch_url', { url, headers: headers ?? {} });
 }
+
+/* ============================================================
+ * 手机协助（对齐上游 tv_assist_service_io，协议版本 2）
+ * ============================================================ */
+export interface TvAssistState {
+  phase: 'off' | 'waitingScan' | 'waitingConfirm' | 'connected' | 'ended' | 'expired';
+  sessionId?: string;
+  memberId?: string;
+  tvName: string;
+  shortCode?: string;
+  pairingUrl?: string;
+  phoneLabel?: string;
+  createdAtMs?: number;
+  expiresAtMs?: number;
+  remainingMs?: number;
+  canControl?: boolean;
+  awaitingConfirm?: boolean;
+  message: string;
+  hasSubscription?: boolean;
+  verifyCode?: string;
+}
+export interface TvAssistPairRequest {
+  requestId: string;
+  phoneLabel: string;
+  verifyCode: string;
+  addressHint: string;
+  requestedAtMs: number;
+  switchRequest: boolean;
+}
+export interface TvAssistAction {
+  requestId: string;
+  action: string;
+  params: Record<string, unknown>;
+  sessionId?: string;
+}
+
+/** 启动手机协助服务（生成配对短码并监听局域网 19880 端口）。 */
+export async function tvAssistStart(): Promise<TvAssistState> {
+  return invoke<TvAssistState>('tv_assist_start');
+}
+/** 停止服务、作废旧会话与配对码。 */
+export async function tvAssistStop(): Promise<TvAssistState> {
+  return invoke<TvAssistState>('tv_assist_stop');
+}
+/** 刷新配对码（连接中生成换机入口）。 */
+export async function tvAssistRefresh(): Promise<TvAssistState> {
+  return invoke<TvAssistState>('tv_assist_refresh');
+}
+/** 查询会话状态。 */
+export async function tvAssistState(): Promise<TvAssistState> {
+  return invoke<TvAssistState>('tv_assist_state');
+}
+/** 待电视确认的配对申请（最多一条）。 */
+export async function tvAssistPending(): Promise<TvAssistPairRequest[]> {
+  return invoke<TvAssistPairRequest[]>('tv_assist_pending');
+}
+/** 批准配对申请，返回会话状态和首条会话令牌。 */
+export async function tvAssistApprove(requestId: string): Promise<{ state: TvAssistState; token: string | null }> {
+  const [state, token] = await invoke<[TvAssistState, string | null]>('tv_assist_approve', { requestId });
+  return { state, token };
+}
+/** 拒绝配对申请。 */
+export async function tvAssistReject(requestId: string): Promise<TvAssistState> {
+  return invoke<TvAssistState>('tv_assist_reject', { requestId });
+}
+/** 前端完成一个手机动作后回传结果，唤醒等待中的 HTTP 请求。 */
+export async function tvAssistActionResult(requestId: string, result: Record<string, unknown>): Promise<void> {
+  return invoke<void>('tv_assist_action_result', { requestId, result });
+}
