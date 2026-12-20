@@ -93,7 +93,7 @@ pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConf
     if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         let _ = win.show();
         let _ = win.set_focus();
-        let _ = win.navigate(&login_url);
+        let _ = win.navigate(login_url.clone());
         return Ok(cfg);
     }
     WebviewWindowBuilder::new(app, LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url))
