@@ -891,7 +891,11 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 
 - 静态审计方法：①扫描 `src/`、`src-tauri/` 的 TODO / 占位 / Toast-only 文案；②逐项比对 `AppSettings` 字段在非设置页的引用，找出「只有 UI 没有行为」的开关；③比对 `data-action` 与处理分支。
 - 本次补齐：站点体检改为直接打开审计弹窗；审计报告复制/导出走真实对话框与新增 Rust `export_report`（带文件名清洗、下载/文档/应用数据目录回退）；订阅历史记录刷新时间、地址与条数（本机 localStorage，最近 30 条）；Kazumi 规则支持粘贴 JSON 数组导入并计数；站点打开/详情/多选改为真实切换与批量启停；直播源「设为当前」切换当前源并跳到直播页；自定义直播 UA 保存后参与 `resolve_live_url` 与 mpv 请求头；沉浸标题字体持久化并作用于沉浸页标题；弹幕接口支持最多 5 路 URL（新增 Rust `fetch_text`，解析 XML `<d>` / JSON 数组 / 纯文本，去掉演示弹幕）；外观/布局开关经 `applyUiSettings()` 写根节点 `data-*`，CSS 真正改变底栏高度、自动隐藏、首页每行封面、分类浏览、直播布局与沉浸字体；关闭「鼠标移动唤出控制栏」后播放器控制栏常驻；「播放时自动横屏」进入播放页时放大窗口；「沉浸观影模式」切换大屏视图；「首页台词轮换」控制首页顶部台词块；「内置播放器独立窗口」进入播放时切画中画；「允许拖动小窗」在小窗尺寸下按住画面拖动窗口。未接后端：`adSkip`（需改 m3u8 分片清洗，风险高且上游亦为启发式）、`downloadBackend` / `magnetPreferThunder`（本项目不常驻 aria2/迅雷客户端，BT 仅解析 magnet 元信息）、`mpvExtInstalled`（内置 mpv 已支持 HLS/MP4/MKV，扩展包非必需）。
-- 本地 `npm run build` 通过（`index-DtACVBdd.js`）；Rust 由 CI 真编译（本机缺 rustfmt 组件，以 CI 为准）。待 CI / Release / 哈希补齐。
+- 本地 `npm run build` 通过（`index-DtACVBdd.js`）；Rust 由 CI 真编译（本机缺 rustfmt 组件，以 CI 为准）。代码提交 `881be437`（后续 `a2e03717` 仅更新升级说明），CI run `50568316982` success；三棵树 SHA 与远端 main 一致，`HEAD...origin/main = 0 0`。Release v2.45（id `489635253`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.45
+- 全内置 MSI `MisaTV-Tauri-v2.45-full.msi` 181,379,233 B，SHA256 `cd238258740b081bb9885c29f2383c63fcd2867f6adef54b3d1c740d1afe99c4`
+- 瘦包 MSI `MisaTV-Tauri-v2.45-thin.msi` 6,971,392 B，SHA256 `ad9d5ea51d05533dd0c980ab19c6fecc7c43ca1ef68c5a8a52eef17d4b98c629`
+- 便携 ZIP `MisaTV-Tauri-v2.45-portable.zip` 11,426,230 B，SHA256 `43cc59fe9bb31b61be4fd8a6dca8c2eaaac882e9a6cc2cd94b3dc690cdd67bd0`
+- 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。待真机验证：站点体检/审计导出、订阅历史与 Kazumi 导入、自定义直播 UA 生效、弹幕接口滚动、外观布局与沉浸/独立窗口开关生效。
 
 ### 另一台电脑如何更新
 
