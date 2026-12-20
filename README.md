@@ -920,11 +920,20 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.47-portable.zip` 11,446,233 B，SHA256 `035a7ea2648cfb991be9abc5d93c44d7cee976797a161ad93a029091d1b6544f`
 - 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。说明：本轮 CI 触发两次（先 CRLF blob 后规范为 LF），最终交付取 LF 版 run `50575766136`；Android APK 连续 failure 是既有的 TVBox 依赖拉取/APK 构建问题，与桌面版改动无关。
 
+### 交付校验（v2.48，2026-12-20，第四轮审计：对齐上游补齐 VOD 置顶/画中画）
+- 审计方法：①前端 `invoke` 命令名 vs Rust `generate_handler!` 双向差集——全部一致；②`AppSettings` 58 字段前端使用次数统计 + 低次数字段逐个查上下文——`homeColumns` 为死字段（无 UI 入口、无渲染读取，不影响用户），`flowReceiveEnabled`/`contentFilterEnabled` 为桌面端无对端设备的合理降级；③`data-action`/按钮绑定全量核对——发现 VOD 播放器置顶/画中画三个按钮只弹 Toast；④第三方数据 innerHTML 注入粗筛——全部为假阳性（走 `showToast`/`textContent`/已 `escapeHtml`）；⑤对照上游 `yagami-hue/MisaTV` 最新 HEAD `f6dbafb6`（1.7.0 release）与 `player_page.dart`/`live_player_page.dart` 源码确认功能契约。
+- 唯一真缺口 + 修复：VOD 播放器顶栏「置顶」`#btn-pin`、画中画 `#btn-cast`/`#btn-cast2` 此前只弹 Toast（顶栏画中画文案还错写成「投屏」），而直播端早已真接 `windowSetAlwaysOnTop`/`windowTogglePip`。现 VOD 三按钮真切窗口命令 + `is-active` 高亮 + 失败回滚；对齐上游 dispose 语义补「离开播放器一律复位置顶、仅真处于小窗才退出一次」（前端新增 `pipActive` 状态避免 cleanup 误切小窗）。
+- 本地 `npm run build` 通过。CI run `50578783102` success；Release v2.48（id `489703597`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.48
+- 全内置 MSI `MisaTV-Tauri-v2.48-full.msi` 181,366,945 B，SHA256 `4131aa06441822db21ce8e1fe3493c045d29929048c238f1c71e1361ba81c668`
+- 瘦包 MSI `MisaTV-Tauri-v2.48-thin.msi` 6,991,872 B，SHA256 `73a986a705d4a69263fc4c99a097b70fddb1233831a9b137c7ad320cfdaeb86f`
+- 便携 ZIP `MisaTV-Tauri-v2.48-portable.zip` 11,449,868 B，SHA256 `74c12106671842619df2ca9384881ab5c161533dca4868b91e2ce59752e39057`
+- 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。同 SHA 触发两个 run（`50578783102`/`50578783097`），交付取 success 的 `50578783102`。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.47 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.47`，下载 `MisaTV-Tauri-v2.47-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.47-thin.msi` 或 `MisaTV-Tauri-v2.47-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.48 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.48`，下载 `MisaTV-Tauri-v2.48-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.48-thin.msi` 或 `MisaTV-Tauri-v2.48-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
