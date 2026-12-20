@@ -487,7 +487,7 @@ fn session_loop(
     gen: u64,
     rx: std_mpsc::Receiver<String>,
 ) -> Result<(), String> {
-    use std::net::TcpStream;
+    use std::net::{TcpStream, ToSocketAddrs};
 
     let addr = format!("{}:{}", ep.host, ep.port);
     let stream = TcpStream::connect_timeout(
@@ -511,7 +511,7 @@ fn session_loop(
     let mut stream = if tls {
         starttls(stream, &ep.host)?
     } else {
-        stream
+        Stream::Plain(stream)
     };
 
     // Hello：构造握手报文（带 features）。
@@ -543,11 +543,15 @@ fn session_loop(
     while !runtime().stop.load(Ordering::SeqCst)
         && runtime().generation.load(Ordering::SeqCst) == gen
     {
+        // Hello 超时：服务器迟迟不握手则断开（对齐上游 12s 超时）。
+        if !hello_done && Instant::now() > hello_deadline {
+            return Err("等待服务器 Hello 应答超时".to_string());
+        }
         // 写：从通道取待发送行（非阻塞）。
         loop {
             match rx.try_recv() {
                 Ok(line) => {
-                    let v: Value = serde_json::from_str(line.trim());
+                    let v: Result<Value, _> = serde_json::from_str(line.trim());
                     // ACK 回执在 State 报文里即时补上（对齐上游 ignoringOnTheFly）。
                     let mut is_state = false;
                     let out = if let Ok(mut val) = v {
