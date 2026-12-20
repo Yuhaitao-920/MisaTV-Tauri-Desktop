@@ -30,6 +30,7 @@ import {
   promptDriveLogin,
   windowMinimize,
   windowToggleMaximize,
+  windowTogglePip,
   windowClose,
   windowStartDrag,
   downloadStart,
@@ -809,6 +810,7 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
     activeSiteName,
     activeCategoryId: activeCategoryId,
     loading,
+    showQuote: store.state?.settings?.immersiveSubtitleCycle !== false,
     page: list.page,
     pageCount: list.pageCount,
     hasMore: !!list.pageCount && list.page < list.pageCount,
@@ -1778,6 +1780,7 @@ async function renderTab() {
         host.innerHTML = renderHome([], [], siteNames, {
           loading: true,
           activeSiteName: currentSiteDisplayName(),
+          showQuote: store.state?.settings?.immersiveSubtitleCycle !== false,
         });
       }
       let list: VodList = { list: [], categories: [], page: 1, pageCount: 1 };
@@ -2046,6 +2049,7 @@ async function renderTab() {
             // 不能只写 dataset.theme：切页面时 render() 会重算并覆盖。
             if (key === 'themeMode') applyTheme();
             if (key === 'accentIndex') applyAccent();
+            if (key === 'immersiveMode') setViewMode(value ? 'immersive' : 'phone');
           }
           void renderTab();
         },
@@ -2292,6 +2296,10 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
   }
   overlay = 'player';
   void renderTab();
+  // 「内置播放器独立窗口」：进入播放页时切到画中画小窗，主界面保持可见。
+  if (store.state?.settings?.playerStandalone) {
+    void windowTogglePip().catch(() => {});
+  }
 }
 
 /** 直播频道专用播放入口（对齐上游 live_player_page._open）。
@@ -2379,6 +2387,9 @@ async function enterLivePlayer(
     }
     overlay = 'player';
     void renderTab();
+    if (store.state?.settings?.playerStandalone) {
+      void windowTogglePip().catch(() => {});
+    }
   } finally {
     enteringPlayer.delete(url);
   }

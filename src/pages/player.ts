@@ -1,7 +1,7 @@
 import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
-  windowSetAlwaysOnTop, windowTogglePip, logFrontend, prefetchUrl, fetchText,
+  windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   normalizeHoldRate, holdRateLabel,
 } from '../api';
@@ -290,6 +290,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const episodes = ctx.episodes ?? [];
   const page = root.querySelector<HTMLElement>('#page-player')!;
   const surface = root.querySelector<HTMLElement>('#player-surface')!;
+
+  // 「允许拖动小窗」：小窗尺寸下按住画面即可拖动窗口（对齐上游 miniWindowDrag）。
+  if (s.miniWindowDrag) {
+    surface.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && window.innerWidth <= 720) {
+        void windowStartDrag().catch(() => {});
+      }
+    });
+  }
   const playBtn = root.querySelector<HTMLButtonElement>('#btn-play')!;
   const bigPlay = root.querySelector<HTMLButtonElement>('#btn-big-play')!;
   // 直播模式无进度条，这些节点不存在：用可空引用，所有写入点以 ?. 保护。
