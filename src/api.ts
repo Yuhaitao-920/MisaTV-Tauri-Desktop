@@ -165,6 +165,14 @@ export interface AppSettings {
   liveUserAgent?: string;
   /** 沉浸标题字体（CSS font-family，留空用系统默认） */
   immersiveFont?: string;
+  /** 播放器「详情」悬浮层要显示的指标 id（对齐上游 overlayMetrics）。 */
+  overlayMetrics?: string[];
+  /** 直播播放器「详情」悬浮层指标（对齐上游 liveOverlayMetrics）。 */
+  liveOverlayMetrics?: string[];
+  /** 「详情」悬浮层跨启动保持显示（对齐上游 overlayVisible，默认关）。 */
+  overlayVisible?: boolean;
+  /** 「详情」悬浮层字号（10~28，默认 14）。 */
+  overlayFontSize?: number;
 }
 
 /** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
@@ -366,6 +374,10 @@ export const defaultSettings: AppSettings = {
   followReminderEnabled: true,
   preferQuality: 'auto',
   crossSourceResume: true,
+  overlayMetrics: ['title', 'episode', 'resolution', 'clock', 'progress', 'net'],
+  liveOverlayMetrics: ['title', 'group', 'resolution', 'clock', 'epg', 'epg_next', 'net'],
+  overlayVisible: false,
+  overlayFontSize: 14,
 };
 
 const fallback: AppState = {

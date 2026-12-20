@@ -60,6 +60,22 @@ export interface PlayerContext {
   skipResourceKey?: string;
   /** 保存片头片尾设置（对齐上游 saveSkipSegment：资源级清理旧记录后写入当前一条）。 */
   onSaveSkip?: (intro: number, outro: number, label: string) => void;
+  // ==== 播放器「详情」悬浮层（对齐上游 overlayMetrics / overlayVisible） ====
+  /** 点播悬浮层要显示的指标 id；缺省取默认集。 */
+  overlayMetrics?: string[];
+  /** 直播悬浮层要显示的指标 id；缺省取默认集。 */
+  liveOverlayMetrics?: string[];
+  /** 悬浮层是否跨启动保持显示（对齐上游 overlayVisible）。 */
+  overlayVisible?: boolean;
+  /** 悬浮层字号（对齐上游 overlayFontSize，10~28）。 */
+  overlayFontSize?: number;
+  /** 保存悬浮层设置（指标 + 字号 + 显隐），由上层写回 AppSettings。 */
+  onSaveOverlay?: (v: {
+    overlayMetrics?: string[];
+    liveOverlayMetrics?: string[];
+    overlayVisible: boolean;
+    overlayFontSize: number;
+  }) => void;
 }
 
 /** 直播频道的一条线路（对齐上游 LiveLine）。 */
@@ -97,6 +113,57 @@ export interface LivePlayerInfo {
   /** 详情面板内容（底栏「详情」） */
   onDetail?: () => void;
 }
+
+/** 播放器「详情」悬浮层指标定义（对齐上游 kPlayerOverlayMetrics / kLivePlayerOverlayMetrics）。 */
+export interface OverlayMetricDef {
+  id: string;
+  label: string;
+  corner: 'tl' | 'tr' | 'bl' | 'br';
+}
+
+/** 点播播放器可显示指标全集（顺序即悬浮层内行序）。 */
+export const PLAYER_OVERLAY_METRICS: OverlayMetricDef[] = [
+  { id: 'title', label: '剧名', corner: 'tl' },
+  { id: 'episode', label: '集数', corner: 'tl' },
+  { id: 'resolution', label: '分辨率', corner: 'tl' },
+  { id: 'fps', label: '帧率', corner: 'tl' },
+  { id: 'codec', label: '视频编码', corner: 'tl' },
+  { id: 'format', label: '容器格式', corner: 'tl' },
+  { id: 'source', label: '来源站点', corner: 'tl' },
+  { id: 'line', label: '线路', corner: 'tl' },
+  { id: 'clock', label: '当前时间', corner: 'tr' },
+  { id: 'progress', label: '播放进度', corner: 'bl' },
+  { id: 'remaining', label: '剩余时间', corner: 'bl' },
+  { id: 'net', label: '实时网速', corner: 'br' },
+  { id: 'buffer', label: '缓冲时长', corner: 'br' },
+  { id: 'audio', label: '音频编码', corner: 'br' },
+  { id: 'volume', label: '音量', corner: 'br' },
+  { id: 'rate', label: '播放倍速', corner: 'br' },
+];
+
+/** 直播播放器可显示指标全集（对齐上游 kLivePlayerOverlayMetrics）。 */
+export const LIVE_OVERLAY_METRICS: OverlayMetricDef[] = [
+  { id: 'title', label: '频道', corner: 'tl' },
+  { id: 'group', label: '分组', corner: 'tl' },
+  { id: 'resolution', label: '分辨率', corner: 'tl' },
+  { id: 'fps', label: '帧率', corner: 'tl' },
+  { id: 'codec', label: '视频编码', corner: 'tl' },
+  { id: 'format', label: '容器格式', corner: 'tl' },
+  { id: 'source', label: '直播源', corner: 'tl' },
+  { id: 'line', label: '线路', corner: 'tl' },
+  { id: 'clock', label: '当前时间', corner: 'tr' },
+  { id: 'status', label: '直播状态', corner: 'tr' },
+  { id: 'epg', label: '正在播', corner: 'bl' },
+  { id: 'epg_next', label: '下一档', corner: 'bl' },
+  { id: 'epg_progress', label: '节目进度', corner: 'bl' },
+  { id: 'net', label: '实时码率', corner: 'br' },
+  { id: 'buffer', label: '缓冲时长', corner: 'br' },
+  { id: 'audio', label: '音频编码', corner: 'br' },
+  { id: 'volume', label: '音量', corner: 'br' },
+];
+
+export const DEFAULT_PLAYER_OVERLAY_METRICS = ['title', 'episode', 'resolution', 'clock', 'progress', 'net'];
+export const DEFAULT_LIVE_OVERLAY_METRICS = ['title', 'group', 'resolution', 'clock', 'epg', 'epg_next', 'net'];
 
 function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -206,6 +273,12 @@ export function renderPlayer(ctx: PlayerContext): string {
         <div class="player-surface__placeholder">正在初始化播放器…</div>
       </div>
       <canvas class="danmaku-canvas" id="danmaku-canvas" style="display:${settings.danmakuEnabled ? 'block' : 'none'}"></canvas>
+      <div class="player-details-overlay" id="player-details-overlay" style="display:none">
+        <div class="player-details-overlay__corner player-details-overlay__tl" data-corner="tl"></div>
+        <div class="player-details-overlay__corner player-details-overlay__tr" data-corner="tr"></div>
+        <div class="player-details-overlay__corner player-details-overlay__bl" data-corner="bl"></div>
+        <div class="player-details-overlay__corner player-details-overlay__br" data-corner="br"></div>
+      </div>
 
       ${topBar}
 
@@ -439,6 +512,212 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     playBtn.innerHTML = icon;
     bigPlay.innerHTML = icon;
   };
+
+  // ==== 播放器「详情」悬浮层（对齐上游 player_page.dart::_detailsOverlay）====
+  // 四角显示可配置指标，点「详情」按钮切换显隐，长按进设置面板（勾选指标 + 字号）。
+  // 所有指标文本来自 mpv 属性（IPC），节流到每秒随 tick 刷新一次；时钟也每秒刷新。
+  const live = ctx.live;
+  const overlayRoot = root.querySelector<HTMLElement>('#player-details-overlay')!;
+  const overlayCorners: Record<string, HTMLElement> = {};
+  for (const c of ['tl', 'tr', 'bl', 'br']) {
+    overlayCorners[c] = root.querySelector<HTMLElement>(`#player-details-overlay [data-corner="${c}"]`)!;
+  }
+  const metricDefs = live ? LIVE_OVERLAY_METRICS : PLAYER_OVERLAY_METRICS;
+  const defaultMetrics = live ? DEFAULT_LIVE_OVERLAY_METRICS : DEFAULT_PLAYER_OVERLAY_METRICS;
+  let overlayVisible = ctx.overlayVisible ?? s.overlayVisible ?? false;
+  let overlayMetrics: string[] = [
+    ...(live ? (ctx.liveOverlayMetrics ?? s.liveOverlayMetrics) : (ctx.overlayMetrics ?? s.overlayMetrics)) ?? defaultMetrics,
+  ];
+  let overlayFontSize = ctx.overlayFontSize ?? s.overlayFontSize ?? 14;
+  // 媒体静态属性缓存（分辨率/帧率/编码/格式/音频），换集或起播时刷新，不必每秒读 IPC。
+  type MediaStats = { width: number; height: number; fps: number; videoCodec: string; format: string; audioCodec: string; audioChannels: number };
+  let mediaStats: MediaStats = { width: 0, height: 0, fps: 0, videoCodec: '', format: '', audioCodec: '', audioChannels: 0 };
+  let statsReadAt = 0;
+  // 动态属性缓存（音量/倍速/缓冲秒数/网速 kb/s），随 tick 刷新。
+  let overlayVolume = 100;
+  let overlayRate = s.defaultRate;
+  let overlayBufferSec = 0;
+  let overlayKbps = 0;
+
+  const applyOverlayStyle = () => {
+    overlayRoot.style.display = overlayVisible ? 'block' : 'none';
+    overlayRoot.style.setProperty('--overlay-font-size', `${Math.max(10, Math.min(28, overlayFontSize))}px`);
+  };
+
+  /** 异步读一次 mpv 媒体属性（约 8 条 IPC），节流：距上次 >3s 才重读。 */
+  const refreshMediaStats = async (force = false) => {
+    if (!overlayVisible) return;
+    const now = Date.now();
+    if (!force && now - statsReadAt < 3000) return;
+    statsReadAt = now;
+    const num = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+    try {
+      const [w, h, fps, vcodec, fmt, acodec, ach] = await Promise.all([
+        mpv.getProperty('width').catch(() => ''),
+        mpv.getProperty('height').catch(() => ''),
+        mpv.getProperty('container-fps').catch(() => ''),
+        mpv.getProperty('video-codec').catch(() => ''),
+        mpv.getProperty('file-format').catch(() => ''),
+        mpv.getProperty('audio-codec').catch(() => ''),
+        mpv.getProperty('audio-params/channel-count').catch(() => ''),
+      ]);
+      mediaStats = {
+        width: num(w), height: num(h), fps: num(fps),
+        videoCodec: String(vcodec || '').trim(), format: String(fmt || '').trim(),
+        audioCodec: String(acodec || '').trim(), audioChannels: num(ach),
+      };
+    } catch { /* 读不到就保留上次缓存 */ }
+  };
+
+  /** 生成单个指标文本（对齐上游 _metricText）。 */
+  const overlayMetricText = (id: string): string | null => {
+    switch (id) {
+      case 'title': return live ? (ctx.live?.channelName ?? ctx.title) : ctx.title;
+      case 'episode': return live ? '直播' : (episodes[currentEpisode]?.name || `第${currentEpisode + 1}集`);
+      case 'group': return live ? (ctx.live?.sourceName || '') : '';
+      case 'resolution': return mediaStats.width > 0 && mediaStats.height > 0
+        ? `${mediaStats.width}×${mediaStats.height}` : null;
+      case 'fps': return mediaStats.fps > 0
+        ? `${mediaStats.fps.toFixed(mediaStats.fps % 1 === 0 ? 0 : 2)} fps` : null;
+      case 'codec': return mediaStats.videoCodec || null;
+      case 'format': return mediaStats.format || null;
+      case 'audio': return mediaStats.audioCodec
+        ? (mediaStats.audioChannels > 0 ? `${mediaStats.audioCodec} ${mediaStats.audioChannels}ch` : mediaStats.audioCodec)
+        : null;
+      case 'source': return live ? (ctx.live?.sourceName || '') : (ctx.vod?.source || '');
+      case 'line': return live ? (ctx.live?.lineName || '') : '';
+      case 'clock': {
+        const d = new Date();
+        return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':');
+      }
+      case 'progress': return live || duration <= 0 ? null : `${fmt(lastPos)}/${fmt(duration)}`;
+      case 'remaining': {
+        if (live || duration <= 0) return null;
+        const left = duration - lastPos;
+        return left < 0 ? null : `-${fmt(left)}`;
+      }
+      case 'net': return overlayKbps > 0
+        ? (overlayKbps >= 1000 ? `${(overlayKbps / 1000).toFixed(1)} Mb/s` : `${Math.round(overlayKbps)} kb/s`)
+        : null;
+      case 'buffer': return live || overlayBufferSec <= 0 ? null : `缓冲 ${overlayBufferSec.toFixed(1)}s`;
+      case 'status': return live ? '直播中' : null;
+      case 'epg': return live ? (ctx.live?.epgNow || '') : null;
+      case 'epg_next': return live ? (ctx.live?.epgNext || '') : null;
+      case 'epg_progress': return null; // 桌面端无 EPG 精确时长，留空对齐上游可缺省
+      case 'volume': return `音量 ${Math.round(overlayVolume)}%`;
+      case 'rate': return `${overlayRate.toFixed(overlayRate % 1 === 0 ? 0 : 2)}x`;
+      default: return null;
+    }
+  };
+
+  /** 刷新四角文本（对齐上游 _cornerLines / _detailsOverlay）。 */
+  const renderOverlay = () => {
+    if (!overlayVisible) return;
+    const enabled = new Set(overlayMetrics);
+    for (const corner of ['tl', 'tr', 'bl', 'br']) {
+      const box = overlayCorners[corner];
+      if (!box) continue;
+      const lines: string[] = [];
+      for (const def of metricDefs) {
+        if (def.corner !== corner || !enabled.has(def.id)) continue;
+        const text = overlayMetricText(def.id);
+        if (text) lines.push(`<div class="player-overlay-line${def.id === 'title' ? ' player-overlay-line--title' : ''}">${esc(text)}</div>`);
+      }
+      box.innerHTML = lines.join('');
+    }
+  };
+
+  /** 保存悬浮层设置并落盘。 */
+  const saveOverlay = () => {
+    const patch = live
+      ? { liveOverlayMetrics: overlayMetrics, overlayVisible, overlayFontSize }
+      : { overlayMetrics: overlayMetrics, overlayVisible, overlayFontSize };
+    ctx.onSaveOverlay?.(patch);
+  };
+
+  /** 设置面板：按四角分组勾选指标 + 字号滑块 + 恢复默认（对齐 showPlayerOverlaySettings）。 */
+  const openOverlaySettings = () => {
+    const groups: Array<[string, string]> = [['tl', '左上角'], ['tr', '右上角'], ['bl', '左下角'], ['br', '右下角']];
+    const chips = groups.map(([corner, label]) => {
+      const defs = metricDefs.filter((d) => d.corner === corner);
+      return `<div class="overlay-settings-group">
+        <div class="overlay-settings-group__title">${label}</div>
+        <div class="overlay-settings-chips">${defs.map((d) =>
+          `<button class="overlay-chip${overlayMetrics.includes(d.id) ? ' is-on' : ''}" data-metric="${d.id}">${d.label}</button>`
+        ).join('')}</div>
+      </div>`;
+    }).join('');
+    sheet.innerHTML = `
+      <div class="player-sheet__head">详情悬浮层设置 <button data-sheet-close>✕</button></div>
+      <div class="sub-hint" style="margin:4px 0 12px">勾选要显示的指标；点「详情」按钮可随时开关悬浮层。</div>
+      ${chips}
+      <div class="overlay-settings-size">
+        <span class="setting-item__label">字号</span>
+        <input type="range" id="overlay-size" min="10" max="28" step="1" value="${overlayFontSize}" />
+        <span id="overlay-size-val">${overlayFontSize}px</span>
+        <button class="overlay-reset" id="overlay-reset">恢复默认</button>
+      </div>
+      <div class="overlay-settings-actions"><button class="btn-tonal" id="overlay-done">完成</button></div>`;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+    sheet.querySelectorAll<HTMLButtonElement>('.overlay-chip').forEach((chip) => {
+      chip.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = chip.dataset.metric!;
+        if (overlayMetrics.includes(id)) overlayMetrics = overlayMetrics.filter((m) => m !== id);
+        else overlayMetrics.push(id);
+        chip.classList.toggle('is-on');
+      });
+    });
+    const sizeInput = sheet.querySelector<HTMLInputElement>('#overlay-size')!;
+    const sizeVal = sheet.querySelector<HTMLElement>('#overlay-size-val')!;
+    sizeInput.addEventListener('input', () => {
+      overlayFontSize = Number(sizeInput.value);
+      sizeVal.textContent = `${overlayFontSize}px`;
+      applyOverlayStyle();
+    });
+    sheet.querySelector('#overlay-reset')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      overlayMetrics = [...defaultMetrics];
+      overlayFontSize = 14;
+      sheet.querySelectorAll<HTMLButtonElement>('.overlay-chip').forEach((chip) => {
+        chip.classList.toggle('is-on', overlayMetrics.includes(chip.dataset.metric!));
+      });
+      sizeInput.value = '14';
+      sizeVal.textContent = '14px';
+      applyOverlayStyle();
+    });
+    sheet.querySelector('#overlay-done')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sheet.style.display = 'none';
+      saveOverlay();
+      renderOverlay();
+    });
+  };
+
+  // 点「详情」切换显隐，长按进设置面板（对齐上游 _toggleDetails + 长按指标设置）。
+  const detailBtn = root.querySelector<HTMLButtonElement>(live ? '#btn-live-detail' : '#btn-detail');
+  if (detailBtn && !live) {
+    let detailHoldTimer = 0;
+    let detailHoldFired = false;
+    detailBtn.addEventListener('pointerdown', () => {
+      detailHoldFired = false;
+      detailHoldTimer = window.setTimeout(() => { detailHoldFired = true; openOverlaySettings(); }, 550);
+    });
+    const cancelHold = () => { clearTimeout(detailHoldTimer); };
+    detailBtn.addEventListener('pointerup', (e) => {
+      clearTimeout(detailHoldTimer);
+      if (detailHoldFired) { e.stopPropagation(); return; }
+      e.stopPropagation();
+      overlayVisible = !overlayVisible;
+      applyOverlayStyle();
+      if (overlayVisible) { void refreshMediaStats(true); renderOverlay(); }
+      saveOverlay();
+    });
+    detailBtn.addEventListener('pointerleave', cancelHold);
+    detailBtn.addEventListener('pointercancel', cancelHold);
+  }
+  applyOverlayStyle();
 
   // ==== 片头片尾跳过（对齐上游 skip_segments.dart）====
   // 资源级语义：同一资源的所有剧集共用「最近一次保存」的 intro/outro，
@@ -1007,9 +1286,26 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <div class="setting-item"><span class="setting-item__label">订阅源</span><span class="setting-item__value">${esc(li.sourceName)}</span></div>
         ${li.epgNow ? `<div class="setting-item"><span class="setting-item__label">正在播</span><span class="setting-item__value">${esc(li.epgNow)}</span></div>` : ''}
         ${li.epgNext ? `<div class="setting-item"><span class="setting-item__label">下一档</span><span class="setting-item__value">${esc(li.epgNext)}</span></div>` : ''}
-        <div class="setting-item"><span class="setting-item__label">播放地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((cur?.url ?? ctx.url).slice(0, 160))}</span></div>`;
+        <div class="setting-item"><span class="setting-item__label">播放地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((cur?.url ?? ctx.url).slice(0, 160))}</span></div>
+        <div class="overlay-settings-actions" style="margin-top:12px">
+          <button class="btn-tonal" id="live-overlay-toggle">${overlayVisible ? '隐藏悬浮层' : '显示悬浮层'}</button>
+          <button class="btn-tonal" id="live-overlay-settings">悬浮层指标设置</button>
+        </div>`;
       sheet.style.display = 'block';
       sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+      sheet.querySelector('#live-overlay-toggle')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        overlayVisible = !overlayVisible;
+        applyOverlayStyle();
+        if (overlayVisible) { void refreshMediaStats(true); renderOverlay(); }
+        saveOverlay();
+        sheet.style.display = 'none';
+        toast(overlayVisible ? '悬浮层已显示' : '悬浮层已隐藏');
+      });
+      sheet.querySelector('#live-overlay-settings')?.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openOverlaySettings();
+      });
       li.onDetail?.();
       showControls();
     });
@@ -1329,6 +1625,25 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const realPlaying = !st.paused;
       if (playing !== realPlaying) { playing = realPlaying; setPlayingIcon(); }
       if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
+      // 「详情」悬浮层：每秒刷新一次动态指标（时钟/进度/缓冲/网速/音量/倍速），
+      // 媒体静态属性（分辨率/编码等）由 refreshMediaStats 节流到 3s。
+      // 放在直播 return 之前，直播/点播都能刷新悬浮层。
+      if (overlayVisible) {
+        void refreshMediaStats();
+        void Promise.all([
+          mpv.getProperty('volume').catch(() => ''),
+          mpv.getProperty('speed').catch(() => ''),
+          mpv.getProperty('demuxer-cache-duration').catch(() => ''),
+          mpv.getProperty('cache-speed').catch(() => ''), // bytes/s
+        ]).then(([vol, spd, buf, cs]) => {
+          const n = (v: string) => { const x = Number(v); return Number.isFinite(x) ? x : 0; };
+          overlayVolume = n(vol) || 100;
+          overlayRate = n(spd) || s.defaultRate;
+          overlayBufferSec = n(buf);
+          overlayKbps = n(cs) / 1000; // bytes/s -> kb/s
+          renderOverlay();
+        }).catch(() => { renderOverlay(); });
+      }
       if (!progressRow || progressRow.style.display === 'none') return; // 直播不更新进度轴
       // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
       if (st.timePos > lastPos + 0.05) {

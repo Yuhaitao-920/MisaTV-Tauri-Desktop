@@ -483,6 +483,38 @@ pub struct AppSettings {
     /// 沉浸标题字体（CSS font-family），留空使用系统默认字体。
     #[serde(default)]
     pub immersive_font: String,
+    /// 播放器「详情」悬浮层要显示的指标 id 全集（对齐上游 overlayMetrics）。
+    #[serde(default = "default_overlay_metrics")]
+    pub overlay_metrics: Vec<String>,
+    /// 直播播放器「详情」悬浮层指标（对齐上游 liveOverlayMetrics）。
+    #[serde(default = "default_live_overlay_metrics")]
+    pub live_overlay_metrics: Vec<String>,
+    /// 「详情」悬浮层是否跨启动保持显示（对齐上游 overlayVisible，默认关）。
+    #[serde(default)]
+    pub overlay_visible: bool,
+    /// 「详情」悬浮层字号（对齐上游 overlayFontSize，10~28，默认 14）。
+    #[serde(default = "default_overlay_font_size")]
+    pub overlay_font_size: f64,
+}
+
+/// 对齐上游 kDefaultPlayerOverlayMetrics：标题/集数/分辨率/时钟/进度/网速。
+fn default_overlay_metrics() -> Vec<String> {
+    ["title", "episode", "resolution", "clock", "progress", "net"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+/// 对齐上游 kDefaultLivePlayerOverlayMetrics：频道/分组/分辨率/时钟/正在播/下一档/码率。
+fn default_live_overlay_metrics() -> Vec<String> {
+    ["title", "group", "resolution", "clock", "epg", "epg_next", "net"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect()
+}
+
+fn default_overlay_font_size() -> f64 {
+    14.0
 }
 
 fn default_true() -> bool {
@@ -628,6 +660,10 @@ impl Default for AppSettings {
             cross_source_resume: true,
             live_user_agent: String::new(),
             immersive_font: String::new(),
+            overlay_metrics: default_overlay_metrics(),
+            live_overlay_metrics: default_live_overlay_metrics(),
+            overlay_visible: false,
+            overlay_font_size: 14.0,
         }
     }
 }

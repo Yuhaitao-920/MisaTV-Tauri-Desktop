@@ -546,6 +546,38 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .player-round--main { width: 64px; height: 64px; }
 .player-round--main svg { width: 32px; height: 32px; }
 .danmaku-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+/* 播放器「详情」悬浮层（对齐上游 _detailsOverlay：四角指标、白字黑影、字号可调）。 */
+.player-details-overlay {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  --overlay-font-size: 14px;
+}
+.player-details-overlay__corner {
+  position: absolute; display: flex; flex-direction: column; gap: 2px; max-width: 46%;
+  text-align: left;
+}
+.player-details-overlay__tl { top: 66px; left: 18px; align-items: flex-start; }
+.player-details-overlay__tr { top: 66px; right: 18px; align-items: flex-end; text-align: right; }
+.player-details-overlay__bl { bottom: 104px; left: 18px; align-items: flex-start; }
+.player-details-overlay__br { bottom: 104px; right: 18px; align-items: flex-end; text-align: right; }
+.player-overlay-line {
+  color: #fff; font-size: var(--overlay-font-size); font-weight: 500; line-height: 1.25;
+  text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 6px rgba(0,0,0,.6);
+  overflow-wrap: anywhere;
+}
+.player-overlay-line--title { font-size: calc(var(--overlay-font-size) + 4px); font-weight: 700; }
+/* 悬浮层设置面板：四角分组 chip + 字号滑块 + 恢复默认。 */
+.overlay-settings-group { margin-bottom: 12px; }
+.overlay-settings-group__title { font-size: 12px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.overlay-settings-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.overlay-chip {
+  padding: 5px 11px; border-radius: 999px; border: 1px solid var(--outline);
+  background: var(--card-2); color: var(--text-dim); font-size: 12px; cursor: pointer;
+}
+.overlay-chip.is-on { background: var(--accent); color: #10160e; border-color: var(--accent); font-weight: 700; }
+.overlay-settings-size { display: flex; align-items: center; gap: 10px; margin: 4px 0 12px; font-size: 13px; }
+.overlay-settings-size input[type=range] { flex: 1; accent-color: var(--accent); }
+.overlay-settings-size .overlay-reset { background: none; border: 1px solid var(--outline); color: var(--text-dim); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+.overlay-settings-actions { display: flex; gap: 10px; margin-top: 8px; }
 /* 对齐上游 _showEpisodes：选集面板用自适应网格（120px 上限 / 44px 高）。 */
 .episode-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .episode-cell {

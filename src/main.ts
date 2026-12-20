@@ -1734,6 +1734,20 @@ async function renderTab() {
           store.emit();
         }).catch(() => showToast('片头片尾设置保存失败'));
       },
+      // 播放器「详情」悬浮层（对齐上游 overlayMetrics / overlayVisible / overlayFontSize）。
+      overlayMetrics: store.state?.settings?.overlayMetrics,
+      liveOverlayMetrics: store.state?.settings?.liveOverlayMetrics,
+      overlayVisible: store.state?.settings?.overlayVisible,
+      overlayFontSize: store.state?.settings?.overlayFontSize,
+      onSaveOverlay: (patch: {
+        overlayMetrics?: string[];
+        liveOverlayMetrics?: string[];
+        overlayVisible: boolean;
+        overlayFontSize: number;
+      }) => {
+        const s = store.state?.settings ?? {} as AppSettings;
+        void store.patch({ settings: { ...s, ...patch } });
+      },
       onBack: () => goBack(),
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
