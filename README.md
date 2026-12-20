@@ -981,6 +981,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；三包 artifact 24/8/8 段 Range 并发下载完整。
 - 推送说明：git 通道仍被 schannel 502 阻断，沿用 GitHub Git Data API 推送（脚本 `push_api_v257.py`，`git cat-file blob` 读原始字节）；远端 main `75feddd5` 的 12 个文件 blob SHA 与本地 commit `ac8ee14` 全一致（等效 0 0）。Android APK failure 为既有无关问题。
 
+### 交付校验（v2.58，2026-12-20，第十四轮审计：外部播放器接真功能 · 用户截图驱动）
+
+- 缺口与修复：用户发「画面与播放器」截图（画面比例 / 默认播放器 / 自定义第三方播放器 vanplayer.exe）要求对照上游添加功能。核对发现 `player`（libmpv/system）与 `thirdPartyPlayer`（路径）只落盘+显示，播放链路 `doEnterPlayer` 从不读取——选外部播放器/填 exe 仍走内置 mpv。对照上游 `services/external_players.dart`（209 行）移植：Rust 新增 `launch_external_player`（exe 名推断 potplayer/vlc/mpv/mpc-hc/custom + 各类型 seek 参数 + 文件存在检查 + `DETACHED_PROCESS|CREATE_NEW_PROCESS_GROUP` 分离进程）；TS `api.ts` 加 `launchExternalPlayer`/`externalPlayerKind`/`externalPlayerDisplayName`；`doEnterPlayer` 解析后可播 URL 后 `player!='libmpv'` 则启动外部 exe（未填回退系统默认打开），失败回退内置 mpv 并提示，成功则不进播放器页/不写历史（对齐上游外部交手后退出页面）；设置页标签改「内置/外部播放器」+显示识别 exe 名；画面比例 map 补齐 6 选项（适应/填充/拉伸/16:9/4:3/默认）与播放器面板统一。
+- 本地 `npm run build` 通过；11 个播放器推断单测（rustc 独立编译）全绿；本机 `cargo check` 仍缺 `dlltool.exe`，Rust 以 CI 真编译为准。
+- CI run `50627287113` success（桌面 workflow）；Release v2.58（id `490024579`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.58
+- 全内置 MSI `MisaTV-Tauri-v2.58-full.msi` 181,440,673 B，SHA256 `1ccb1b1e5899a18e26febfa26409627714f8a448c6a1880d75d3c4aeecee6079`
+- 瘦包 MSI `MisaTV-Tauri-v2.58-thin.msi` 7,061,504 B，SHA256 `21fd2be2dc256682703863278f9754cc044c8a93b586a9e54fa67a834ce1de86`
+- 便携 ZIP `MisaTV-Tauri-v2.58-portable.zip` 11,582,225 B，SHA256 `896470421f470980d763e0fd3c48e217f388bb0755aa2fa932fd8b8fbe89f40e`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；三包 artifact 24/8/8 段 Range 并发下载完整。
+- 推送说明：git 通道仍被 schannel 502 阻断，沿用 GitHub Git Data API 推送（脚本 `push_api_v258.py`）；远端 main `ed6eabfc` 的 11 个文件 blob SHA 与本地 commit `45aefd0` 全一致（等效 0 0）。Android APK failure 为既有无关问题。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
