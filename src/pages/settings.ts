@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.45';
+const APP_VERSION = 'v2.46';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -78,6 +78,7 @@ export interface SettingsHandlers {
   onEditLive?: (url: string) => void;
   onAudit?: () => void;
   onRememberWindowSize?: () => void;
+  windowSizeLabel?: string;
   onClearCache?: () => void;
   onPickPlayer?: () => void;
   onPickMagnetDir?: () => void;
@@ -377,7 +378,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${segmentRow('homeCoverCount', '首页每行封面', ['自动', '4 个', '5 个', '6 个', '7 个', '8 个'], coverCount === 'auto' ? '自动' : coverCount, '默认窗口大小下一行显示几个封面；自动 = 随窗口宽度排列')}
         ${segmentRow('liveLayout', '直播页布局', ['网格', '平铺'], s.liveLayout === 'flat' ? '平铺' : '网格', '网格：一行显示多个频道；平铺：一行一个频道，长标题最多显示两行')}
         <div class="setting-item" data-action="remember-window">
-          <span class="setting-item__label">窗口尺寸<small>未记住；启动时按显示器比例自动计算</small></span>
+          <span class="setting-item__label">窗口尺寸<small>${handlers.windowSizeLabel ?? '未记住；启动时按显示器比例自动计算'}</small></span>
           <span class="setting-item__value"><button class="btn-ghost btn-ghost--sm">${icons.crop} 记住当前窗口尺寸</button></span>
         </div>
       `, false, s.immersiveMode ? '沉浸观影' : '标准布局')}

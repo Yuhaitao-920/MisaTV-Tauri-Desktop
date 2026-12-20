@@ -45,7 +45,23 @@ pub fn run() {
                 }
                 let _ = fs::write(&ver_marker, ver);
             }
-            app.manage(state::StateStore::load(dir.join("state.json")));
+            // 恢复上次记住的窗口尺寸（设置页「记住当前窗口尺寸」写入 state.window_size）。
+            // 只恢复尺寸、不恢复位置，避免多显示器环境把窗口放到已断开的屏幕上。
+            let saved_state = state::StateStore::load(dir.join("state.json"));
+            if let Some(ws) = saved_state.snapshot().window_size {
+                if ws.width > 0 && ws.height > 0 {
+                    if let Some(window) = app.get_webview_window("main") {
+                        // 存的是逻辑尺寸，恢复时按当前显示器缩放换算回物理像素。
+                        let scale = window.scale_factor().unwrap_or(1.0);
+                        let _ = window.set_size(tauri::PhysicalSize::new(
+                            (ws.width as f64 * scale).round() as u32,
+                            (ws.height as f64 * scale).round() as u32,
+                        ));
+                        log::info!("恢复已记住的窗口尺寸 {}x{} (logical)", ws.width, ws.height);
+                    }
+                }
+            }
+            app.manage(saved_state);
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
             // 老板键需要在窗口与消息循环就绪后初始化；失败只记日志，不影响启动。
@@ -139,6 +155,9 @@ pub fn run() {
             commands::window_toggle_pip,
             commands::window_start_drag,
             commands::log_frontend,
+            commands::clear_play_cache,
+            commands::window_save_size,
+            commands::window_get_size,
             commands::download_start,
             commands::download_pause,
             commands::download_resume,

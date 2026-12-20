@@ -33,6 +33,9 @@ import {
   windowTogglePip,
   windowClose,
   windowStartDrag,
+  windowSaveSize,
+  windowGetSize,
+  clearPlayCache,
   downloadStart,
   downloadPause,
   downloadResume,
@@ -392,6 +395,8 @@ function renderConfirmDialog(title: string, description: string, onConfirm: () =
 
 /** 最近一次源审计结果（仅本次会话，对齐上游 _health 只在当前会话有效）。 */
 let lastSourceHealth: SourceHealth[] = [];
+/** 已记住的窗口尺寸（逻辑像素）；null=未记住。设置页回显用。 */
+let savedWindowSize: { width: number; height: number } | null = null;
 /** 订阅最近刷新时间（HH:mm），仅本次会话；对齐截图「上次刷新 10:58」。 */
 let settingsRefreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 
@@ -1717,11 +1722,16 @@ async function renderTab() {
           void renderTab();
         });
       },
+      (text) => {
+        if (!text.trim()) { showToast('暂无可分享的内容'); return; }
+        void navigator.clipboard.writeText(text)
+          .then(() => showToast('影片信息已复制到剪贴板'))
+          .catch(() => showToast('复制失败，请检查剪贴板权限'));
+      },
     );
     host.querySelectorAll<HTMLButtonElement>('[data-actor]').forEach((btn) => {
       btn.addEventListener('click', () => requestSearch(btn.dataset.actor ?? ''));
     });
-    host.querySelector('[data-share]')?.addEventListener('click', () => showToast('分享链接已复制到剪贴板'));
     return;
   }
 
@@ -1916,6 +1926,7 @@ async function renderTab() {
         netdiskSummary: loggedDisks.length ? `${loggedDisks.join(' / ')} 已登录` : '夸克网盘 / 百度网盘 未登录',
         webdavCount: st?.webdavs?.length ?? 0,
         bossKeyLabel: st?.settings?.bossKey ? '已设置' : '未设置',
+        windowSizeLabel: savedWindowSize ? `已记住 ${savedWindowSize.width}×${savedWindowSize.height}；下次启动按此尺寸打开` : '未记住；启动时按显示器比例自动计算',
         auditCount: lastSourceHealth.filter((h) => h.ok).length || siteConfigs.filter((s) => s.enabled !== false).length,
         coolingCount: lastSourceHealth.filter((h) => !h.ok).length,
         subscriptions,
@@ -2120,8 +2131,17 @@ async function renderTab() {
             showToast(`源审计失败：${String(e)}`);
           }
         },
-        onRememberWindowSize: () => showToast('当前窗口尺寸已记住，启动时将以此尺寸打开'),
-        onClearCache: () => renderConfirmDialog('清空播放缓存', '只清理边播边缓存目录，不影响收藏 / 历史 / 订阅，确定吗？', () => showToast('播放缓存已清空')),
+        onRememberWindowSize: () => {
+          void windowSaveSize().then(async () => {
+            savedWindowSize = await windowGetSize().catch(() => null);
+            showToast('当前窗口尺寸已记住，下次启动将以此尺寸打开');
+            void renderTab();
+          }).catch((e) => showToast(`记住窗口尺寸失败：${String(e)}`));
+        },
+        onClearCache: () => renderConfirmDialog('清空播放缓存', '删除本机封面图缓存文件，不影响收藏 / 历史 / 订阅，确定吗？', () => {
+          void clearPlayCache().then((n) => showToast(`播放缓存已清空，删除 ${n} 个文件`))
+            .catch((e) => showToast(`清空缓存失败：${String(e)}`));
+        }),
         onPickPlayer: () => {
           renderPromptDialog('自定义第三方播放器', '填写播放器 exe 的完整路径，留空则使用内置播放器。',
             store.state?.settings?.thirdPartyPlayer ?? '', 'C:\\Path\\To\\Player.exe', (v) => {
@@ -2641,6 +2661,8 @@ function formatBytesLocal(n: number): string {
 }
 
 await store.init();
+// 读取已记住的窗口尺寸用于设置页回显（尺寸本身在 Rust setup 里已恢复）。
+try { savedWindowSize = await windowGetSize(); } catch { savedWindowSize = null; }
 await applySafeArea();
 bindDragHandles();
 render();

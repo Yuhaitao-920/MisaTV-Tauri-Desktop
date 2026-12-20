@@ -1373,6 +1373,59 @@ pub fn log_frontend(message: String) {
     log::info!("[Frontend] {}", message);
 }
 
+/// 清空播放缓存：删除本机封面图缓存目录（img-cache）里的全部文件，
+/// 不动收藏 / 历史 / 订阅 / state.json。对齐设置页「清空播放缓存」。
+/// 返回清理的文件数。
+#[tauri::command]
+pub fn clear_play_cache(app: tauri::AppHandle) -> Result<usize, String> {
+    use std::fs;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法定位数据目录: {}", e))?
+        .join("img-cache");
+    if !dir.exists() {
+        return Ok(0);
+    }
+    let mut removed = 0usize;
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                match fs::remove_file(&path) {
+                    Ok(_) => removed += 1,
+                    Err(e) => log::warn!("[Cache] 删除缓存文件失败 {}: {}", path.display(), e),
+                }
+            }
+        }
+    }
+    log::info!("[Cache] 已清空播放缓存 {} 个文件", removed);
+    Ok(removed)
+}
+
+/// 记住当前窗口尺寸：把主窗口的逻辑尺寸写入 state.window_size，
+/// 下次启动由 setup 恢复。前端「记住当前窗口尺寸」按钮调用。
+#[tauri::command]
+pub fn window_save_size(window: tauri::Window, store: State<'_, StateStore>) -> Result<(), String> {
+    let size = window
+        .inner_size()
+        .map_err(|e| format!("读取窗口尺寸失败: {}", e))?;
+    // 转成逻辑尺寸（CSS 像素）保存，避免不同 DPI 显示器下恢复后被放大。
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let logical: tauri::LogicalSize<u32> = size.to_logical(scale);
+    store.patch(serde_json::json!({
+        "windowSize": { "width": logical.width, "height": logical.height }
+    }))?;
+    log::info!("[Window] 记住尺寸 {}x{} (logical)", logical.width, logical.height);
+    Ok(())
+}
+
+/// 读取已记住的窗口尺寸：设置页回显「窗口尺寸」小字用。
+#[tauri::command]
+pub fn window_get_size(store: State<'_, StateStore>) -> Option<crate::models::WindowSize> {
+    store.snapshot().window_size
+}
+
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
 #[tauri::command]
 pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, String> {

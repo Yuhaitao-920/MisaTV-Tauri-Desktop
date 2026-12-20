@@ -198,6 +198,7 @@ export function bindDetail(
   vod: Vod | null = null,
   blockedLines: string[] = [],
   onBlockLine: (key: string) => void = () => {},
+  onShare?: (text: string) => void,
 ) {
   let lines = parseLines(vod);
   let lineIndex = firstUsableLine(lines, vod, blockedLines);
@@ -252,6 +253,12 @@ export function bindDetail(
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   root.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((b) => b.addEventListener('click', onFavorite));
+  // 分享：把当前影片标题 + 当前选中集的播放地址交给上层复制到剪贴板。
+  root.querySelectorAll<HTMLButtonElement>('[data-share]').forEach((b) => b.addEventListener('click', () => {
+    const title = vod?.name ?? '';
+    const link = selectedUrl || episodes[0]?.url || '';
+    onShare?.([title, link].filter(Boolean).join('\n'));
+  }));
   // 简介展开/收起
   root.querySelector<HTMLButtonElement>('[data-detail-expand]')?.addEventListener('click', (e) => {
     const desc = root.querySelector<HTMLElement>('.detail-desc--clamp');

@@ -259,6 +259,8 @@ export interface AppState {
   perTitleRates?: Record<string, number>;
   subtitleShifts?: Record<string, number>;
   liveChannelLines?: Record<string, string>;
+  /** 记住的窗口尺寸（逻辑像素） */
+  windowSize?: { width: number; height: number };
 }
 
 export interface ParseConfig {
@@ -1552,6 +1554,12 @@ export async function windowSetAlwaysOnTop(on: boolean): Promise<void> { return 
 export async function windowTogglePip(): Promise<boolean> { return invoke<boolean>('window_toggle_pip'); }
 /** 页面顶部拖拽：详情 / 播放器 / 二级及以下页面隐藏全局标题栏时由前端调用。 */
 export async function windowStartDrag(): Promise<void> { return invoke<void>('window_start_drag'); }
+/** 记住当前窗口尺寸，下次启动恢复（设置页「窗口尺寸」）。 */
+export async function windowSaveSize(): Promise<void> { return invoke<void>('window_save_size'); }
+/** 读取已记住的窗口尺寸；未记住返回 null。 */
+export async function windowGetSize(): Promise<{ width: number; height: number } | null> { return invoke('window_get_size'); }
+/** 清空播放缓存（封面图缓存目录），返回清理文件数。 */
+export async function clearPlayCache(): Promise<number> { return invoke<number>('clear_play_cache'); }
 /** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */
 export async function logFrontend(message: string): Promise<void> {
   return invoke<void>('log_frontend', { message }).catch(() => {});

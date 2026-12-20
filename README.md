@@ -89,7 +89,8 @@
 
 | v2.33 | `82a93cc` | 尝试修复「装了新版却显示旧布局」，当作 WebView 缓存问题处理：版本号 `0.1.0`→`2.33.0` + 版本变化时清一次 WebView 缓存。**事后证明此判断错误**——日志确认缓存清理成功、exe 内嵌新 JS/CSS、关于页显示 v2.33，但外观页仍居中。真正根因见 v2.34。 |
 | v2.34 | `0ec4d64` | **修复外观页居中的真正根因（CSS bug，非缓存）**：`.setting-item` 基类带 `align-items:center`（横向行：label 左 / switch 右用），而 `.setting-item--stack` 只改了 `flex-direction:column` 却没覆盖 `align-items`——纵向 flex 下 `align-items:center` 会让所有子控件**水平居中并收缩到内容宽度**，于是主题模式胶囊 / 主题色圆点 / 底部横条 / 横条大小全部居中（与上游截图左对齐不符）。修复：`.setting-item--stack` 显式加 `align-items:stretch`，子控件撑满整行、内容左对齐。用 Edge 无头浏览器实渲染新 CSS 截图核验：主题模式整条三等分、主题色/底部横条/横条大小全部左对齐，与目标图 1e2478c9 一致。全局审计确认没有其它 stack 类继承 center。版本号 v2.33→v2.34（三处 + Cargo.lock）。 |
-| v2.45 | 待推送 | **全项目空头承诺大扫除**：静态审计发现仍有一批「只有 Toast / 只有 UI 存储」的入口——站点体检、审计报告复制/导出、订阅历史、Kazumi 规则、站点打开/详情/多选、直播源设为当前、自定义直播 UA、沉浸标题字体、弹幕接口、外观布局开关（底部条模式/横条大小/每行封面/分类浏览/直播布局/唤出控制栏/自动横屏）。v2.45 全部接成真行为：新增 Rust `export_report` / `fetch_text` 命令，自定义 UA 参与直播 302 解析与 mpv 请求头，弹幕改为从用户配置接口拉取并解析 XML/JSON/纯文本（不再推送演示弹幕），外观设置经根节点 `data-*` 真正影响布局，Kazumi 规则 / 订阅历史 / 弹幕接口 / 站点收藏等本机数据持久化；沉浸观影模式切大屏视图、首页台词轮换接开关、独立播放器窗口切画中画、小窗拖动画面接窗口拖拽。仅 `adSkip`（需改 m3u8 分片清洗）、`downloadBackend` / `magnetPreferThunder`（需常驻 aria2/迅雷客户端）、`mpvExtInstalled`（内置 mpv 已覆盖 HLS/MP4/MKV，扩展包非必需）保留为设置项但未接后端，文档中明确说明。 |
+| v2.46 | 本次 | **第二轮审计：补掉三个「声称成功但没真做」的入口**。①分享按钮：`bindDetail` 新增 `onShare` 回调，把当前影片标题 + 当前选中集播放地址真正写入剪贴板（此前只弹「已复制」toast，`data-share` 根本没绑定）。②清空播放缓存：新增 Rust `clear_play_cache`，真删 `img-cache` 目录里的封面缓存文件并返回数量（此前只弹 toast）；确认对话框文案改为「封面图缓存」。③记住窗口尺寸：`AppState` 加 `window_size`，新增 Rust `window_save_size` / `window_get_size`，setup 启动时按记住的逻辑尺寸恢复主窗口（存逻辑像素、恢复时乘 DPI，只恢复尺寸不恢复位置以避开多显示器断屏）；设置页实时回显「已记住 N×M」（此前只弹 toast、尺寸固定 1280×800 从不恢复）。本机 `cargo check --offline` 与 `npm run build` 均通过。 |
+| v2.45 | `7d4152d5` | **全项目空头承诺大扫除**：静态审计发现仍有一批「只有 Toast / 只有 UI 存储」的入口——站点体检、审计报告复制/导出、订阅历史、Kazumi 规则、站点打开/详情/多选、直播源设为当前、自定义直播 UA、沉浸标题字体、弹幕接口、外观布局开关（底部条模式/横条大小/每行封面/分类浏览/直播布局/唤出控制栏/自动横屏）。v2.45 全部接成真行为：新增 Rust `export_report` / `fetch_text` 命令，自定义 UA 参与直播 302 解析与 mpv 请求头，弹幕改为从用户配置接口拉取并解析 XML/JSON/纯文本（不再推送演示弹幕），外观设置经根节点 `data-*` 真正影响布局，Kazumi 规则 / 订阅历史 / 弹幕接口 / 站点收藏等本机数据持久化；沉浸观影模式切大屏视图、首页台词轮换接开关、独立播放器窗口切画中画、小窗拖动画面接窗口拖拽。仅 `adSkip`（需改 m3u8 分片清洗）、`downloadBackend` / `magnetPreferThunder`（需常驻 aria2/迅雷客户端）、`mpvExtInstalled`（内置 mpv 已覆盖 HLS/MP4/MKV，扩展包非必需）保留为设置项但未接后端，文档中明确说明。 |
 | v2.41 | `0fac9df` | **把 v2.39 承诺但没接线的三项补成真功能**：①详情页线路加「屏蔽/恢复」按钮，写入 `sourceQuality.blockedLines`，播放与追剧中心同时跳过/显示已屏蔽线路；②设置页「画质偏好」与追剧中心「线路」双向同步，不再各存一份；③跨源续播接上行为：开启后按同标题、不同作品 ID 的历史进度比例，在时长就绪后近似续播一次（缺上游版本/片长强阳性元数据，故只做近似并标 Toast）；版本号 2.40→2.41。 |
 | v2.40 | `d477a9c` | **v2.39 追剧中心接线修复**：①逐集「已看」写入 `作品ID|集ID`，但渲染只读 `集ID`，点已看不会变色——渲染改为优先读复合键并兼容旧存档；②播放器保存书签时回调未传当前分集名，桌面端固定写成第 1 集——改为把播放器当前 `epName` 传到 `AppState.bookmarks`；③年度报告未按当前家庭成员过滤——改为只统计 `activeViewerId` 的非无痕观看事件，对齐上游 ViewerProfile 各自统计；版本号 2.39→2.40。 |
 | v2.39 | `4512cc1` | **对齐上游 1.7.0 全部 8 大功能组**（上游 `1f69c606` 300 文件大版本，采用"功能契约对齐"：Dart 技术栈无法逐行翻译，但数据模型/持久化/UI/交互/术语对齐上游契约）。新增 `src/pages/follow.ts` 追剧中心：逐集已看标记/分组/追剧日历/更新提醒/书签/线路管理(画质偏好+屏蔽站点线路)/播放诊断/家庭成员(儿童档案+分级)/年度报告，入口在「追片」页顶部与设置→协同与媒体。Rust `AppState` 新增 `ViewerProfile`（家庭档案，默认成员 `viewer-default`）、`SourceQualityPrefs`（线路偏好）、`ViewingEvent`（观看统计）、`Bookmark`（书签）及 `followWatched/followGroups/followReminders/perTitleRates/subtitleShifts/liveChannelLines` 等映射字段（全部 `#[serde(default)]` 兼容旧存档）；`AppSettings` 新增 `loudnessNormalize/timelinePreview/embeddedSubtitle/prefetchNext/rememberRatePerTitle/followReminderEnabled/preferQuality/crossSourceResume`。播放器加书签/截图按钮、按剧记住倍速、字幕时间偏移(-5~-1/0/+1/+5s)、本片书签跳转、观看事件上报(年度报告)；设置页「播放行为」加 8 项 1.7.0 开关；直播频道记住上次线路；多端同步页加「手机协助」面板(配对码+本机地址+连接说明)。版本号 2.38→2.39（前端 + tauri.conf + Cargo.toml/Cargo.lock）。 |
@@ -897,11 +898,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.45-portable.zip` 11,426,230 B，SHA256 `43cc59fe9bb31b61be4fd8a6dca8c2eaaac882e9a6cc2cd94b3dc690cdd67bd0`
 - 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。待真机验证：站点体检/审计导出、订阅历史与 Kazumi 导入、自定义直播 UA 生效、弹幕接口滚动、外观布局与沉浸/独立窗口开关生效。
 
+### 交付校验（v2.46，2026-12-20，第二轮空头承诺审计）
+
+- 审计方法：①比对前端 `invoke` 命令名与 Rust `generate_handler!` 注册命令的双向差集；②比对 `AppSettings` 前后端字段（camelCase 映射）；③比对页面 `data-action` 与 main.ts 处理分支，并逐个核实 handler 传参；④扫描 handler 里的纯 Toast 占位。前两类均为假阳性（`plugin:` 前缀是 Tauri 插件命令、`netdisk_poll` 是嵌套泛型正则漏匹配、AppSettings 是 serde camelCase 命名差）。
+- 真问题三个：分享按钮 `data-share` 在 `bindDetail` 里根本没绑定、只有一句假复制 Toast；「清空播放缓存」只弹 Toast 没删任何文件；「记住当前窗口尺寸」只弹 Toast、尺寸固定 1280×800 从不恢复。
+- 本次修复：①`bindDetail` 新增 `onShare` 回调，点分享把「标题 + 当前选中集地址」真写入剪贴板；②新增 Rust `clear_play_cache` 真删 `img-cache` 封面缓存并返回文件数，确认对话框文案同步更正；③`AppState` 加 `window_size`（`#[serde(default)]` 兼容旧存档），新增 Rust `window_save_size` / `window_get_size`，setup 启动时按逻辑尺寸 × DPI 恢复主窗口（只恢复尺寸不恢复位置）；设置页实时回显「已记住 N×M」。
+- 本地 `npm run build` 通过（`index-JSwj6Y3o.js`），`cargo check --offline` 通过（本机缺 rustfmt 组件，格式以 CI 为准）。待 CI / Release / 哈希补齐。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
 
-1. 打开 v2.45 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.45`，下载 `MisaTV-Tauri-v2.45-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.45-thin.msi` 或 `MisaTV-Tauri-v2.45-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
+1. 打开 v2.46 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.46`，下载 `MisaTV-Tauri-v2.46-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.46-thin.msi` 或 `MisaTV-Tauri-v2.46-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
 2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
 3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
 4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。

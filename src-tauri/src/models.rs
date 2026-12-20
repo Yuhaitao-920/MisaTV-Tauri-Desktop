@@ -1,5 +1,13 @@
 use serde::{Deserialize, Serialize};
 
+/// 记住的窗口尺寸（对齐上游 rememberWindowSize）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppState {
@@ -79,6 +87,9 @@ pub struct AppState {
     /// 直播频道上次线路记忆 channelId -> lineUrl（对齐上游 live channel line memory）。
     #[serde(default)]
     pub live_channel_lines: std::collections::HashMap<String, String>,
+    /// 记住的窗口尺寸（设置页「记住当前窗口尺寸」写入，启动时恢复；null=未记住）。
+    #[serde(default)]
+    pub window_size: Option<WindowSize>,
 }
 
 /// 家庭档案成员（对齐上游 family_profile_models.FamilyMember / viewer_identity.ViewerProfile）。
@@ -771,6 +782,7 @@ impl Default for AppState {
             per_title_rates: std::collections::HashMap::new(),
             subtitle_shifts: std::collections::HashMap::new(),
             live_channel_lines: std::collections::HashMap::new(),
+            window_size: None,
         }
     }
 }
