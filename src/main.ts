@@ -171,6 +171,13 @@ let listCache: Vod[] = [];
 /** 首页完整数据（未分类过滤），切换分类时本地即时过滤，避免重复联网。 */
 let homeAllList: VodList | null = null;
 /**
+ * 首页最后一次成功渲染的快照（已按分类/站点过滤、已应用内容过滤）。
+ * 返回主页时直接用它重绘，零网络、零闪动，且完整复原离开前的分类/分页/站点视图。
+ * 这是「返回不刷新主页站点」的确定性修复：单站点/分类视图的 fetchHome 带 site_key
+ * 不写磁盘缓存，原来只靠 fetchHomeCached 的抑制路径在这些场景必然失效。
+ */
+let homeRenderSnapshot: { list: VodList; siteName?: string } | null = null;
+/**
  * 站点分类缓存：上游 homeContent 返回分类，但 categoryContent/翻页响应经常不带 class。
  * 旧实现用响应里的空 categories 直接覆盖，导致分类条点几下就消失。
  */
@@ -1003,6 +1010,9 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
   rememberHomeCategories(activeSiteKey, filtered.categories);
   const categories = currentHomeCategories(filtered);
   const displayList: VodList = { ...filtered, categories };
+  // 记录成功渲染的快照，供返回主页时零网络复原（见 homeRenderSnapshot 注释）。
+  // loading=true 是分页/分类切换的临时空态，不能覆盖真实快照。
+  if (!loading) homeRenderSnapshot = { list: displayList, siteName: activeSiteName };
 
   if (viewMode === 'immersive') {
     host.innerHTML = renderImmersiveHome(
@@ -1991,6 +2001,14 @@ async function renderTab() {
       // 读取一次即清除，不影响之后主动切 Tab/下拉刷新触发的正常刷新。
       const skipSiteRefresh = suppressHomeSiteRefresh;
       suppressHomeSiteRefresh = false;
+      // 返回主页：直接用离开前的渲染快照复原，零网络、零闪动、不丢分类/分页状态。
+      // 这是「返回不刷新主页站点」的确定性修复：单站点/分类视图的 fetchHome 带 site_key
+      // 不写磁盘缓存，原来只靠 fetchHomeCached 的抑制路径在这些场景必然失效；
+      // 快照则无论缓存命中与否都能完整复原用户离开前的视图。
+      if (skipSiteRefresh && homeRenderSnapshot) {
+        paintHome(host, homeRenderSnapshot.list, false, homeRenderSnapshot.siteName);
+        break;
+      }
       // 冷启动秒开：先读上次缓存立即显示，再后台静默刷新，避免长时间停在加载态。
       let cached: VodList | null = null;
       try {

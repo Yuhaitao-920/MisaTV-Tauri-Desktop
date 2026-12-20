@@ -969,12 +969,33 @@ pub async fn fetch_detail<R: tauri::Runtime>(
     if spider_url.is_empty() {
         return Ok(fallback);
     }
+    // 对齐 resolve_play：detailContent 解析网盘分享链接（生成选集）同样依赖本机网盘
+    // Cookie。此前只有播放取链前同步，详情阶段未同步——用户扫码登录后立刻点进详情，
+    // 壳里仍是旧凭据/无凭据，夸克返回「分享链接失效或已取消」→ 选集为空。
+    // 这里在每次详情请求前把凭据同步给壳，避免「登录了却仍不显示剧集」。
+    if let Ok(dir) = app.path().app_data_dir() {
+        let cache_dir = dir.join("spider_cache").to_string_lossy().into_owned();
+        if let Err(e) = services::spider_runtime::sync_drive_accounts(
+            &app,
+            &state.netdisks,
+            &HashMap::new(),
+            &cache_dir,
+        ) {
+            log::warn!("同步网盘凭据到蜘蛛失败(detail): {e}");
+        }
+    }
     match services::spider_runtime::detail(&app, &site, &spider_url, &id).await {
-        Ok(list) => list
-            .list
-            .into_iter()
-            .next()
-            .ok_or_else(|| "蜘蛛未返回详情数据".to_string()),
+        Ok(list) => match list.list.into_iter().next() {
+            // 详情里带了选集：优先用详情数据（对齐上游 detailContent）。
+            Some(vod) if vod.play_url.as_ref().is_some_and(|u| !u.trim().is_empty()) => Ok(vod),
+            // 详情里没有选集：保留首页已带的 Vod（它可能有 playUrl），不要用空壳覆盖它，
+            // 否则首页明明有选集的剧集点进来反而变空。
+            Some(_) => Ok(fallback),
+            None => {
+                log::warn!("蜘蛛详情为空(id={id})，回退首页已带数据");
+                Ok(fallback)
+            }
+        },
         Err(e) => {
             log::warn!("蜘蛛详情失败，回退首页数据: {e}");
             Ok(fallback)
