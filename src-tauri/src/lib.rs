@@ -110,6 +110,7 @@ pub fn run() {
             commands::record_search,
             commands::clear_search_history,
             commands::export_backup,
+            commands::validate_backup,
             commands::import_backup,
             commands::import_live,
             commands::fetch_live_subscription,

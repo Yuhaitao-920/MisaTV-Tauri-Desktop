@@ -15,6 +15,7 @@ import {
   fetchLiveSubscription,
   homeCacheAge,
   importBackup,
+  validateBackup,
   importLive,
   importSubscription,
   mpv,
@@ -648,6 +649,85 @@ function renderBackupDialog(json: string) {
     } catch {
       text.select();
       showToast('请手动复制选中的文本');
+    }
+  });
+}
+
+/**
+ * 备份导入（对齐上游 backup_restore_flow：校验 → 脱敏预览 → 确认 → 再次校验 → 执行）。
+ * 四类个人数据逐项校验，损坏整类拒绝导入；确认后才覆盖本地。
+ */
+function renderBackupImportDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>导入备份</h2>
+      <p>粘贴此前导出的完整 JSON 备份。导入前会校验数据，损坏的备份将被拒绝；确认后才覆盖本地数据。</p>
+      <textarea id="restore-input" placeholder="粘贴备份 JSON" style="width:100%;height:160px;background:var(--card-2);color:var(--text);border:1px solid var(--divider);border-radius:14px;padding:12px;font-size:11px;font-family:monospace"></textarea>
+      <div id="restore-preview" class="restore-preview" hidden></div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-check>校验并预览</button>
+        <button class="btn-primary" data-apply hidden>确认覆盖导入</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const close = () => el.remove();
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  const input = el.querySelector<HTMLTextAreaElement>('#restore-input')!;
+  const preview = el.querySelector<HTMLElement>('#restore-preview')!;
+  const checkBtn = el.querySelector<HTMLButtonElement>('[data-check]')!;
+  const applyBtn = el.querySelector<HTMLButtonElement>('[data-apply]')!;
+  let validatedText = '';
+
+  checkBtn.addEventListener('click', async () => {
+    const text = input.value.trim();
+    if (!text) { showToast('请先粘贴备份 JSON'); return; }
+    checkBtn.textContent = '校验中…';
+    try {
+      const result = await validateBackup(text);
+      preview.hidden = false;
+      if (!result.formatKnown) {
+        preview.innerHTML = `<strong>无法识别的备份格式</strong><div>未导入任何数据。</div>`;
+        applyBtn.hidden = true;
+        showToast('无法识别的备份格式');
+      } else if (!result.canImport) {
+        preview.innerHTML = `<strong>备份校验未通过，未导入</strong>${result.previewLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}`;
+        applyBtn.hidden = true;
+        showToast('备份校验未通过，未导入');
+      } else {
+        preview.innerHTML = `<strong>校验通过，确认后将按下列方式恢复：</strong>${result.previewLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}`;
+        validatedText = text;
+        applyBtn.hidden = false;
+      }
+    } catch (e) {
+      preview.hidden = true;
+      showToast(`校验失败：${String(e)}`);
+    } finally {
+      checkBtn.textContent = '校验并预览';
+    }
+  });
+
+  applyBtn.addEventListener('click', async () => {
+    if (!validatedText) return;
+    applyBtn.textContent = '导入中…';
+    try {
+      // 应用前再次校验，防止确认按钮绕过校验（对齐上游 backup_restore_flow）。
+      const recheck = await validateBackup(validatedText);
+      if (!recheck.canImport) {
+        showToast('备份校验未通过，未导入');
+        return;
+      }
+      await importBackup(validatedText);
+      await store.init();
+      void renderTab();
+      close();
+      showToast('备份已恢复，建议重启应用');
+    } catch (e) {
+      showToast(`导入失败：${String(e)}`);
+    } finally {
+      applyBtn.textContent = '确认覆盖导入';
     }
   });
 }
@@ -1973,24 +2053,7 @@ async function renderTab() {
             showToast(`导出日志失败：${String(e)}`);
           }
         },
-        onBackupImport: () =>
-          renderTextImportDialog(
-            '导入备份',
-            '粘贴此前导出的完整 JSON 备份，将覆盖现有站点、收藏、历史与设置。',
-            '备份 JSON',
-            async (text) => {
-              try {
-                return await importBackup(text);
-              } catch (e) {
-                throw new Error(`导入失败：${String(e)}`);
-              }
-            },
-            async () => {
-              await store.init();
-              void renderTab();
-              showToast('备份已恢复，请重启应用');
-            },
-          ),
+        onBackupImport: () => renderBackupImportDialog(),
         onSiteCheck: () => openAuditDialog(),
         onTombstone: () => showToast('墓碑源管理：在订阅中维护'),
         onAbout: () => renderAboutDialog(),

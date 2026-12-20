@@ -738,6 +738,25 @@ export async function exportBackup(): Promise<string> {
   return invoke<string>('export_backup');
 }
 
+/** 备份导入决策（对齐上游 backup_import_policy）：逐类校验 + 脱敏预览，损坏拒绝导入。 */
+export interface BackupCategoryDecision {
+  category: string;
+  presence: string;
+  action: string;
+  count: number;
+  reason: string | null;
+}
+export interface BackupValidation {
+  canImport: boolean;
+  formatKnown: boolean;
+  previewLines: string[];
+  categories: BackupCategoryDecision[];
+}
+
+export async function validateBackup(json: string): Promise<BackupValidation> {
+  return invoke<BackupValidation>('validate_backup', { json });
+}
+
 export async function importBackup(json: string): Promise<number> {
   return invoke<number>('import_backup', { json });
 }

@@ -419,7 +419,238 @@ pub fn export_backup(store: State<'_, StateStore>) -> Result<String, String> {
     serde_json::to_string_pretty(&store.snapshot()).map_err(|e| e.to_string())
 }
 
+/// 备份导入决策（对齐上游 backup_import_policy.dart）。
+/// 四类个人数据逐项校验：损坏整类拒绝、缺失保留本地、显式空/有条目需确认覆盖。
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupCategoryDecision {
+    pub category: String,
+    /// missing / explicitEmpty / present / corrupted
+    pub presence: String,
+    /// keepLocal / clearLocal / replaceWithImported / rejectCorrupted / needsConfirmation
+    pub action: String,
+    pub count: usize,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupValidation {
+    pub can_import: bool,
+    pub format_known: bool,
+    /// 脱敏预览行，只说保留/替换 N 条/清空/拒绝，不显示任何凭据内容。
+    pub preview_lines: Vec<String>,
+    pub categories: Vec<BackupCategoryDecision>,
+}
+
+fn backup_nonempty_string(v: Option<&serde_json::Value>) -> bool {
+    matches!(v, Some(serde_json::Value::String(s)) if !s.trim().is_empty())
+}
+
+fn backup_optional_string(v: Option<&serde_json::Value>) -> bool {
+    matches!(v, None | Some(serde_json::Value::Null))
+        || matches!(v, Some(serde_json::Value::String(_)))
+}
+
+fn backup_optional_num(v: Option<&serde_json::Value>) -> bool {
+    matches!(v, None | Some(serde_json::Value::Null))
+        || matches!(v, Some(serde_json::Value::Number(_)))
+}
+
+/// 校验单个 favorites 条目：id 非空字符串，title/cover/memberId 可选字符串。
+fn backup_valid_favorite(v: &serde_json::Value) -> bool {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    backup_nonempty_string(obj.get("id"))
+        && backup_optional_string(obj.get("title"))
+        && backup_optional_string(obj.get("cover"))
+        && backup_optional_string(obj.get("memberId"))
+}
+
+/// 校验单个 history 条目：id 非空字符串，title 字符串，progress 可选数字，memberId 可选字符串。
+fn backup_valid_history(v: &serde_json::Value) -> bool {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    backup_nonempty_string(obj.get("id"))
+        && backup_optional_string(obj.get("title"))
+        && backup_optional_string(obj.get("cover"))
+        && backup_optional_num(obj.get("progress"))
+        && backup_optional_string(obj.get("memberId"))
+}
+
+/// 校验单个搜索历史条目：非空字符串。
+fn backup_valid_search(v: &serde_json::Value) -> bool {
+    matches!(v, serde_json::Value::String(s) if !s.trim().is_empty())
+}
+
+/// 校验单个网盘账号：provider 非空字符串，凭据字段可选字符串，extra 为 string->string 映射。
+fn backup_valid_netdisk(v: &serde_json::Value) -> bool {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    if !backup_nonempty_string(obj.get("provider")) {
+        return false;
+    }
+    for key in ["session", "cookie", "token", "nickname", "avatar", "username"] {
+        if !backup_optional_string(obj.get(key)) {
+            return false;
+        }
+    }
+    if let Some(extra) = obj.get("extra") {
+        match extra {
+            serde_json::Value::Null => {}
+            serde_json::Value::Object(map) => {
+                for val in map.values() {
+                    if !matches!(val, serde_json::Value::String(_)) {
+                        return false;
+                    }
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// 校验单个 WebDAV 账号：name/url 非空字符串，username/password 可选字符串。
+fn backup_valid_webdav(v: &serde_json::Value) -> bool {
+    let obj = match v.as_object() {
+        Some(o) => o,
+        None => return false,
+    };
+    backup_nonempty_string(obj.get("name"))
+        && backup_nonempty_string(obj.get("url"))
+        && backup_optional_string(obj.get("username"))
+        && backup_optional_string(obj.get("password"))
+}
+
+/// 一个类别的决策：缺失→保留本地；空数组→确认后清空；全合法→确认后替换；含坏条目→整类拒绝。
+/// keys 中每项为 (字段名, 该项校验器)；一个类别可由多个数组组成（网盘凭据 = netdisks + webdavs）。
+fn backup_category_decision(
+    category: &str,
+    root: &serde_json::Value,
+    keys: &[(&str, fn(&serde_json::Value) -> bool)],
+) -> BackupCategoryDecision {
+    let mut present_any = false;
+    let mut all: Vec<(&str, &serde_json::Value)> = Vec::new();
+    for (key, _valid) in keys {
+        match root.get(*key) {
+            None => {}
+            Some(serde_json::Value::Null) => present_any = true,
+            Some(serde_json::Value::Array(arr)) => {
+                present_any = true;
+                for v in arr {
+                    all.push((key, v));
+                }
+            }
+            Some(_) => {
+                return BackupCategoryDecision {
+                    category: category.into(),
+                    presence: "corrupted".into(),
+                    action: "rejectCorrupted".into(),
+                    count: 0,
+                    reason: Some(format!("{key} 不是数组")),
+                };
+            }
+        }
+    }
+    if !present_any {
+        return BackupCategoryDecision {
+            category: category.into(),
+            presence: "missing".into(),
+            action: "keepLocal".into(),
+            count: 0,
+            reason: None,
+        };
+    }
+    // 逐项按各自字段的校验器校验；混合好坏条目按整类损坏处理。
+    for (key, v) in &all {
+        let valid = keys.iter().find(|(k, _)| k == key).map(|(_, f)| *f).unwrap();
+        if !valid(v) {
+            return BackupCategoryDecision {
+                category: category.into(),
+                presence: "corrupted".into(),
+                action: "rejectCorrupted".into(),
+                count: 0,
+                reason: Some("invalidItem".into()),
+            };
+        }
+    }
+    let count = all.len();
+    if count == 0 {
+        BackupCategoryDecision {
+            category: category.into(),
+            presence: "explicitEmpty".into(),
+            action: "needsConfirmation".into(),
+            count: 0,
+            reason: None,
+        }
+    } else {
+        BackupCategoryDecision {
+            category: category.into(),
+            presence: "present".into(),
+            action: "needsConfirmation".into(),
+            count,
+            reason: None,
+        }
+    }
+}
+
+/// 校验备份 JSON（导入前调用）。对齐上游 backup_import_policy：
+/// 逐项校验四类个人数据，损坏整类拒绝导入；返回脱敏预览供用户确认。
+#[tauri::command]
+pub fn validate_backup(json: String) -> Result<BackupValidation, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(&json).map_err(|e| format!("备份 JSON 解析失败: {e}"))?;
+    let root = value.as_object().ok_or_else(|| "备份根节点不是对象".to_string())?;
+    // 桌面端原生备份就是完整 AppState（camelCase）；要求至少有一个已知字段。
+    let known = [
+        "settings", "sites", "siteConfigs", "favorites", "history", "liveChannels", "viewerProfiles",
+    ];
+    let format_known = known.iter().any(|k| root.contains_key(*k));
+
+    let categories = vec![
+        backup_category_decision("favorites", &value, &[("favorites", backup_valid_favorite as fn(&serde_json::Value) -> bool)]),
+        backup_category_decision("history", &value, &[("history", backup_valid_history as fn(&serde_json::Value) -> bool)]),
+        backup_category_decision("searchHistory", &value, &[("searchHistory", backup_valid_search as fn(&serde_json::Value) -> bool)]),
+        backup_category_decision("driveAccounts", &value, &[
+            ("netdisks", backup_valid_netdisk as fn(&serde_json::Value) -> bool),
+            ("webdavs", backup_valid_webdav as fn(&serde_json::Value) -> bool),
+        ]),
+    ];
+
+    let has_corrupted = categories.iter().any(|c| c.action == "rejectCorrupted");
+    let can_import = format_known && !has_corrupted;
+
+    let labels = ["收藏", "观看历史", "搜索历史", "网盘凭据"];
+    let preview_lines: Vec<String> = categories
+        .iter()
+        .zip(labels.iter())
+        .map(|(c, label)| match c.action.as_str() {
+            "keepLocal" => format!("{label}：备份未携带 → 保留本地"),
+            "rejectCorrupted" => format!("{label}：内容损坏（{}）→ 拒绝导入", c.reason.as_deref().unwrap_or("invalid")),
+            "needsConfirmation" if c.presence == "explicitEmpty" => format!("{label}：备份显式为空 → 确认后清空本地"),
+            "needsConfirmation" => format!("{label}：备份含 {} 条 → 确认后替换本地", c.count),
+            "clearLocal" => format!("{label}：确认清空本地"),
+            _ => format!("{label}：将替换为导入的 {} 条", c.count),
+        })
+        .collect();
+
+    Ok(BackupValidation {
+        can_import,
+        format_known,
+        preview_lines,
+        categories,
+    })
+}
+
 /// 从 JSON 备份恢复状态；仅覆盖已知字段，未知字段忽略。
+/// 调用前端必须先走 validate_backup 并让用户确认；此处做第二道类型校验防止绕过。
 #[tauri::command]
 pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize, String> {
     let value: serde_json::Value =
