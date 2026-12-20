@@ -913,7 +913,11 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 ### 交付校验（v2.47，2026-12-20，第三轮审计：设置页注入缺口）
 - 审计方法：①前端 `invoke` 命令名 vs Rust `generate_handler!` 双向差集（假阳性：`plugin:` 前缀插件命令、`netdisk_poll` 嵌套泛型漏匹配）；②`AppSettings` 前后端字段（serde camelCase 命名差，假阳性）；③全部 `data-action` 逐条核实 handler 绑定；④handler 纯 Toast 占位扫描；⑤本轮新增四角度——命令参数名匹配（Tauri 默认 camelCase↔snake_case 转换，假阳性）、空 `catch` 吞错误（仅直播解析失败有意回退）、Rust `unwrap`/`panic`（启动 expect + Mutex 锁，合理）、**第三方数据 innerHTML 注入**。
 - 唯一真缺口：`settings.ts` 是 11 个页面里唯一零转义的，订阅名/URL、站点名/API/key、直播源名/URL（来自用户导入的第三方订阅）直接拼进 innerHTML。新增 `esc()` 并对 14 处第三方字符串插值统一转义（含折叠摘要）；验证 `<img src=x onerror=alert(1)>` 被转成实体、无法闭合标签。其余页面均已转义、`showToast` 走 `textContent`、备份 JSON 走 `escapeHtml`，无同类缺口。
-- 本地 `npm run build` 通过（`index-CxOmUOze.js`）。CI / Release / 哈希待补。
+- 本地 `npm run build` 通过（`index-CxOmUOze.js`）。CI run `50575766136` success；Release v2.47（id `489680838`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.47
+- 全内置 MSI `MisaTV-Tauri-v2.47-full.msi` 181,399,713 B，SHA256 `6cd33680f82638de39aaa1df3c460a07372bcf89d10fee82269055105c6d850c`
+- 瘦包 MSI `MisaTV-Tauri-v2.47-thin.msi` 6,991,872 B，SHA256 `f450c5d419e3038863c13705f8169cdda9a8424ef010174971c29bc3ed45773f`
+- 便携 ZIP `MisaTV-Tauri-v2.47-portable.zip` 11,446,233 B，SHA256 `035a7ea2648cfb991be9abc5d93c44d7cee976797a161ad93a029091d1b6544f`
+- 全内置 artifact 24 段 Range 并发下载，`testzip()` 通过；两个 MSI 头 `d0cf11e0`，便携包头 `504b0304`。说明：本轮 CI 触发两次（先 CRLF blob 后规范为 LF），最终交付取 LF 版 run `50575766136`；Android APK 连续 failure 是既有的 TVBox 依赖拉取/APK 构建问题，与桌面版改动无关。
 
 ### 另一台电脑如何更新
 
