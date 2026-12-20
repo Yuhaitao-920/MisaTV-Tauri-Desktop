@@ -87,7 +87,7 @@ import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './p
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
-import { bindPlayer, renderPlayer, type LivePlayerInfo, type LiveLine } from './pages/player';
+import { bindPlayer, renderPlayer, setSyncplayActive, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
   renderDavBrowse, bindDavBrowse,
   renderMediaLibrary, bindMediaLibrary, type MediaTab,
@@ -1791,6 +1791,8 @@ function openFeatureFromSettings(feature: string) {
       if (key === 'immersiveFontScale') applyUiSettings();
     },
     onOpenUrl: (url, title) => openPlayer(title, url),
+    getNowPlaying: nowPlayingForParty,
+    onSyncplayRemote: applySyncplayRemote,
   });
 }
 
@@ -2147,6 +2149,8 @@ async function renderTab() {
           await store.patch({ settings: { ...s, contentFilterEnabled: enabled } });
           void renderTab();
         },
+        getNowPlaying: nowPlayingForParty,
+        onSyncplayRemote: applySyncplayRemote,
       });
       break;
     case 'settings': {
@@ -2955,6 +2959,7 @@ try {
 void bindRuntimeDownloadProgress();
 void bindVideoDownloadProgress();
 void bindTvAssistActions();
+void bindSyncplayState();
 
 /* ============================================================
  * 手机协助动作桥（对齐上游 tv_assist_action_router / phone 提交动作）
@@ -3079,4 +3084,44 @@ async function handleTvAssistAction(cmd: TvAssistAction) {
 
 async function bindTvAssistActions() {
   await listen<TvAssistAction>('tv-assist-action', (e) => { void handleTvAssistAction(e.payload); });
+}
+
+/* ============================================================
+ * 一起看 Syncplay 联动：提供当前播放媒体 + 应用远端播放状态
+ * ============================================================ */
+/** 当前正在播放的媒体（一起看共享用）。优先源地址（可直接分享），无则内置代理地址。 */
+function nowPlayingForParty(): { url: string; title: string; episode: string; duration: number } | null {
+  if (overlay !== 'player' || !currentPlayUrl) return null;
+  const url = currentPlaySourceUrl || currentPlayUrl;
+  const idx = currentEpisodes.findIndex((e) => e.url === currentPlaySourceUrl || e.url === currentPlayUrl);
+  const episode = idx >= 0 ? currentEpisodes[idx].name : '';
+  return { url, title: currentTitle || '', episode, duration: 0 };
+}
+
+let lastSyncplayApplyAt = 0;
+/** 应用远端播放状态到本机播放器：仅在显式 seek/pause 时联动，带冷却避免回声。 */
+function applySyncplayRemote(position: number, paused: boolean, doSeek: boolean) {
+  if (overlay !== 'player') return;
+  const now = Date.now();
+  // 日常心跳（不带 doSeek）也同步暂停态，但 seek 只在显式请求或冷却过时执行。
+  void mpv.getState().then((st) => {
+    if (paused !== st.paused) {
+      if (paused) void mpv.pause().catch(() => {});
+      else void mpv.play().catch(() => {});
+    }
+    if (doSeek || now - lastSyncplayApplyAt > 8000) {
+      const delta = position - (st.timePos || 0);
+      if (Number.isFinite(delta) && Math.abs(delta) > 1.5) {
+        void mpv.seek(delta).catch(() => {});
+        lastSyncplayApplyAt = now;
+      }
+    }
+  }).catch(() => {});
+}
+
+/** 一起看：订阅 Rust 会话状态，驱动播放器进度上报开关。 */
+async function bindSyncplayState() {
+  await listen<{ connected: boolean }>('syncplay-state', (e) => {
+    setSyncplayActive(!!e.payload?.connected);
+  });
 }

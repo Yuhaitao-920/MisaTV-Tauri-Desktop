@@ -1965,3 +1965,45 @@ pub fn tv_assist_reject(
 pub fn tv_assist_action_result(request_id: String, result: serde_json::Value) {
     services::tv_assist::action_result(request_id, result);
 }
+
+// ---------- 一起看 Syncplay（对齐上游 party/watch_party + syncplay_client）：真 TCP/STARTTLS 协议 ----------
+#[tauri::command]
+pub fn syncplay_connect(
+    app: tauri::AppHandle,
+    endpoint: String,
+    room: String,
+    username: String,
+    use_tls: Option<bool>,
+) -> Result<services::syncplay::SessionState, String> {
+    services::syncplay::connect(app, endpoint, room, username, use_tls)
+}
+
+#[tauri::command]
+pub fn syncplay_disconnect() -> services::syncplay::SessionState {
+    services::syncplay::disconnect()
+}
+
+#[tauri::command]
+pub fn syncplay_status() -> services::syncplay::SessionState {
+    services::syncplay::status()
+}
+
+#[tauri::command]
+pub fn syncplay_set_file(name: String, duration: f64) -> Result<(), String> {
+    services::syncplay::set_file(name, duration)
+}
+
+#[tauri::command]
+pub fn syncplay_publish(position: f64, paused: bool, do_seek: bool) -> Result<(), String> {
+    services::syncplay::publish(position, paused, do_seek)
+}
+
+#[tauri::command]
+pub fn syncplay_chat(message: String) -> Result<(), String> {
+    services::syncplay::chat(message)
+}
+
+#[tauri::command]
+pub fn syncplay_request_list() -> Result<(), String> {
+    services::syncplay::request_list()
+}

@@ -177,6 +177,13 @@ pub fn run() {
             commands::tv_assist_approve,
             commands::tv_assist_reject,
             commands::tv_assist_action_result,
+            commands::syncplay_connect,
+            commands::syncplay_disconnect,
+            commands::syncplay_status,
+            commands::syncplay_set_file,
+            commands::syncplay_publish,
+            commands::syncplay_chat,
+            commands::syncplay_request_list,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

@@ -2,9 +2,15 @@ import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
+  syncplayPublish,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
+
+/** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
+let syncplayActive = false;
+let lastSyncplayPublishAt = 0;
+export function setSyncplayActive(active: boolean) { syncplayActive = active; }
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
 const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
@@ -1630,6 +1636,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // 视频实际在播但图标卡在「▶」，正是用户截图的现象。必须在直播 return 之前同步。
       const realPlaying = !st.paused;
       if (playing !== realPlaying) { playing = realPlaying; setPlayingIcon(); }
+      // 一起看：被动上报本地进度（不带 doSeek，不影响房主）；约每 2 秒一次。
+      if (syncplayActive && Date.now() - lastSyncplayPublishAt > 2000) {
+        lastSyncplayPublishAt = Date.now();
+        void syncplayPublish(st.timePos || 0, st.paused, false).catch(() => {});
+      }
       if (duration > 86400) setLiveUI(true); // 上游：未知时长直播接近 Duration 上限
       // 「详情」悬浮层：每秒刷新一次动态指标（时钟/进度/缓冲/网速/音量/倍速），
       // 媒体静态属性（分辨率/编码等）由 refreshMediaStats 节流到 3s。

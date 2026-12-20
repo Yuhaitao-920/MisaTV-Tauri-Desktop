@@ -1,10 +1,14 @@
+import { listen } from '@tauri-apps/api/event';
 import {
   netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin, saveNetdisk,
   ucTvCreate, ucTvPoll, ucTvExchange,
   openExternal, getState, webdavList, parseMagnet, probeRange,
   spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList, setBossKey,
+  syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
+  syncplayRequestList, encodePartyMedia, decodePartyMedia,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
+  type SyncplayState, type SyncplayEvent,
 } from '../api';
 import { icons } from '../components/icons';
 import {
@@ -26,6 +30,10 @@ export interface FeatureHandlers {
    * 由调用方负责落盘 contentFilterEnabled。
    */
   onFilterToggle?: (enabled: boolean) => boolean | void | Promise<boolean | void>;
+  /** 当前正在播放的媒体（一起看共享用），返回 null 表示没有在播放。 */
+  getNowPlaying?: () => { url: string; title: string; episode: string; duration: number } | null;
+  /** 一起看远端状态需要联动播放器时回调（seek/pause）。 */
+  onSyncplayRemote?: (position: number, paused: boolean, doSeek: boolean) => void;
 }
 
 /** 对齐上游 kBossKeyShortcuts：默认未设置，不替用户占用任何全局组合键。 */
@@ -707,42 +715,110 @@ function epgDialog() {
   });
 }
 
-async function syncplayDialog() {
-  const el = dialog('Syncplay 一起看', `<div id="sp-result">加载中…</div>
+async function syncplayDialog(handlers: FeatureHandlers = {}) {
+  const el = dialog('一起看 · Syncplay', `
+    <p class="feat-note">房主与观众连接同一个 Syncplay 公共服务器、进入同一房间，即可跨网同步播放进度。官方端点自动启用加密（STARTTLS）；也可填自建服务器。播放地址只在本机间通过房间传递。</p>
+    <div id="sp-result">加载中…</div>
     <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>`);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
   const result = el.querySelector<HTMLElement>('#sp-result')!;
-  const render = async () => {
-    const rooms = await syncList();
+  let state: SyncplayState = await syncplayStatus().catch(() => ({
+    connected: false, hosting: false, endpoint: 'syncplay.pl:8996', room: '', username: '',
+    tls: true, members: [], fileName: '', message: '', lastPosition: 0, lastPaused: true,
+  }));
+  const feed: Array<{ who: string; text: string }> = [];
+
+  const render = () => {
+    const members = state.members.length
+      ? state.members.map((m) => `<span class="chip">${esc(m)}</span>`).join(' ')
+      : '<span class="empty">房间内暂无其他成员</span>';
+    const media = decodePartyMedia(state.fileName);
     result.innerHTML = `
-      <div class="setting-item"><span class="setting-item__label">我的昵称</span></div>
-      <input id="sp-user" class="dialog-input" value="观众" />
-      <div class="setting-item" style="margin-top:10px"><span class="setting-item__label">创建房间</span></div>
-      <input id="sp-name" class="dialog-input" placeholder="房间名" />
-      <div class="dialog__actions"><button class="btn-primary" data-create>创建</button></div>
-      <div class="panel__title" style="margin-top:14px">房间列表</div>
-      ${rooms.length ? rooms.map((r) => `
-        <div class="list-row" data-room="${esc(r.id)}">
-          <div class="list-row__body"><div class="list-row__title">${esc(r.name)}</div><div class="list-row__sub">${r.members.length} 人 · ${r.playing ? '播放中' : '暂停'} · ${r.position.toFixed(0)}s</div></div>
-        </div>`).join('') : '<div class="empty">暂无房间</div>'}
-    `;
-    result.querySelector('[data-create]')?.addEventListener('click', async () => {
-      const name = result.querySelector<HTMLInputElement>('#sp-name')!.value.trim();
-      const user = result.querySelector<HTMLInputElement>('#sp-user')!.value.trim() || '观众';
-      if (!name) return;
-      await syncCreate(name, '', user);
-      await render();
+      <div class="setting-item"><span class="setting-item__label">服务器</span></div>
+      <input id="sp-endpoint" class="dialog-input" value="${esc(state.endpoint)}" placeholder="syncplay.pl:8996" ${state.connected ? 'disabled' : ''} />
+      <div class="setting-item" style="margin-top:8px"><span class="setting-item__label">我的昵称</span></div>
+      <input id="sp-user" class="dialog-input" value="${esc(state.username || '观众')}" ${state.connected ? 'disabled' : ''} />
+      <div class="setting-item" style="margin-top:8px"><span class="setting-item__label">房间名</span></div>
+      <input id="sp-room" class="dialog-input" value="${esc(state.room)}" placeholder="留空则与服务器同名" ${state.connected ? 'disabled' : ''} />
+      <div class="dialog__actions" style="margin-top:10px">
+        ${state.connected
+          ? '<button class="btn-ghost" data-disconnect>断开</button>'
+          : '<button class="btn-primary" data-connect>加入房间</button>'}
+        <button class="btn-ghost" data-share ${state.connected ? '' : 'disabled'}>共享当前播放</button>
+      </div>
+      <div class="setting-item" style="margin-top:12px"><span class="setting-item__label">状态</span></div>
+      <div class="sub-hint">${esc(state.message || (state.connected ? '已连接' : '未连接'))} · ${state.connected ? (state.tls ? '已加密' : '明文') : ''}</div>
+      <div class="panel__title" style="margin-top:10px">房间成员</div>
+      <div>${members}</div>
+      ${media ? `<div class="sub-hint" style="margin-top:8px">正在共享：<b>${esc(media[1] || media[0].slice(0, 60))}</b>${media[2] ? ' · ' + esc(media[2]) : ''}</div>` : ''}
+      <div class="panel__title" style="margin-top:10px">聊天 / 同步指令</div>
+      <div id="sp-feed" class="sp-feed">${feed.slice(-40).map((f) => `<div><b>${esc(f.who || '系统')}</b>：${esc(f.text)}</div>`).join('')}</div>
+      <div class="dialog__actions" style="margin-top:8px">
+        <input id="sp-chat" class="dialog-input" placeholder="发消息 / @misa:sync:120.0 请求同步" />
+        <button class="btn-ghost" data-send>发送</button>
+      </div>`;
+
+    result.querySelector('[data-connect]')?.addEventListener('click', async () => {
+      const endpoint = (result.querySelector<HTMLInputElement>('#sp-endpoint')!.value).trim() || 'syncplay.pl:8996';
+      const user = (result.querySelector<HTMLInputElement>('#sp-user')!.value).trim() || '观众';
+      const room = (result.querySelector<HTMLInputElement>('#sp-room')!.value).trim() || 'misatv';
+      try {
+        state = await syncplayConnect(endpoint, room, user, null);
+        feed.push({ who: '系统', text: `正在连接 ${endpoint} · 房间 ${room}` });
+        render();
+      } catch (e) { feed.push({ who: '错误', text: String(e) }); render(); }
     });
-    result.querySelectorAll<HTMLElement>('[data-room]').forEach((row) => {
-      row.addEventListener('click', async () => {
-        const user = result.querySelector<HTMLInputElement>('#sp-user')!.value.trim() || '观众';
-        const room = await syncJoin(row.dataset.room!, user);
-        await syncCommand(room.id, 'play', 0, user);
-        await render();
-      });
+    result.querySelector('[data-disconnect]')?.addEventListener('click', async () => {
+      state = await syncplayDisconnect();
+      feed.push({ who: '系统', text: '已断开' });
+      render();
     });
+    result.querySelector('[data-share]')?.addEventListener('click', async () => {
+      const now = handlers.getNowPlaying?.();
+      if (!now) { feed.push({ who: '提示', text: '当前没有正在播放的视频' }); render(); return; }
+      const encoded = encodePartyMedia(now.url, now.title, now.episode);
+      if (!encoded) { feed.push({ who: '提示', text: '播放地址过长，无法共享' }); render(); return; }
+      try {
+        await syncplaySetFile(encoded, now.duration || 0);
+        feed.push({ who: '系统', text: `已共享：${now.title || now.url.slice(0, 50)}` });
+        render();
+      } catch (e) { feed.push({ who: '错误', text: String(e) }); render(); }
+    });
+    const send = () => {
+      const input = result.querySelector<HTMLInputElement>('#sp-chat')!;
+      const text = input.value.trim();
+      if (!text) return;
+      void syncplayChat(text).then(() => { input.value = ''; }).catch((e) => { feed.push({ who: '错误', text: String(e) }); render(); });
+    };
+    result.querySelector('[data-send]')?.addEventListener('click', send);
+    result.querySelector<HTMLInputElement>('#sp-chat')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
   };
-  try { await render(); } catch (e) { result.textContent = `失败：${String(e)}`; }
+
+  // 订阅房间事件：更新面板 + 联动播放器。
+  const un = await listen<SyncplayEvent>('syncplay-event', (e) => {
+    const ev = e.payload;
+    if (ev.kind === 'state') {
+      handlers.onSyncplayRemote?.(ev.position, ev.paused, ev.doSeek);
+    } else if (ev.kind === 'chat') {
+      feed.push({ who: ev.username || '成员', text: ev.message });
+    } else if (ev.kind === 'userJoined') {
+      feed.push({ who: '系统', text: `${ev.username} 加入了房间` });
+    } else if (ev.kind === 'userLeft') {
+      feed.push({ who: '系统', text: `${ev.username} 离开了房间` });
+    } else if (ev.kind === 'fileChanged') {
+      const media = decodePartyMedia(ev.fileName);
+      feed.push({ who: ev.username || '成员', text: media ? `共享了 ${media[1] || media[0].slice(0, 50)}` : '更换了共享文件' });
+    } else if (ev.kind === 'error') {
+      feed.push({ who: '错误', text: ev.message });
+    }
+    void syncplayStatus().then((s) => { state = s; render(); }).catch(() => {});
+  });
+  const unState = await listen<SyncplayState>('syncplay-state', (e) => { state = e.payload; render(); });
+  // 弹窗关闭时退订。
+  const closeBtn = el.querySelector('[data-close]')!;
+  closeBtn.addEventListener('click', () => { un(); unState(); }, { once: true });
+
+  render();
 }
 
 async function bossKeyDialog(handlers: FeatureHandlers) {
@@ -805,7 +881,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'spider': void spiderDialog(); break;
         case 'epg': epgDialog(); break;
         case 'syncplay':
-        case 'syncplay-join': void syncplayDialog(); break;
+        case 'syncplay-join': void syncplayDialog(handlers); break;
         case 'device-name': void deviceNameDialog(); break;
         case 'filter-words': void filterWordsDialog(handlers); break;
         case 'boss-key': void bossKeyDialog(handlers); break;
@@ -862,7 +938,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     case 'spider': void spiderDialog(); break;
     case 'epg': epgDialog(); break;
     case 'syncplay':
-    case 'syncplay-join': void syncplayDialog(); break;
+    case 'syncplay-join': void syncplayDialog(handlers); break;
     case 'device-name': deviceNameDialog(); break;
     case 'filter-words': void filterWordsDialog(handlers); break;
     case 'boss-key': void bossKeyDialog(handlers); break;

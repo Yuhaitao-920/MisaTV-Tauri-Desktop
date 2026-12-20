@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "misatv-rust"
-version = "2.59.0"
+version = "2.60.0"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -2181,6 +2181,7 @@ dependencies = [
  "qrcode",
  "quick-xml 0.37.5",
  "regex",
+ "rustls",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2194,6 +2195,7 @@ dependencies = [
  "tauri-plugin-spider",
  "tiny_http",
  "tokio",
+ "webpki-roots",
  "url",
 ]
 

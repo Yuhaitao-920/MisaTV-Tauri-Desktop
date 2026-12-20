@@ -1814,3 +1814,71 @@ export async function tvAssistReject(requestId: string): Promise<TvAssistState> 
 export async function tvAssistActionResult(requestId: string, result: Record<string, unknown>): Promise<void> {
   return invoke<void>('tv_assist_action_result', { requestId, result });
 }
+
+/* ============================================================
+ * 一起看 Syncplay（对齐上游 party/watch_party + syncplay_client）
+ * ============================================================ */
+export interface SyncplayState {
+  connected: boolean;
+  hosting: boolean;
+  endpoint: string;
+  room: string;
+  username: string;
+  tls: boolean;
+  members: string[];
+  fileName: string;
+  message: string;
+  lastPosition: number;
+  lastPaused: boolean;
+}
+export interface SyncplayEvent {
+  kind: string; // connected/disconnected/joined/userJoined/userLeft/fileChanged/chat/state/roster/error
+  username: string;
+  message: string;
+  fileName: string;
+  position: number;
+  paused: boolean;
+  doSeek: boolean;
+  setBy: string;
+  members: string[];
+}
+
+/** 连接 Syncplay 服务器并加入房间（官方端点自动 STARTTLS）。 */
+export async function syncplayConnect(endpoint: string, room: string, username: string, useTls?: boolean | null): Promise<SyncplayState> {
+  return invoke<SyncplayState>('syncplay_connect', { endpoint, room, username, useTls: useTls ?? null });
+}
+export async function syncplayDisconnect(): Promise<SyncplayState> { return invoke<SyncplayState>('syncplay_disconnect'); }
+export async function syncplayStatus(): Promise<SyncplayState> { return invoke<SyncplayState>('syncplay_status'); }
+/** 声明当前播放文件（媒体地址编码进 file.name）。 */
+export async function syncplaySetFile(name: string, duration: number): Promise<void> { return invoke<void>('syncplay_set_file', { name, duration }); }
+/** 上报播放状态；doSeek=true 表示显式暂停/拖动，会影响房主。 */
+export async function syncplayPublish(position: number, paused: boolean, doSeek: boolean): Promise<void> { return invoke<void>('syncplay_publish', { position, paused, doSeek }); }
+export async function syncplayChat(message: string): Promise<void> { return invoke<void>('syncplay_chat', { message }); }
+export async function syncplayRequestList(): Promise<void> { return invoke<void>('syncplay_request_list'); }
+
+/** 把播放地址编码进 Set.file.name（对齐上游 PartyMedia，浏览器侧 base64url）。 */
+export function encodePartyMedia(url: string, title = '', episode = ''): string | null {
+  if (!url.trim()) return null;
+  const obj: Record<string, string> = { u: url };
+  if (title) obj.t = title;
+  if (episode) obj.e = episode;
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  const payload = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const encoded = `MISAURL1:${payload}`;
+  return encoded.length > 900 ? null : encoded;
+}
+/** 从 Set.file.name 解出 [url, title, episode]。 */
+export function decodePartyMedia(name: string): [string, string, string] | null {
+  if (!name.startsWith('MISAURL1:')) return null;
+  try {
+    let payload = name.slice(9).replace(/-/g, '+').replace(/_/g, '/');
+    while (payload.length % 4) payload += '=';
+    const bin = atob(payload);
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    const obj = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, string>;
+    if (!obj.u || !obj.u.trim()) return null;
+    return [obj.u, obj.t || '', obj.e || ''];
+  } catch { return null; }
+}

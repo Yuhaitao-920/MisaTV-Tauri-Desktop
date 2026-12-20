@@ -1817,3 +1817,8 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .tv-assist-session { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .tv-assist-code { font-size: 28px; font-weight: 800; letter-spacing: 10px; color: var(--accent); font-variant-numeric: tabular-nums; padding: 4px 0; }
 .tv-assist-verify { font-size: 34px; font-weight: 800; letter-spacing: 12px; text-align: center; color: var(--accent); margin: 14px 0; font-variant-numeric: tabular-nums; }
+
+/* 一起看 Syncplay 聊天/指令流 */
+.sp-feed { max-height: 180px; overflow-y: auto; font-size: 12px; line-height: 1.7; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); }
+.sp-feed > div { padding: 1px 0; word-break: break-word; }
+.sp-feed b { color: var(--accent); font-weight: 600; }
