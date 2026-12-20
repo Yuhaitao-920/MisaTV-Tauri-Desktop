@@ -993,6 +993,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；三包 artifact 24/8/8 段 Range 并发下载完整。
 - 推送说明：git 通道仍被 schannel 502 阻断，沿用 GitHub Git Data API 推送（脚本 `push_api_v258.py`）；远端 main `ed6eabfc` 的 11 个文件 blob SHA 与本地 commit `45aefd0` 全一致（等效 0 0）。Android APK failure 为既有无关问题。
 
+### 交付校验（v2.59，2026-12-20，第十五轮审计：手机协助 tv_assist 接真功能）
+
+- 缺口与修复：按上游 1.7.0 六大功能逐项审计，「手机协助」是唯一纯空壳——桌面端只有显示本机地址 + 随机配对码字符串，显示的 `http://IP:9978` 实为本机 relay（只监听 127.0.0.1，手机连不上）。对照上游 `tv_assist_service_io.dart`（3752 行）/ `tv_assist_contract.dart`（协议版本 2）移植：Rust 新增 `services/tv_assist.rs`（tiny_http 绑 `0.0.0.0:19880`，四路由 `/assist/` `/state` `/apply` `/action`，会话状态机 off→waitingScan→waitingConfirm→connected→ended/expired，6 位短码 + 确认码本机批准 + 令牌，TTL 2/10/30 分钟，IP 白名单/Origin 校验/配对限流/常量时间比较/请求体限额/动作去重回执）；动作走 Tauri 事件桥（emit `tv-assist-action` → 前端执行 → `tv_assist_action_result` 回传，8s 超时）。10 个命令注册 lib.rs；前端 api.ts 类型+封装、secondary.ts 会话面板（启停/刷新/短码/状态/设备 + 配对确认弹窗核对确认码）、main.ts 15 种动作真实执行（搜索/订阅/推送播放/直播/EPG/字幕/方向键/播控/音量/上下集，地址类弹本机确认）；内联单文件手机网页（配对/搜索/遥控/提交，不暴露订阅/历史/路径）。
+- 本地 `npm run build` 通过；11 个纯逻辑单测（rustc 独立编译）全绿；rustfmt 通过；本机 `cargo check` 仍缺 `dlltool.exe`，Rust 以 CI 真编译为准。CI 首次因 4 处 Rust 编译错误（OnceLock get_or_init 误替换/Self 作用域/result move/IP 限流借用冲突）失败，已修复并复编通过。
+- CI run `50631607432` success（桌面 workflow，head `60f6edeed1b0`）；Release v2.59（id `490069626`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.59
+- 全内置 MSI `MisaTV-Tauri-v2.59-full.msi` 181,588,129 B，SHA256 `b5d278f5831a829f079cb494e3efef8922156289bba57cee40b703c0d65488ca`
+- 瘦包 MSI `MisaTV-Tauri-v2.59-thin.msi` 7,147,520 B，SHA256 `73cfb436d4818bb62dfc6645e1d0058b3ccc3c3322bc10fc30795b17ea96b567`
+- 便携 ZIP `MisaTV-Tauri-v2.59-portable.zip` 11,714,799 B，SHA256 `bc4ab6860b5c5da635d1ef408ba7c1ead3f57163d49143474e92e88bce825eb8`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
+- 推送说明：git 通道仍被 schannel 502 阻断，沿用 GitHub Git Data API 推送（脚本 `push_tv_assist_v259.py` + 修复增量 `push_tv_assist_v259_fix.py`）；远端 main `60f6edee` 的 tree `f6594277` 与本地 commit `b0c104e` 的 tree 完全一致（等效 0 0）。Android APK failure 为既有无关问题。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
