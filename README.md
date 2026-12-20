@@ -1040,14 +1040,24 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；Release 三资产 digest 与本地计算一致。
 - 本地 `HEAD...origin/main = 0 0`（HEAD `9a606a98f921`）；纯逻辑单测 3 项全绿、`npm run build` 通过。Android APK failure 为既有无关问题。
 
-### 另一台电脑如何更新
+### 另一台电脑如何更新（当前 v2.62）
 
-本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：
+本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装。分两种情况：
 
-1. 打开 v2.50 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.50`，下载 `MisaTV-Tauri-v2.50-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.50-thin.msi` 或 `MisaTV-Tauri-v2.50-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件。
-2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。
-3. 应用数据不随安装包走：订阅、设置、收藏、历史在 `%APPDATA%\com.misatv.rust\state.json`，JAR 缓存与日志在同目录的 `spider_cache/`、`logs/`。想完整迁移，先在旧电脑「设置 → 备份导出」复制 JSON，到新电脑「备份导入」粘贴；或关闭程序后直接复制整个 `com.misatv.rust` 目录。
-4. 版本以安装包文件名 / Releases 标签为准；每次更新重复以上步骤即可。
+**A. 只是把另一台电脑升级到 v2.62（保留它自己的数据）**
+
+1. 打开 v2.62 发布页 `https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.62`，下载 `MisaTV-Tauri-v2.62-full.msi`（推荐离线版）、`MisaTV-Tauri-v2.62-thin.msi` 或 `MisaTV-Tauri-v2.62-portable.zip`。若 Releases 暂不可用，也可直接用本工作区交付的同名安装包文件（桌面 `MisaTV-v2.62` 文件夹）。
+2. 双击安装包，按提示覆盖安装即可；若用便携版，解压后替换旧目录中的程序文件。覆盖安装不会动应用数据，订阅/设置/收藏/历史原样保留。
+3. 装完在「关于」页确认版本号显示 `v2.62`；版本以安装包文件名 / Releases 标签为准。
+
+**B. 想把当前电脑的数据完整搬到另一台电脑**
+
+应用数据不随安装包走，位于 `%APPDATA%\com.misatv.rust\`。两种方式任选：
+
+1. 推荐：旧电脑「设置 → 备份导出」生成 JSON，拷到新电脑「设置 → 备份导入」粘贴（订阅、设置、收藏、历史一起迁移）。
+2. 或：关闭程序后直接复制整个 `%APPDATA%\com.misatv.rust` 目录到新电脑同位置（含 `state.json`、`spider_cache/`、`logs/`）。网盘登录 Cookie 也在其中，复制后无需重新扫码。
+
+每台电脑更新都重复 A 的步骤即可；B 只在换机/迁移数据时做一次。
 
 ## 免责声明
 
