@@ -1057,13 +1057,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   });
 
   // 画面比例（对齐上游：比例选项收进「播放设置」面板，不再单独占一个底部按钮）
-  const aspects = ['默认', '16:9', '4:3', '填充', '裁剪'];
+  const aspects = ['适应（保持比例）', '填充', '拉伸', '16:9', '4:3', '默认'];
   let aspect = s.aspectRatio;
   const applyAspect = () => {
     // libmpv 的 video-aspect-override 接受 "no"/"16:9"/"4:3"/"auto"；
     // 之前传空串会触发 ErrorPropertyFormat，"no" 才是官方「自动/默认」取值。
     const map: Record<string, string> = {
-      '默认': 'no', '16:9': '16:9', '4:3': '4:3', '填充': 'auto', '裁剪': 'auto',
+      '默认': 'no', '适应（保持比例）': 'no', '16:9': '16:9', '4:3': '4:3',
+      '填充': 'auto', '拉伸': 'auto', '裁剪': 'auto',
     };
     mpv.setProperty('video-aspect-override', map[aspect] ?? 'no').catch(() => {});
   };

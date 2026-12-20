@@ -23,6 +23,9 @@ import {
   openExternal,
   recordHistory,
   recordSearch,
+  launchExternalPlayer,
+  externalPlayerDisplayName,
+  externalPlayerKind,
   resolveParse,
   resolvePlay,
   resolveLiveUrl,
@@ -1729,8 +1732,8 @@ function openFeatureFromSettings(feature: string) {
         store.state?.settings?.aspectRatio ?? '适应（保持比例）', (v) => { void patchSetting('aspectRatio', v).then(() => void renderTab()); });
       return;
     case 'default-player':
-      renderChoiceDialog('默认播放器', '选择默认播放器内核。', ['内置播放器', '系统播放器'],
-        store.state?.settings?.player === 'libmpv' ? '内置播放器' : '系统播放器', (v) => {
+      renderChoiceDialog('默认播放器', '内置播放器：应用内 mpv；外部播放器：用下方指定的 exe（未填则用系统默认程序）打开。', ['内置播放器', '外部播放器'],
+        store.state?.settings?.player === 'libmpv' ? '内置播放器' : '外部播放器', (v) => {
           void patchSetting('player', v === '内置播放器' ? 'libmpv' : 'system').then(() => void renderTab());
         });
       return;
@@ -2382,9 +2385,13 @@ async function renderTab() {
             .catch((e) => showToast(`清空缓存失败：${String(e)}`));
         }),
         onPickPlayer: () => {
-          renderPromptDialog('自定义第三方播放器', '填写播放器 exe 的完整路径，留空则使用内置播放器。',
-            store.state?.settings?.thirdPartyPlayer ?? '', 'C:\\Path\\To\\Player.exe', (v) => {
-              void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), thirdPartyPlayer: v } }).then(() => void renderTab());
+          const cur = (store.state?.settings?.thirdPartyPlayer ?? '').trim();
+          const kind = cur ? externalPlayerKind(cur) : 'custom';
+          const kindLabel: Record<string, string> = { potplayer: 'PotPlayer', vlc: 'VLC', mpv: 'mpv', 'mpc-hc': 'MPC-HC', custom: '通用' };
+          renderPromptDialog('自定义第三方播放器',
+            `填写播放器 exe 的完整路径（留空则外部播放时用系统默认程序）。自动识别起播参数：当前${cur ? `识别为 ${kindLabel[kind]}` : '未设置'}。需先把「默认播放器」设为外部播放器才生效。`,
+            cur, 'C:\\Path\\To\\Player.exe', (v) => {
+              void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), thirdPartyPlayer: v.trim() } }).then(() => void renderTab());
             });
         },
         onPickMagnetDir: () => {
@@ -2546,6 +2553,28 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
     }
   } else if (play.message && !play.playable) {
     showToast(play.message);
+  }
+
+  // 默认播放器选择：非内置时交给第三方 exe（对齐上游 defaultPlayer=custom/mpv + launchExternalPlayer）。
+  // 未指定 exe 则回退系统默认打开；启动失败时回退内置 mpv，不让用户「点了没反应」。
+  const settings = store.state?.settings ?? ({} as AppSettings);
+  if (settings.player && settings.player !== 'libmpv') {
+    const exe = (settings.thirdPartyPlayer ?? '').trim();
+    try {
+      if (exe) {
+        const ok = await launchExternalPlayer(exe, currentPlayUrl, 0);
+        if (ok) {
+          showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`);
+          return; // 外部播放器接手：不进内置播放器页、不写观看历史。
+        }
+      } else {
+        await openExternal(currentPlayUrl);
+        showToast('已在系统默认播放器中打开');
+        return;
+      }
+    } catch (e) {
+      showToast(`外部播放器启动失败，已回退内置播放器：${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   if (overlay !== 'player') pushHistory();

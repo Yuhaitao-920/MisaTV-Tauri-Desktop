@@ -502,6 +502,32 @@ export async function openExternal(url: string): Promise<void> {
   }
 }
 
+/** 外部播放器类型（对齐上游 externalPlayerKind）：决定起播参数语法。 */
+export function externalPlayerKind(path: string): 'potplayer' | 'vlc' | 'mpv' | 'mpc-hc' | 'custom' {
+  const name = path.replace(/\\/g, '/').split('/').pop()?.toLowerCase() ?? '';
+  const base = name.endsWith('.exe') ? name.slice(0, -4) : name;
+  if (base.startsWith('potplayer')) return 'potplayer';
+  if (base === 'vlc') return 'vlc';
+  if (base.startsWith('mpv')) return 'mpv';
+  if (base.startsWith('mpc-hc') || base.startsWith('mpc_hc')) return 'mpc-hc';
+  return 'custom';
+}
+
+/** 播放器显示名：exe 文件名去扩展名（对齐上游 externalPlayerDisplayName）。 */
+export function externalPlayerDisplayName(path: string): string {
+  const name = path.replace(/\\/g, '/').split('/').pop()?.trim() ?? '';
+  if (!name) return '播放器';
+  return name.toLowerCase().endsWith('.exe') ? name.slice(0, -4) : name;
+}
+
+/**
+ * 用指定 exe 启动外部播放器（对齐上游 launchExternalPlayer）。
+ * 返回 true 表示进程已发起；失败会抛错，由调用方提示并回退内置播放器。
+ */
+export async function launchExternalPlayer(path: string, url: string, seekSec = 0): Promise<boolean> {
+  return invoke<boolean>('launch_external_player', { path, url, seekSec });
+}
+
 export async function importSubscription(text: string): Promise<number> {
   return invoke<number>('import_subscription', { text });
 }

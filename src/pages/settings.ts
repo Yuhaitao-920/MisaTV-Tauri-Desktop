@@ -5,12 +5,12 @@
  * - 所有控件实时保存；二级页面交给 main.ts 的 onFeature/onSetting 承载。
  */
 import type { AppSettings, SiteConfig, LiveChannel, SourceHealth } from '../api';
-import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel } from '../api';
+import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel, externalPlayerDisplayName } from '../api';
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.57';
+const APP_VERSION = 'v2.58';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -419,9 +419,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
       ${section('画面与播放器', 'tune', s.aspectRatio ?? '适应（保持比例）', `
         ${actionRow('aspect', '画面比例', '›', s.aspectRatio ?? '适应（保持比例）')}
-        ${actionRow('default-player', '默认播放器', '›', s.player === 'libmpv' ? '内置播放器' : (s.player || '内置播放器'))}
-        ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? s.thirdPartyPlayer : '未添加；可直接选择播放器 exe，无需安装识别')}
-      `, false, `${s.aspectRatio ?? '适应（保持比例）'} · ${s.player === 'libmpv' ? '内置播放器' : (s.player || '内置播放器')}`)}
+        ${actionRow('default-player', '默认播放器', '›', s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器')}
+        ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? externalPlayerDisplayName(s.thirdPartyPlayer) : '未添加；可直接选择播放器 exe，无需安装识别')}
+      `, false, `${s.aspectRatio ?? '适应（保持比例）'} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
       ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '只用 aria2', `
         ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
         ${navRow('feature:netdisk-share', '迅雷云盘', '未登录；支持账号密码（含验证码）或刷新令牌')}

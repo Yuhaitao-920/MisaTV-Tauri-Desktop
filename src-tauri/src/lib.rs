@@ -94,6 +94,7 @@ pub fn run() {
             commands::set_state,
             commands::set_boss_key,
             commands::open_external,
+            commands::launch_external_player,
             commands::import_subscription,
             commands::list_sites,
             commands::fetch_home,

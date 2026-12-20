@@ -78,6 +78,76 @@ pub fn open_external(app: tauri::AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// 从可执行文件名推断播放器类型（对齐上游 external_players.dart::externalPlayerKind）。
+/// 用于决定「从第 N 秒起播」的命令行参数语法。
+fn external_player_kind(path: &str) -> &'static str {
+    let name = path.replace('\\', "/");
+    let mut base = name.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    if base.ends_with(".exe") {
+        base.truncate(base.len() - 4);
+    }
+    if base.starts_with("potplayer") {
+        "potplayer"
+    } else if base == "vlc" {
+        "vlc"
+    } else if base.starts_with("mpv") {
+        "mpv"
+    } else if base.starts_with("mpc-hc") || base.starts_with("mpc_hc") {
+        "mpc-hc"
+    } else {
+        "custom"
+    }
+}
+
+/// 「从第 N 秒起播」参数（对齐上游 externalSeekArgs）；未知播放器不传。
+fn external_seek_args(kind: &str, seconds: i64) -> Vec<String> {
+    if seconds <= 0 {
+        return Vec::new();
+    }
+    match kind {
+        "potplayer" => {
+            let h = seconds / 3600;
+            let m = (seconds % 3600) / 60;
+            let s = seconds % 60;
+            vec![format!("/seek={}:{:02}:{:02}", h, m, s)]
+        }
+        "vlc" => vec![format!("--start-time={}", seconds)],
+        "mpv" => vec![format!("--start={}", seconds)],
+        _ => Vec::new(),
+    }
+}
+
+/// 用指定 exe 启动外部播放器播放 URL（对齐上游 launchExternalPlayer）。
+/// 分离进程：应用退出不带走播放器；返回启动结果，失败原因直接给前端提示。
+#[tauri::command]
+pub fn launch_external_player(path: String, url: String, seek_sec: i64) -> Result<bool, String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return Err("未设置第三方播放器路径".into());
+    }
+    let exe = std::path::Path::new(path);
+    if !exe.is_file() {
+        return Err(format!("播放器文件不存在：{}", path));
+    }
+    let kind = external_player_kind(path);
+    let mut args = external_seek_args(kind, seek_sec);
+    args.push(url);
+
+    let mut cmd = std::process::Command::new(path);
+    cmd.args(&args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x00000008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    match cmd.spawn() {
+        Ok(_) => Ok(true),
+        Err(e) => Err(format!("启动外部播放器失败：{}", e)),
+    }
+}
+
 /// 展开 reqwest/anyhow 的完整错误链，避免只看到 "error sending request" 这种顶层信息。
 fn error_chain(error: &(dyn std::error::Error + 'static)) -> String {
     let mut parts = vec![error.to_string()];
