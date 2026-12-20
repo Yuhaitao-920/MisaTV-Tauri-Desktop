@@ -891,7 +891,7 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 
 - 静态审计方法：①扫描 `src/`、`src-tauri/` 的 TODO / 占位 / Toast-only 文案；②逐项比对 `AppSettings` 字段在非设置页的引用，找出「只有 UI 没有行为」的开关；③比对 `data-action` 与处理分支。
 - 本次补齐：站点体检改为直接打开审计弹窗；审计报告复制/导出走真实对话框与新增 Rust `export_report`（带文件名清洗、下载/文档/应用数据目录回退）；订阅历史记录刷新时间、地址与条数（本机 localStorage，最近 30 条）；Kazumi 规则支持粘贴 JSON 数组导入并计数；站点打开/详情/多选改为真实切换与批量启停；直播源「设为当前」切换当前源并跳到直播页；自定义直播 UA 保存后参与 `resolve_live_url` 与 mpv 请求头；沉浸标题字体持久化并作用于沉浸页标题；弹幕接口支持最多 5 路 URL（新增 Rust `fetch_text`，解析 XML `<d>` / JSON 数组 / 纯文本，去掉演示弹幕）；外观/布局开关经 `applyUiSettings()` 写根节点 `data-*`，CSS 真正改变底栏高度、自动隐藏、首页每行封面、分类浏览、直播布局与沉浸字体；关闭「鼠标移动唤出控制栏」后播放器控制栏常驻；「播放时自动横屏」进入播放页时放大窗口。
-- 本地 `npm run build` 通过（`index-Bun5ynth.js`）；Rust 由 CI 真编译（本机缺 rustfmt 组件，以 CI 为准）。待 CI / Release / 哈希补齐。
+- 本地 `npm run build` 通过（`index-CVoVLXcq.js`）；Rust 由 CI 真编译（本机缺 rustfmt 组件，以 CI 为准）。待 CI / Release / 哈希补齐。
 
 ### 另一台电脑如何更新
 

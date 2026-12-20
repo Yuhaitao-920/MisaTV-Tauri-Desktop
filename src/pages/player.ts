@@ -1309,13 +1309,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         return trimmed.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000);
       }
     };
-    await Promise.all(urls.map(async (u) => {
+    // 不阻塞起播：弹幕接口慢/不可达时播放器照常初始化，拉到后再滚动。
+    void Promise.all(urls.map(async (u) => {
       try {
         remoteDanmaku.push(...parseDanmaku(await fetchText(u)));
       } catch (e) {
         pdiag(`弹幕接口拉取失败 ${u.slice(0, 80)}: ${String(e)}`);
       }
-    }));
+    })).catch(() => {});
   } catch (e) {
     pdiag(`弹幕配置读取失败: ${String(e)}`);
   }
