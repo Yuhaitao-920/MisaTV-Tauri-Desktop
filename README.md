@@ -1005,6 +1005,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 - 推送说明：git 通道仍被 schannel 502 阻断，沿用 GitHub Git Data API 推送（脚本 `push_tv_assist_v259.py` + 修复增量 `push_tv_assist_v259_fix.py`）；远端 main `60f6edee` 的 tree `f6594277` 与本地 commit `b0c104e` 的 tree 完全一致（等效 0 0）。Android APK failure 为既有无关问题。
 
+### 交付校验（v2.60）
+
+- **代码提交**：本地 `618ef2a`（14 文件 1288 行）；Rust 编译修复增量 `57d4e9f`。
+- **云端构建**：Desktop run `50638551897` `completed success`（首次 `50638148927` 因 4 处 Rust 编译错误失败：ToSocketAddrs 未导入、Stream 类型未包装、from_str Result 类型、Hello 超时变量未用——全部修复后复编通过）。
+- **Release**：v2.60（id `490119873`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.60
+- 全内置 MSI `MisaTV-Tauri-v2.60-full.msi` 181,649,569 B，SHA256 `f76fa10e62181554b9fee1bda97a9a4eec818030ace771c74868c43e525e0864`
+- 瘦包 MSI `MisaTV-Tauri-v2.60-thin.msi` 7,258,112 B，SHA256 `dbcde0002683576fc12dfbe91021c0c2274d3d2efbd409ad855b7f5fffa823ad`
+- 便携 ZIP `MisaTV-Tauri-v2.60-portable.zip` 11,872,741 B，SHA256 `743cd5d2fcda53993459c6180d0c27949f907b928b50e15c65499596b17a0657`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
+- 推送说明：沿用 GitHub Git Data API（`push_v260.py` + 修复增量 `push_v260_fix.py`）；远端 main `aba0be5b` 的 tree `0fe8b231` 与本地 commit `57d4e9f` 的 tree 完全一致（等效 0 0）。Android APK failure 为既有无关问题。
+
 ### 另一台电脑如何更新
 
 本项目没有内置自动更新器，更新方式是用新版安装包覆盖安装：

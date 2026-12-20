@@ -2181,8 +2181,8 @@ dependencies = [
  "qrcode",
  "quick-xml 0.37.5",
  "regex",
- "rustls",
  "reqwest 0.12.28",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2195,8 +2195,8 @@ dependencies = [
  "tauri-plugin-spider",
  "tiny_http",
  "tokio",
- "webpki-roots",
  "url",
+ "webpki-roots",
 ]
 
 [[package]]
