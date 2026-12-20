@@ -987,6 +987,30 @@ pub async fn resolve_play<R: tauri::Runtime>(
             }
         }
     }
+    // 对齐上游 m3u8 去广告：ad_skip 开启时，远程 m3u8 清单经本机 relay 拉取并清洗，
+    // 分片地址递归改写回 relay（带 ua/referer/cookie），mpv 拿到的是清洗后的清单。
+    // 仅处理远程 http(s) m3u8；本地 chunk/净化代理地址与非 m3u8 流不动（它们另有链路）。
+    if state.settings.ad_skip {
+        if let Some(map) = result.as_object_mut() {
+            if let Some(url) = map.get("url").and_then(serde_json::Value::as_str) {
+                let lower = url.to_ascii_lowercase();
+                let is_remote_m3u8 = (lower.starts_with("http://") || lower.starts_with("https://"))
+                    && (lower.split('?').next().unwrap_or("").ends_with(".m3u8")
+                        || lower.contains(".m3u8?"))
+                    && !url.contains("127.0.0.1:9978")
+                    && !url.contains("127.0.0.1:19977");
+                if is_remote_m3u8 {
+                    let mut enc = url::form_urlencoded::Serializer::new(String::new());
+                    enc.append_pair("url", url);
+                    enc.append_pair("m3u8", "1");
+                    enc.append_pair("noad", "1");
+                    let relay_url = format!("http://127.0.0.1:9978/?{}", enc.finish());
+                    log::info!("ad_skip 去广告: {url} -> {relay_url}");
+                    map.insert("url".into(), serde_json::json!(relay_url));
+                }
+            }
+        }
+    }
     if vip {
         if let Some(map) = result.as_object_mut() {
             map.insert("parse".into(), serde_json::json!(1));

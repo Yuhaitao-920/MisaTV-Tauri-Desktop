@@ -89,7 +89,7 @@ pub fn start() {
                 rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params)
                     .into_bytes()
             } else if no_ad && is_m3u8 {
-                filter_ads(&String::from_utf8_lossy(&body)).into_bytes()
+                purify_text(Some(&String::from_utf8_lossy(&body)), &target, &[]).into_bytes()
             } else {
                 body
             };
@@ -110,7 +110,10 @@ pub fn start() {
 fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collections::HashMap<String, String>) -> String {
     let mut lines = Vec::new();
     if no_ad {
-        for line in filter_ads(text).lines() { lines.push(line.to_string()); }
+        // 对齐上游 m3u8_purify：点播清单做五级核心清洗（广告 URI/域名、SCTE-35、
+        // 少数派 URL、DISCONTINUITY 短块），带三道回退保护；removed=0 时用原文。
+        let cleaned = purify_text(Some(text), base, &[]);
+        for line in cleaned.lines() { lines.push(line.to_string()); }
     } else {
         for line in text.lines() { lines.push(line.to_string()); }
     }
@@ -171,21 +174,34 @@ fn proxy_url(url: &str, params: &std::collections::HashMap<String, String>) -> S
     format!("http://127.0.0.1:9978/?{}", q.finish())
 }
 
-/// 去广告：过滤带 AD/广告 标记的 segment 与整个 DISCONTINUITY 广告段。
-fn filter_ads(text: &str) -> String {
-    let mut out = Vec::new();
-    let mut skipping = false;
-    for line in text.lines() {
-        let t = line.trim();
-        if t.to_ascii_lowercase().contains("-ad") || t.contains("广告") {
-            continue;
+/// 去广告包装：对齐上游 m3u8_purify，只对点播清单清洗；清洗失败/removed=0 用原文。
+/// 上游口径是「点播专用」——直播清单（无 ENDLIST）不参与，避免滚动刷新反复清洗带来风险。
+fn purify_text(content: Option<&str>, base: &str, rules: &[String]) -> String {
+    match super::m3u8_purify::purify_vod_m3u8(content, base, rules) {
+        Some(result) if result.removed > 0 => {
+            log::info!("[relay] m3u8 去广告: 删除 {}/{} 段", result.removed, result.total);
+            result.text
         }
-        if t.contains("#EXT-X-DISCONTINUITY") {
-            skipping = !skipping;
-            if skipping { continue; }
-        }
-        if skipping { continue; }
-        out.push(line);
+        _ => content.unwrap_or("").to_string(),
     }
-    out.join("\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_purify_removes_ad_domain() {
+        let src = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:10.000,\nseg0.ts\n#EXTINF:5.000,\nhttp://ad.doubleclick.net/a.ts\n#EXTINF:10.000,\nseg1.ts\n#EXTINF:10.000,\nseg2.ts\n#EXT-X-ENDLIST\n";
+        let out = purify_text(Some(src), "http://h/live/a.m3u8", &[]);
+        assert!(!out.contains("doubleclick"));
+        assert!(out.contains("seg0.ts") && out.contains("seg1.ts"));
+    }
+
+    #[test]
+    fn relay_purify_keeps_clean_playlist() {
+        let src = "#EXTM3U\n#EXTINF:10.000,\nseg0.ts\n#EXTINF:10.000,\nseg1.ts\n#EXT-X-ENDLIST\n";
+        let out = purify_text(Some(src), "http://h/live/a.m3u8", &[]);
+        assert_eq!(out, src);
+    }
 }

@@ -10,6 +10,7 @@ pub mod hhplayer;
 pub mod home_cache;
 pub mod image_proxy;
 pub mod live;
+pub mod m3u8_purify;
 pub mod media_server;
 pub mod netdisk;
 pub mod parse_service;
