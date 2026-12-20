@@ -495,6 +495,10 @@ pub struct AppSettings {
     /// 「详情」悬浮层字号（对齐上游 overlayFontSize，10~28，默认 14）。
     #[serde(default = "default_overlay_font_size")]
     pub overlay_font_size: f64,
+    /// 双击画面暂停/继续（对齐上游 doubleTapPlayback，默认关=双击全屏）。
+    /// 只对点播生效；直播双击仍固定全屏。
+    #[serde(default)]
+    pub double_tap_playback: bool,
 }
 
 /// 对齐上游 kDefaultPlayerOverlayMetrics：标题/集数/分辨率/时钟/进度/网速。
@@ -664,6 +668,7 @@ impl Default for AppSettings {
             live_overlay_metrics: default_live_overlay_metrics(),
             overlay_visible: false,
             overlay_font_size: 14.0,
+            double_tap_playback: false,
         }
     }
 }

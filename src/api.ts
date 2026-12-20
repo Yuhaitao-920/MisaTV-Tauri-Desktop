@@ -173,6 +173,8 @@ export interface AppSettings {
   overlayVisible?: boolean;
   /** 「详情」悬浮层字号（10~28，默认 14）。 */
   overlayFontSize?: number;
+  /** 双击画面暂停/继续（对齐上游 doubleTapPlayback，默认关=双击全屏）。 */
+  doubleTapPlayback?: boolean;
 }
 
 /** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
@@ -378,6 +380,7 @@ export const defaultSettings: AppSettings = {
   liveOverlayMetrics: ['title', 'group', 'resolution', 'clock', 'epg', 'epg_next', 'net'],
   overlayVisible: false,
   overlayFontSize: 14,
+  doubleTapPlayback: false,
 };
 
 const fallback: AppState = {

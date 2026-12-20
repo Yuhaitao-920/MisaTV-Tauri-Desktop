@@ -1592,12 +1592,17 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 指针取消 / 离开画面：必须恢复倍速，避免长按后卡在加速态。
   surface.addEventListener('pointercancel', () => { touchStart = null; cancelHold(); });
   surface.addEventListener('pointerleave', () => { cancelHold(); });
-  // 对齐上游 player_page.dart：双击画面切换全屏（放大），单击才是播放/暂停。
-  // 桌面版旧实现双击绑成了 togglePlay，导致「双击不能放大」。
+  // 对齐上游 player_page.dart onDoubleTap：!_live && doubleTapPlayback
+  // ? _togglePlay : _toggleFullscreen。默认关=双击全屏（旧行为）；
+  // 内置点播播放器开启「双击画面暂停或继续」后双击改为播放/暂停，直播始终全屏。
   surface.addEventListener('dblclick', (e) => {
     e.preventDefault();
     clearTimeout(clickTimer); // 取消单击延迟，避免双击时误触发播放/暂停
-    toggleFullscreen();
+    if (!ctx.live && s.doubleTapPlayback) {
+      void togglePlay();
+    } else {
+      toggleFullscreen();
+    }
   });
 
   // 直播识别：显式 live 模式 / HLS 地址 / 超长 duration（上游 _detectLive 用 24h 哨兵），
@@ -1769,7 +1774,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ['Esc', '退出全屏 / 返回'],
       ['H / F1', '按键帮助'],
       ['鼠标滚轮', '音量调节'],
-      ['画面双击', '全屏 / 退出全屏'],
+      ['画面双击', !ctx.live && s.doubleTapPlayback
+        ? '播放 / 暂停（设置已开启）' : '全屏 / 退出全屏'],
     ];
     sheet.innerHTML = `<div class="player-sheet__head">按键帮助 <button data-sheet-close>✕</button></div>
       <div class="key-help-list">${rows.map(([k, v]) =>

@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.52';
+const APP_VERSION = 'v2.53';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -396,6 +396,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('miniWindowDrag', '允许拖动小窗', s.miniWindowDrag ?? false, '小窗模式下按住画面即可拖动窗口；关闭时只有顶栏能拖')}
         ${valueRow('historyLimit', '历史保留条数', `${s.historyLimit ?? 200} 条`, '超出后按更新时间淘汰最旧记录（30-500）')}
         ${toggleRow('hoverControls', '鼠标移动唤出控制栏', s.hoverControls ?? true, '移动鼠标就显示顶栏 / 底栏，静止几秒后自动收起；关闭后需要单击画面才唤出')}
+        ${toggleRow('doubleTapPlayback', '双击画面暂停或继续', s.doubleTapPlayback ?? false, '适用于内置点播播放器，关闭时双击切换全屏（对齐上游双击暂停开关）')}
         ${valueRow('holdToSpeedRate', '长按快进倍率', holdRateLabel(normalizeHoldRate(s.holdToSpeedRate)), '播放时长按画面临时加速，松开恢复原倍速（对齐上游长按快进）')}
         ${toggleRow('rememberRatePerTitle', '按剧记住倍速', s.rememberRatePerTitle ?? true, '每部作品单独记住你选的倍速，下次播放自动恢复（对齐上游 per-title speed）')}
         ${toggleRow('crossSourceResume', '跨源续播', s.crossSourceResume ?? true, '换线路时核对作品/季集/版本，匹配后从上次进度接着看（对齐上游 episode_continuation）')}
