@@ -1779,5 +1779,26 @@ html[data-immersive-font] .im-topbar__label { font-family: var(--immersive-font,
 /* 沉浸模式字号倍率（对齐上游 immersiveFontScale / TextScaler.linear）：作用于整个沉浸界面。
    zoom 让文字与布局同步放大，符合 TV 大屏语义；标准档为 1，不改变现有布局。 */
 html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
+/* 自定义直播 UA 策略对话框（对齐上游 _LiveUaPolicyDialog） */
+.ua-policy { display: flex; flex-direction: column; gap: 6px; }
+.ua-policy__label { font-size: 12px; font-weight: 700; color: var(--text); }
+.ua-policy__input {
+  width: 100%; padding: 9px 12px; border: 1px solid var(--divider); border-radius: 10px;
+  background: var(--card-2); color: var(--text); font-size: 12px; font-family: inherit;
+}
+.ua-policy__hint { font-size: 11px; color: var(--text-faint); line-height: 1.6; }
+.ua-policy__rules-head {
+  display: flex; justify-content: space-between; margin-top: 12px;
+  font-size: 12px; font-weight: 700; color: var(--text);
+}
+.ua-policy__rules-head span:last-child { color: var(--text-faint); font-weight: 500; }
+.ua-policy__rules { display: flex; flex-direction: column; gap: 6px; max-height: 40vh; overflow-y: auto; }
+.ua-policy__rule {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid var(--divider); border-radius: 10px; background: var(--card-2);
+}
+.ua-policy__rule-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.ua-policy__rule-text b { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ua-policy__rule-text small { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice-item.is-static { cursor: default; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .choice-item.is-static small { color: var(--text-faint); word-break: break-all; }

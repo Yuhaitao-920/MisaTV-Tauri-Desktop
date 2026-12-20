@@ -503,6 +503,39 @@ pub struct AppSettings {
     /// 作用于整个沉浸 shell（上游 TextScaler.linear），坏值回退 1.0。
     #[serde(default = "default_one", deserialize_with = "deserialize_immersive_font_scale")]
     pub immersive_font_scale: f64,
+    /// 自定义直播 UA 策略（对齐上游 LiveUaPolicy）：全局默认 UA + 按接口地址的例外规则。
+    /// 优先级：命中的接口规则 > 订阅自带 ua > 全局默认 UA > 内置表/自动探测。
+    #[serde(default)]
+    pub live_ua_policy: LiveUaPolicy,
+}
+
+/// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUaRule {
+    /// 匹配片段（host / 地址片段）或正则；带正则元字符时按正则匹配。
+    pub pattern: String,
+    /// 命中后使用的 User-Agent。
+    pub ua: String,
+}
+
+/// 自定义直播 UA 策略（对齐上游 LiveUaPolicy）。
+/// 留空（defaultUa 空且 rules 空）= 不参与，行为退回自动探测。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUaPolicy {
+    /// 全局默认 UA：只在订阅没写 ua、且没有规则命中时兜底。
+    #[serde(default)]
+    pub default_ua: String,
+    /// 按接口的例外规则，靠前者优先。
+    #[serde(default)]
+    pub rules: Vec<LiveUaRule>,
+}
+
+impl Default for LiveUaPolicy {
+    fn default() -> Self {
+        Self { default_ua: String::new(), rules: Vec::new() }
+    }
 }
 
 /// 对齐上游 kDefaultPlayerOverlayMetrics：标题/集数/分辨率/时钟/进度/网速。
@@ -692,6 +725,7 @@ impl Default for AppSettings {
             overlay_font_size: 14.0,
             double_tap_playback: false,
             immersive_font_scale: 1.0,
+            live_ua_policy: LiveUaPolicy::default(),
         }
     }
 }

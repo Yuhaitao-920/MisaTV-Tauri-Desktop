@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.54';
+const APP_VERSION = 'v2.55';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -54,6 +54,8 @@ export interface SettingsHandlers {
   favoriteCount?: number;
   searchCount?: number;
   netdiskSummary?: string;
+  /** 自定义直播 UA 摘要（对齐上游 _liveUaSubtitle） */
+  liveUaSummary?: string;
   webdavCount?: number;
   bossKeyLabel?: string;
   appVersion?: string;
@@ -351,7 +353,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="sub-action" data-action="import-live-file">${icons.download} 导入本地直播源（TXT / M3U）</button>
         </div>
         <div class="live-list">${liveRows || `<div class="set-empty"><p>还没有直播源。</p></div>`}</div>
-        ${actionRow('live-ua', '自定义直播 UA', '›', '未配置；留空则自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）')}
+        ${actionRow('live-ua', '自定义直播 UA', '›', handlers.liveUaSummary ?? '未配置；留空即自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）')}
       `, false, liveSummary)}
       ${section('源审计', 'search', `${handlers.auditCount ?? usable} 个可用源`, `
         <div class="audit-actions">

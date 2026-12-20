@@ -177,7 +177,51 @@ export interface AppSettings {
   doubleTapPlayback?: boolean;
   /** 沉浸观影模式字号倍率（对齐上游 immersiveFontScale）：1 标准 / 1.1 大 / 1.2 特大。 */
   immersiveFontScale?: number;
+  /** 自定义直播 UA 策略（对齐上游 LiveUaPolicy）：默认 UA + 按接口的例外规则。 */
+  liveUaPolicy?: LiveUaPolicy;
 }
+
+/** 一条「接口 → UA」规则（对齐上游 LiveUaRule）。 */
+export interface LiveUaRule {
+  pattern: string;
+  ua: string;
+}
+
+/** 自定义直播 UA 策略（对齐上游 LiveUaPolicy）。留空 = 不参与，退回自动探测。 */
+export interface LiveUaPolicy {
+  defaultUa: string;
+  rules: LiveUaRule[];
+}
+
+const REGEX_META = /[*()\[\]\\|^$+?]/;
+
+/**
+ * 解析某个直播接口该用的 UA（对齐上游 LiveUaPolicy.resolve / matchRule）：
+ * 命中的接口规则 > 订阅自带 ua > 全局默认 UA > 空串（回落到内置表/自动探测）。
+ * 规则带正则元字符按正则（大小写不敏感）匹配，非法正则退回普通包含匹配；靠前者优先。
+ */
+export function resolveLiveUa(policy: LiveUaPolicy | undefined, url: string, subscriptionUa = ''): string {
+  const p = policy ?? { defaultUa: '', rules: [] };
+  const lower = (url || '').toLowerCase();
+  for (const rule of p.rules ?? []) {
+    const pattern = (rule.pattern ?? '').trim();
+    const ua = (rule.ua ?? '').trim();
+    if (!pattern || !ua) continue;
+    let matched: boolean;
+    if (!REGEX_META.test(pattern)) {
+      matched = lower.includes(pattern.toLowerCase());
+    } else {
+      try { matched = new RegExp(pattern, 'i').test(lower); }
+      catch { matched = lower.includes(pattern.toLowerCase()); }
+    }
+    if (matched) return ua;
+  }
+  const sub = (subscriptionUa ?? '').trim();
+  if (sub) return sub;
+  return (p.defaultUa ?? '').trim();
+}
+
+export const emptyLiveUaPolicy = (): LiveUaPolicy => ({ defaultUa: '', rules: [] });
 
 /** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
 export interface ViewerProfile {
@@ -384,6 +428,7 @@ export const defaultSettings: AppSettings = {
   overlayFontSize: 14,
   doubleTapPlayback: false,
   immersiveFontScale: 1,
+  liveUaPolicy: { defaultUa: '', rules: [] },
 };
 
 const fallback: AppState = {

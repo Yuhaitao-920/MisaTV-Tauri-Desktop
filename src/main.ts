@@ -26,6 +26,7 @@ import {
   resolveParse,
   resolvePlay,
   resolveLiveUrl,
+  resolveLiveUa,
   saveSkipSegment,
   driveHint,
   hasDriveAccount,
@@ -53,6 +54,8 @@ import {
   holdRateLabel,
   normalizeHoldRate,
   type AppSettings,
+  type LiveUaPolicy,
+  type LiveUaRule,
   type SourceHealth,
   type Vod,
   type VodCategory,
@@ -375,6 +378,100 @@ function renderPromptDialog(title: string, description: string, value: string, p
   el.querySelector('[data-save]')?.addEventListener('click', () => {
     onSave(el.querySelector<HTMLInputElement>('#prompt-input')?.value.trim() ?? ''); el.remove();
   });
+}
+
+/**
+ * 自定义直播 UA 策略编辑对话框（对齐上游 _LiveUaPolicyDialog / _LiveUaRuleDialog）：
+ * 一个全局默认 UA + 若干「按接口」的例外规则（靠前者优先，同一片段只保留一条）。
+ */
+function renderLiveUaPolicyDialog(
+  initial: LiveUaPolicy,
+  onSave: (policy: LiveUaPolicy) => void,
+): void {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  let rules: LiveUaRule[] = (initial.rules ?? []).map((r) => ({ ...r }));
+  const paint = () => {
+    el.innerHTML = `
+      <div class="dialog dialog--wide">
+        <h2>自定义直播 UA</h2>
+        <p>默认 UA 只在订阅没写 ua、且下面没有规则命中时兜底；规则命中覆盖一切，靠前者优先。</p>
+        <div class="ua-policy">
+          <label class="ua-policy__label" for="ua-default">默认直播 UA（可选）</label>
+          <input id="ua-default" class="ua-policy__input" placeholder="留空 = 自动探测" value="${escapeHtml(initial.defaultUa ?? '')}" />
+          <small class="ua-policy__hint">不覆盖订阅自带的 ua，也不覆盖内置已知服务 UA。</small>
+          <div class="ua-policy__rules-head">
+            <span>按接口的例外规则</span><span>${rules.length} 条</span>
+          </div>
+          <small class="ua-policy__hint">命中才生效，靠前者优先。地址片段按包含匹配；带正则元字符（* ( ) [ ] ^ $ + ?）的按正则匹配。</small>
+          <div class="ua-policy__rules">
+            ${rules.map((r, i) => `
+              <div class="ua-policy__rule" data-rule="${i}">
+                <span class="ua-policy__rule-text"><b>${escapeHtml(r.pattern)}</b><small>${escapeHtml(r.ua)}</small></span>
+                <button class="btn-ghost btn-ghost--sm" data-rule-edit="${i}">编辑</button>
+                <button class="btn-ghost btn-ghost--sm" data-rule-del="${i}">删除</button>
+              </div>`).join('') || '<div class="set-empty"><p>还没有接口规则。</p></div>'}
+          </div>
+          <button class="btn-ghost" data-rule-add>＋ 添加接口规则</button>
+        </div>
+        <div class="dialog__actions">
+          <button class="btn-ghost" data-close>取消</button>
+          <button class="btn-primary" data-save>保存</button>
+        </div>
+      </div>`;
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.querySelector('[data-save]')?.addEventListener('click', () => {
+      const defaultUa = (el.querySelector<HTMLInputElement>('#ua-default')?.value ?? '').trim();
+      onSave({ defaultUa, rules: rules.map((r) => ({ pattern: r.pattern.trim(), ua: r.ua.trim() })) });
+      el.remove();
+    });
+    el.querySelector('[data-rule-add]')?.addEventListener('click', () => editRule());
+    el.querySelectorAll<HTMLButtonElement>('[data-rule-edit]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.ruleEdit);
+      const defaultUaNow = (el.querySelector<HTMLInputElement>('#ua-default')?.value ?? '').trim();
+      editRule(i, (rule) => {
+        rules[i] = rule;
+        // 同片段去重：靠前者优先，编辑时删掉其它同片段条目。
+        const dup = rules.findIndex((r, j) => j !== i && r.pattern.toLowerCase() === rule.pattern.toLowerCase());
+        if (dup >= 0) rules.splice(dup, 1);
+        initial.defaultUa = defaultUaNow;
+        paint();
+      });
+    }));
+    el.querySelectorAll<HTMLButtonElement>('[data-rule-del]').forEach((b) => b.addEventListener('click', () => {
+      const i = Number(b.dataset.ruleDel);
+      const defaultUaNow = (el.querySelector<HTMLInputElement>('#ua-default')?.value ?? '').trim();
+      renderConfirmDialog('删除这条接口规则？', `「${rules[i].pattern}」将不再使用指定 UA。`, () => {
+        rules.splice(i, 1);
+        initial.defaultUa = defaultUaNow;
+        paint();
+      });
+    }));
+  };
+  const editRule = (index?: number, done?: (rule: LiveUaRule) => void) => {
+    const old = index == null ? undefined : rules[index];
+    renderPromptDialog(
+      old ? '编辑接口规则' : '添加接口规则',
+      '直播接口：地址片段（如 live.example.com）或正则（如 .*ottiptv\\.cc.*）。接着在下一步填 UA。',
+      old?.pattern ?? '', 'live.example.com，或地址片段 /playlist.m3u8', (pattern) => {
+        const p = pattern.trim();
+        if (!p) { showToast('直播接口不能为空'); return; }
+        renderPromptDialog('User-Agent', `接口「${p}」命中时使用的 User-Agent。`, old?.ua ?? '', 'qqlive', (ua) => {
+          const u = ua.trim();
+          if (!u) { showToast('UA 不能为空'); return; }
+          const rule: LiveUaRule = { pattern: p, ua: u };
+          if (done) { done(rule); return; }
+          // 新增：同一片段就地覆盖，避免第二条永远命不中。
+          const dup = rules.findIndex((r) => r.pattern.toLowerCase() === p.toLowerCase());
+          const defaultUaNow = (el.querySelector<HTMLInputElement>('#ua-default')?.value ?? '').trim();
+          if (dup >= 0) rules[dup] = rule; else rules.push(rule);
+          initial.defaultUa = defaultUaNow;
+          paint();
+        });
+      });
+  };
+  paint();
+  document.body.appendChild(el);
 }
 
 /** 通用确认弹窗（删除 / 清空缓存等破坏性操作）。 */
@@ -1566,13 +1663,16 @@ function openFeatureFromSettings(feature: string) {
     case 'netdisk-lib':
       void openExternal('https://www.123pan.com/').catch(() => showToast('无法打开浏览器'));
       return;
-    case 'live-ua':
-      renderPromptDialog('自定义直播 UA', '留空则使用订阅 #EXTINF 的 http-user-agent（没有时用内置默认 UA）。',
-        store.state?.settings?.liveUserAgent ?? '', '留空 = 自动探测', (v) => {
-          void patchSetting('liveUserAgent', v.trim()).then(() => void renderTab());
-          showToast('直播 UA 已保存');
-        });
+    case 'live-ua': {
+      const cur = store.state?.settings?.liveUaPolicy ?? { defaultUa: store.state?.settings?.liveUserAgent ?? '', rules: [] };
+      renderLiveUaPolicyDialog({ defaultUa: cur.defaultUa ?? '', rules: (cur.rules ?? []).map((r) => ({ ...r })) }, (policy) => {
+        const s = store.state?.settings ?? ({} as AppSettings);
+        void store.patch({ settings: { ...s, liveUaPolicy: policy } }).then(() => void renderTab());
+        const empty = !policy.defaultUa && !policy.rules.length;
+        showToast(empty ? '已清空自定义直播 UA，恢复自动探测' : '自定义直播 UA 已保存（下次加载直播单与切台生效）');
+      });
       return;
+    }
     case 'import-live-url':
       renderTextImportDialog('导入直播订阅', '粘贴 M3U / TXT 订阅地址。', 'https://…/iptv.m3u',
         async (text) => { const chans = await fetchLiveSubscription(text); return chans.length; },
@@ -2037,6 +2137,14 @@ async function renderTab() {
         favoriteCount: memberFavorites(st).length,
         searchCount: st?.searchHistory?.length ?? 0,
         netdiskSummary: loggedDisks.length ? `${loggedDisks.join(' / ')} 已登录` : '夸克网盘 / 百度网盘 未登录',
+        liveUaSummary: (() => {
+          const p = st?.settings?.liveUaPolicy;
+          const legacy = st?.settings?.liveUserAgent?.trim();
+          const hasDefault = !!p?.defaultUa?.trim() || (!p?.rules?.length && !!legacy);
+          const count = p?.rules?.length ?? 0;
+          if (!hasDefault && !count) return '未配置；留空即自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）';
+          return [hasDefault ? '默认 UA 已设置' : '', count ? `接口例外 ${count} 条` : ''].filter(Boolean).join(' · ');
+        })(),
         webdavCount: st?.webdavs?.length ?? 0,
         bossKeyLabel: st?.settings?.bossKey ? '已设置' : '未设置',
         windowSizeLabel: savedWindowSize ? `已记住 ${savedWindowSize.width}×${savedWindowSize.height}；下次启动按此尺寸打开` : '未记住；启动时按显示器比例自动计算',
@@ -2432,9 +2540,15 @@ async function enterLivePlayer(
 ) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
-  // 自定义直播 UA 优先；留空才用订阅 #EXTINF 的 http-user-agent（对齐上游 UA 探测顺序）。
-  const customUa = store.state?.settings?.liveUserAgent?.trim() ?? '';
-  const effectiveUa = customUa || ua;
+  // 按上游 LiveUaPolicy 解析 UA：接口规则 > 订阅 #EXTINF 的 http-user-agent > 全局默认 UA。
+  // 兼容旧版单一 liveUserAgent 字段：仅当新策略完全为空时兜底。
+  const settings = store.state?.settings;
+  const policy = settings?.liveUaPolicy;
+  const policyEmpty = !policy || (!policy.defaultUa?.trim() && !(policy.rules?.length ?? 0));
+  const effectivePolicy = policyEmpty && settings?.liveUserAgent?.trim()
+    ? { defaultUa: settings.liveUserAgent.trim(), rules: [] }
+    : policy;
+  const effectiveUa = resolveLiveUa(effectivePolicy, url, ua);
   try {
     // 跟随 302 取最终流地址（在用户本机解析，签名 IP 才有效）。
     let playUrl = url;
