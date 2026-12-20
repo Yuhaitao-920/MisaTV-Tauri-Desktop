@@ -1286,6 +1286,24 @@ pub fn netdisk_providers() -> Vec<services::netdisk::ProviderInfo> {
     services::netdisk::providers()
 }
 
+/// 内嵌 WebView 网页登录配置（对齐上游 7 家网页登录）。
+#[tauri::command]
+pub fn netdisk_web_login_config(provider: String) -> Result<Option<services::web_login::WebLoginConfig>, String> {
+    Ok(services::web_login::web_login_config(&provider))
+}
+
+/// 打开官方登录页（内嵌 WebviewWindow），用户扫码/登录。
+#[tauri::command]
+pub fn netdisk_web_login_open(app: tauri::AppHandle, provider: String) -> Result<services::web_login::WebLoginConfig, String> {
+    services::web_login::open_login_window(&app, &provider)
+}
+
+/// 从登录窗口的 WebView2 读取该网盘全部 Cookie（含 HttpOnly）。
+#[tauri::command]
+pub fn netdisk_web_login_cookies(app: tauri::AppHandle, provider: String) -> Result<String, String> {
+    services::web_login::read_cookies(&app, &provider)
+}
+
 /// 网盘分享免转存取链（夸克/UC），只返回直链，不转存到用户网盘。
 #[tauri::command]
 pub async fn netdisk_resolve(

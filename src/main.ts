@@ -198,6 +198,9 @@ let activeSiteKey: string | null = (() => {
 let activeCategoryId: string | null = null;
 /** 首页渲染代次：后台异步结果只覆盖最新一次渲染，避免旧请求覆盖分类切换。 */
 let homeGeneration = 0;
+/** 从播放器/详情页返回主页时，本次渲染只读缓存、不后台重新抓取站点数据
+ *  （用户要求「返回不要刷新主页站点」）。在 home 分支读取一次后即清除。 */
+let suppressHomeSiteRefresh = false;
 /** 界面模式：phone=普通手机界面（pages），immersive=TV 沉浸界面。对齐上游两套 UI。 */
 type ViewMode = 'phone' | 'immersive';
 let viewMode: ViewMode = (() => {
@@ -1984,6 +1987,10 @@ async function renderTab() {
       ensureDefaultSite();
       const siteNames = availableSiteNames();
       const generation = ++homeGeneration;
+      // 返回主页：本次只读缓存，不后台重新抓站点（用户要求返回不刷新主页站点）。
+      // 读取一次即清除，不影响之后主动切 Tab/下拉刷新触发的正常刷新。
+      const skipSiteRefresh = suppressHomeSiteRefresh;
+      suppressHomeSiteRefresh = false;
       // 冷启动秒开：先读上次缓存立即显示，再后台静默刷新，避免长时间停在加载态。
       let cached: VodList | null = null;
       try {
@@ -2010,6 +2017,10 @@ async function renderTab() {
           // 预览环境忽略
         }
         if (currentTab !== 'home' || overlay !== 'none' || generation !== homeGeneration) return;
+        if (skipSiteRefresh) {
+          // 返回主页：仅展示缓存，不重新抓站点、不显示「正在更新」提示。
+          break;
+        }
         if (age === null || age > 300) {
           // 缓存已秒开，后台静默刷新期间显示轻量「正在更新…」提示，让用户知道
           // 内容在刷新；刷新完成/失败立即移除（用户要求保留加载提示但不要常驻）。
@@ -2790,6 +2801,9 @@ function goBack() {
   const appEl = app.querySelector<HTMLElement>('.app');
   if (appEl) appEl.style.background = '';
   if (host) host.style.background = '';
+  // 返回到主页时只读缓存、不后台重新抓站点数据（用户要求「返回不要刷新主页站点」）。
+  // 仅当返回后落在主页且无二级页时抑制，避免打断用户主动刷新。
+  if (currentTab === 'home' && overlay === 'none') suppressHomeSiteRefresh = true;
   void renderTab();
 }
 

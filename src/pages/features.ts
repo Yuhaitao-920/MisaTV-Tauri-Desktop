@@ -425,8 +425,11 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
       };
       const doLogin = async () => {
         try {
-          const hasCas = id === 'quark' || id === 'uc';
-          const ok = await promptDriveLogin(id, `请先登录 ${name}`, true, true, !hasCas);
+          // 夸克/UC/阿里走应用内 CAS；百度/115/哔哩/迅雷/光鸭走内嵌网页登录；
+          // 其余无扫码能力的服务商才 preferCookie（直接手动 Cookie）。
+          const hasCas = id === 'quark' || id === 'uc' || id === 'aliyun';
+          const hasWebLogin = ['baidu', '115', 'bili', 'thunder', 'guangya'].includes(id);
+          const ok = await promptDriveLogin(id, `请先登录 ${name}`, true, true, !hasCas && !hasWebLogin);
           if (ok) { await refresh(); netdiskToast(el, `已绑定${name}`); }
           else netdiskToast(el, '登录未完成');
         } catch (e) { netdiskToast(el, `登录失败：${String(e)}`); }

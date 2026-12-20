@@ -24,3 +24,4 @@ pub mod tv_assist;
 pub mod uc_tv;
 pub mod vod_parse;
 pub mod webdav;
+pub mod web_login;

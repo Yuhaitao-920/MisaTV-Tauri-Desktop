@@ -989,6 +989,27 @@ export async function netdiskPoll(config: NetdiskConfig, state: string): Promise
 export async function netdiskProviders(): Promise<NetdiskProvider[]> {
   return invoke<NetdiskProvider[]>('netdisk_providers');
 }
+
+/** 内嵌 WebView 网页登录（对齐上游 drive_web_login_dialog.dart）。 */
+export interface WebLoginConfig {
+  provider: string;
+  name: string;
+  loginUrl: string;
+  cookieDomains: string[];
+  authCookies: string[];
+  hint: string;
+}
+export async function netdiskWebLoginConfig(provider: string): Promise<WebLoginConfig | null> {
+  return invoke<WebLoginConfig | null>('netdisk_web_login_config', { provider });
+}
+/** 打开官方登录页的内嵌窗口，用户扫码/登录。 */
+export async function netdiskWebLoginOpen(provider: string): Promise<WebLoginConfig> {
+  return invoke<WebLoginConfig>('netdisk_web_login_open', { provider });
+}
+/** 从登录窗口 WebView2 读取该网盘全部 Cookie（含 HttpOnly），返回 `a=b; c=d` 串。 */
+export async function netdiskWebLoginCookies(provider: string): Promise<string> {
+  return invoke<string>('netdisk_web_login_cookies', { provider });
+}
 export async function saveNetdisk(account: NetdiskAccount): Promise<void> {
   return invoke<void>('save_netdisk', { account });
 }
@@ -1055,6 +1076,11 @@ interface DriveLoginConfig {
 }
 
 /** 1:1 复制上游 _webLoginConfigs（只补 checkUrl 用于读取会话后校验）。 */
+/** 支持内嵌 WebView 网页登录（打开官方页扫码 → 自动读 Cookie）的网盘，
+ *  对齐上游 drive_web_login_dialog.dart 的 7 家。应用内 CAS 已覆盖的夸克/UC/阿里
+ *  走 canQr 分支，这里列的是其余需要网页登录的服务商。 */
+const WEB_LOGIN_PROVIDERS: string[] = ['baidu', '115', 'bili', 'thunder', 'guangya', 'quark', 'uc', 'aliyun'];
+
 const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
   aliyun: {
     provider: 'aliyun', name: '阿里云盘',
@@ -1427,6 +1453,9 @@ export async function promptDriveLogin(
 
     // 应用内真扫码：夸克/UC（CAS）、阿里云盘、自定义接口。默认展示扫码 tab。
     const canQr = provider === 'aliyun' || provider === 'quark' || provider === 'uc' || provider === 'custom';
+    // 内嵌 WebView 网页登录：打开官方登录页扫码后从 WebView2 自动读 Cookie（含 HttpOnly）。
+    // 与上游 drive_web_login_dialog.dart 的 7 家对齐；应用内 CAS 已覆盖的（夸克/UC/阿里）优先走 CAS。
+    const webLogin = !canQr && !!WEB_LOGIN_PROVIDERS.includes(provider);
     const el = document.createElement('div');
     el.className = 'overlay overlay--drive';
     el.setAttribute('data-drive-login', '1');
@@ -1441,14 +1470,24 @@ export async function promptDriveLogin(
         </div>
         <div class="dl-card__body">
           <div class="dl-scan">
-            <div class="dl-scan__title">请使用<b>${escHtml(config.name)}APP</b>扫码登录</div>
-            <div class="dl-scan__subtitle">或${escHtml(config.name)}APP扫码登录</div>
-            <div class="dl-qr" id="dl-qr-result"></div>
             ${
-              provider === 'custom'
-                ? `<input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
-                   <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />`
-                : ''
+              webLogin
+                ? `<div class="dl-scan__title">在官方登录页<b>扫码登录 ${escHtml(config.name)}</b></div>
+                   <div class="dl-scan__subtitle">打开内嵌登录窗口 → 用 App 扫码 → 回到这里点「读取登录结果」</div>
+                   <div class="dl-weblogin">
+                     <button class="btn-primary" data-dl-web-open style="width:100%;margin:14px 0 8px">打开 ${escHtml(config.name)} 官方登录页</button>
+                     <button class="btn-ghost" data-dl-web-read style="width:100%;margin-bottom:8px">读取登录结果</button>
+                     <div id="dl-web-msg" style="font-size:12px;min-height:18px;color:#888"></div>
+                   </div>`
+                : `<div class="dl-scan__title">请使用<b>${escHtml(config.name)}APP</b>扫码登录</div>
+                   <div class="dl-scan__subtitle">或${escHtml(config.name)}APP扫码登录</div>
+                   <div class="dl-qr" id="dl-qr-result"></div>
+                   ${
+                     provider === 'custom'
+                       ? `<input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
+                          <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />`
+                       : ''
+                   }`
             }
             <div class="dl-other">
               <span>其他登录方式</span>
@@ -1482,7 +1521,7 @@ export async function promptDriveLogin(
       </div>`;
 
     const result = el.querySelector<HTMLElement>('#dl-result')!;
-    const qrResult = el.querySelector<HTMLElement>('#dl-qr-result')!;
+    const qrResult = el.querySelector<HTMLElement>('#dl-qr-result');
     const statusEl = el.querySelector<HTMLElement>('#dl-status')!;
     const showPane = (pane: 'qr' | 'cookie') => {
       el.querySelector<HTMLElement>('.dl-scan')!.style.display = pane === 'qr' ? '' : 'none';
@@ -1493,10 +1532,49 @@ export async function promptDriveLogin(
     el.querySelectorAll('[data-dl-close]').forEach((b) => b.addEventListener('click', () => done(false)));
     // 手动 Cookie tab
     el.querySelector('[data-dl-cookie-tab]')?.addEventListener('click', () => showPane('cookie'));
-    // 打开官方页（扫码卡片 + cookie 卡片两个入口）
+    // 打开官方页（扫码卡片 + cookie 卡片两个入口）：内嵌网页登录用应用内窗口，其余走系统浏览器。
     el.querySelectorAll('[data-dl-open], [data-dl-open2]').forEach((b) =>
-      b.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {})),
+      b.addEventListener('click', () => {
+        if (webLogin) {
+          void netdiskWebLoginOpen(provider).then(() => {
+            statusEl.textContent = '登录窗口已打开，请在窗口内扫码/登录';
+          }).catch((e) => { statusEl.textContent = `打开失败：${String(e)}`; });
+        } else {
+          void openExternal(config.loginUrl).catch(() => {});
+        }
+      }),
     );
+    // 内嵌网页登录：打开官方登录窗口 + 读取 WebView2 Cookie（含 HttpOnly）。
+    if (webLogin) {
+      const webMsg = el.querySelector<HTMLElement>('#dl-web-msg')!;
+      el.querySelector('[data-dl-web-open]')?.addEventListener('click', () => {
+        void netdiskWebLoginOpen(provider).then(() => {
+          webMsg.textContent = '登录窗口已打开，请用 App 扫码或完成登录';
+          statusEl.textContent = '等待在登录窗口完成登录…';
+        }).catch((e) => { webMsg.textContent = `打开失败：${String(e)}`; });
+      });
+      el.querySelector('[data-dl-web-read]')?.addEventListener('click', async () => {
+        webMsg.textContent = '正在读取登录结果…';
+        try {
+          const cookies = await netdiskWebLoginCookies(provider);
+          if (!cookies) { webMsg.textContent = '没有读到 Cookie，请确认已在窗口内登录'; return; }
+          // 校验登录态 Cookie 是否齐全（对齐上游 authCookies / readyCookies）。
+          const cfg = await netdiskWebLoginConfig(provider);
+          const needed = cfg?.authCookies ?? [];
+          const present = needed.filter((n) => cookies.includes(`${n}=`));
+          if (needed.length && present.length === 0) {
+            webMsg.textContent = `Cookie 里缺少登录态字段（${needed.join(' / ')}），请确认已登录`;
+            return;
+          }
+          await saveNetdisk({ provider, cookie: cookies, nickname: config.name });
+          webMsg.textContent = '登录成功，正在继续…';
+          statusEl.textContent = '登录成功';
+          done(true);
+        } catch (e) {
+          webMsg.textContent = `读取失败：${String(e)}`;
+        }
+      });
+    }
     // 微信登录入口：打开官方页（上游无独立微信 CAS，走官方网页）
     el.querySelector('[data-dl-wechat]')?.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {}));
     // Cookie 保存
@@ -1530,6 +1608,7 @@ export async function promptDriveLogin(
     });
     // 扫码（首次自动触发 + 手动刷新）
     const startQr = async () => {
+      if (!qrResult) return; // 内嵌网页登录模式没有二维码容器
       const cfg: NetdiskConfig = { provider };
       if (provider === 'custom') {
         cfg.qrEndpoint = el.querySelector<HTMLInputElement>('#dl-qr')!.value.trim();
@@ -1584,7 +1663,12 @@ export async function promptDriveLogin(
     el.querySelector('[data-dl-qrgo]')?.addEventListener('click', () => void startQr());
     el.addEventListener('click', (e) => { if (e.target === el) done(false); });
     document.body.appendChild(el);
-    if (preferCookie) {
+    if (webLogin) {
+      // 内嵌网页登录：停在扫码引导页，不自动弹失败二维码、不强制跳系统浏览器。
+      // 用户点「打开官方登录页」进入内嵌窗口扫码，再点「读取登录结果」。
+      showPane('qr');
+      statusEl.textContent = '请在官方登录页扫码登录';
+    } else if (preferCookie) {
       showPane('cookie');
       void openExternal(config.loginUrl).catch(() => {});
     } else {
