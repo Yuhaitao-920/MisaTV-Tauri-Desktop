@@ -161,6 +161,10 @@ export interface AppSettings {
   preferQuality?: string;
   /** 跨源续播（默认开） */
   crossSourceResume?: boolean;
+  /** 自定义直播 UA（留空用订阅里的 http-user-agent） */
+  liveUserAgent?: string;
+  /** 沉浸标题字体（CSS font-family，留空用系统默认） */
+  immersiveFont?: string;
 }
 
 /** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
@@ -737,6 +741,14 @@ export async function importBackup(json: string): Promise<number> {
 }
 
 /** 导出最近 7 天的运行日志到可访问目录，返回目标路径。 */
+export async function exportReport(fileName: string, content: string): Promise<string> {
+  return invoke<string>('export_report', { fileName, content });
+}
+
+export async function fetchText(url: string): Promise<string> {
+  return invoke<string>('fetch_text', { url });
+}
+
 export async function exportLogs(): Promise<string> {
   return invoke<string>('export_logs');
 }

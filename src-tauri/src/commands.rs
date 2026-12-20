@@ -1154,6 +1154,65 @@ pub fn export_logs(app: tauri::AppHandle) -> Result<String, String> {
     Ok(format!("{}（{} 个文件）", dest.display(), copied))
 }
 
+/// 把前端生成的文本报告（审计报告等）写到用户可访问目录，返回完整路径。
+#[tauri::command]
+pub fn export_report(
+    app: tauri::AppHandle,
+    file_name: String,
+    content: String,
+) -> Result<String, String> {
+    use std::{fs, path::PathBuf};
+
+    // 只允许简单文件名，避免路径穿越。
+    let safe: String = file_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let safe = if safe.is_empty() { "report.json".to_string() } else { safe };
+
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = app.path().download_dir() {
+        candidates.push(p.join("MisaTV-reports"));
+    }
+    if let Ok(p) = app.path().document_dir() {
+        candidates.push(p.join("MisaTV-reports"));
+    }
+    if let Ok(p) = app.path().app_data_dir() {
+        candidates.push(p.join("reports_export"));
+    }
+    let dir = candidates
+        .into_iter()
+        .find(|p| fs::create_dir_all(p).is_ok())
+        .ok_or_else(|| "无法创建报告导出目录".to_string())?;
+    let path = dir.join(safe);
+    fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// 拉取用户自行配置的弹幕接口文本（XML / JSON / 纯文本），供播放器本地解析。
+#[tauri::command]
+pub async fn fetch_text(url: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent("MisaTV-Desktop/2.45")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status()));
+    }
+    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+    if bytes.len() > 2 * 1024 * 1024 {
+        return Err("弹幕接口返回内容超过 2MB".to_string());
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 // ---------- 媒体服务器（Emby / Jellyfin）----------
 
 #[tauri::command]

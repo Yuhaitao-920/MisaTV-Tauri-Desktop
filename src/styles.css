@@ -1710,3 +1710,26 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .mf-avatars { display: flex; gap: 6px; flex-wrap: wrap; }
 .mf-avatar { width: 38px; height: 38px; font-size: 20px; border-radius: 10px; border: 2px solid var(--line); background: var(--surface-1); cursor: pointer; }
 .mf-avatar.is-active { border-color: var(--accent); background: var(--accent-soft); }
+
+/* ===== v2.45：设置页外观/布局开关真实落地 ===== */
+html[data-bar-size="compact"] { --nav-height: 48px; }
+html[data-bar-size="large"] { --nav-height: 68px; }
+html[data-bar-size="xlarge"] { --nav-height: 78px; }
+html[data-bottom-bar="auto"] .navbar-wrap { opacity: .38; transition: opacity .2s ease; }
+html[data-bottom-bar="auto"] .navbar-wrap:hover,
+html[data-bottom-bar="auto"] .navbar-wrap:focus-within { opacity: 1; }
+html[data-cover-count="4"] .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html[data-cover-count="5"] .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+html[data-cover-count="6"] .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+html[data-cover-count="7"] .poster-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+html[data-cover-count="8"] .poster-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+html[data-category-browse="waterfall"] .poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+html[data-live-layout="flat"] .live-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+html[data-live-layout="flat"] .live-tile { min-height: 56px; }
+html[data-immersive-font] .im-hero__title,
+html[data-immersive-font] .im-shelf__title,
+html[data-immersive-font] .im-topbar__label { font-family: var(--immersive-font, inherit); }
+.choice-item.is-static { cursor: default; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+.choice-item.is-static small { color: var(--text-faint); word-break: break-all; }

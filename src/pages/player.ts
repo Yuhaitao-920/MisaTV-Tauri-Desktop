@@ -1,7 +1,7 @@
 import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
-  windowSetAlwaysOnTop, windowTogglePip, logFrontend, prefetchUrl,
+  windowSetAlwaysOnTop, windowTogglePip, logFrontend, prefetchUrl, fetchText,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   normalizeHoldRate, holdRateLabel,
 } from '../api';
@@ -427,6 +427,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let chromeHovering = false;
   const armHide = () => {
     clearTimeout(controlsTimer);
+    // 「鼠标移动唤出控制栏」关闭时控制栏常驻，不自动收起（对齐上游 ChromeAutoHide 开关）。
+    if (s.hoverControls === false) return;
     if (playing && !chromeHovering) {
       controlsTimer = window.setTimeout(() => {
         if (playing && !chromeHovering) { controls.style.opacity = '0'; top.style.opacity = '0'; }
@@ -1285,11 +1287,46 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   window.addEventListener('keydown', onKeyDown);
 
-  // 弹幕演示条目（真实项目应从弹幕接口拉取；此处按进度推送少量示例）
-  const demoDanmaku = ['前方高能', '画质不错', '来了来了', '经典重现', '打卡打卡'];
+  // 弹幕：从用户在「设置 → 弹幕接口」配置的 URL 拉取（XML <d> / JSON 数组 / 纯文本）。
+  // 未配置时不再假装有弹幕，只在开启时提示一次去配置，避免「演示弹幕」冒充真实弹幕。
+  const remoteDanmaku: string[] = [];
   let dmIndex = 0;
+  let dmHinted = false;
+  try {
+    const raw = localStorage.getItem('misatv.danmakuUrls') ?? '';
+    const urls = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
+      .slice(0, Math.max(1, s.danmakuApiCount ?? 1));
+    const parseDanmaku = (text: string): string[] => {
+      const trimmed = text.trim();
+      if (!trimmed) return [];
+      const xml = [...trimmed.matchAll(/<d\b[^>]*>([\s\S]*?)<\/d>/gi)].map((m) => m[1].trim());
+      if (xml.length) return xml;
+      try {
+        const json = JSON.parse(trimmed) as unknown;
+        const arr = Array.isArray(json) ? json : [];
+        return arr.map((x) => (typeof x === 'string' ? x : String((x as { content?: unknown; text?: unknown })?.content ?? (x as { text?: unknown })?.text ?? '')).trim()).filter(Boolean);
+      } catch {
+        return trimmed.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000);
+      }
+    };
+    await Promise.all(urls.map(async (u) => {
+      try {
+        remoteDanmaku.push(...parseDanmaku(await fetchText(u)));
+      } catch (e) {
+        pdiag(`弹幕接口拉取失败 ${u.slice(0, 80)}: ${String(e)}`);
+      }
+    }));
+  } catch (e) {
+    pdiag(`弹幕配置读取失败: ${String(e)}`);
+  }
   const dmTimer = window.setInterval(() => {
-    if (dmOn && playing) danmaku.push(demoDanmaku[dmIndex++ % demoDanmaku.length]);
+    if (!dmOn || !playing) return;
+    if (remoteDanmaku.length) {
+      danmaku.push(remoteDanmaku[dmIndex++ % remoteDanmaku.length]);
+    } else if (!dmHinted) {
+      dmHinted = true;
+      danmaku.push('未配置弹幕接口：请到 设置 → 弹幕接口 添加');
+    }
   }, 3000);
 
   // 初始化 mpv

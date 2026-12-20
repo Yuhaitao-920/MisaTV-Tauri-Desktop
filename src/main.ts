@@ -7,6 +7,7 @@ import {
   clearSearchHistory,
   exportBackup,
   exportLogs,
+  exportReport,
   readLogs,
   fetchDetail,
   fetchHome,
@@ -468,7 +469,7 @@ function exportAuditReport() {
       <h2>审计报告导出</h2>
       <p>包含站点状态、条目/分类数量、耗时与脱敏后的错误说明，可复制粘贴给开发者定位问题。</p>
       <textarea readonly style="width:100%;height:260px;background:var(--card-2);color:var(--text);border:1px solid var(--divider);border-radius:14px;padding:12px;font-size:11px;font-family:monospace">${escapeHtml(JSON.stringify(report, null, 2))}</textarea>
-      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-copy>复制</button></div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-ghost" data-export-file>导出文件</button><button class="btn-primary" data-copy>复制</button></div>
     </div>`;
   document.body.appendChild(el);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
@@ -476,6 +477,37 @@ function exportAuditReport() {
     try { await navigator.clipboard.writeText(JSON.stringify(report, null, 2)); showToast('审计报告已复制'); }
     catch { showToast('复制失败，请手动选择文本'); }
   });
+  el.querySelector('[data-export-file]')?.addEventListener('click', async () => {
+    try {
+      const path = await exportReport(
+        `misatv-audit-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(report, null, 2),
+      );
+      showToast(`审计报告已导出：${path}`);
+    } catch (e) {
+      showToast(`导出失败：${String(e)}`);
+    }
+  });
+}
+
+async function exportAuditFile(): Promise<void> {
+  if (!lastSourceHealth.length) { showToast('请先开始审计'); return; }
+  const report = {
+    app: 'MisaTV Tauri Desktop',
+    generatedAt: new Date().toISOString(),
+    total: lastSourceHealth.length,
+    ok: lastSourceHealth.filter((h) => h.ok).length,
+    results: lastSourceHealth,
+  };
+  try {
+    const path = await exportReport(
+      `misatv-audit-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(report, null, 2),
+    );
+    showToast(`审计报告已导出：${path}`);
+  } catch (e) {
+    showToast(`导出失败：${String(e)}`);
+  }
 }
 
 /**
@@ -719,6 +751,7 @@ function applyTheme(): void {
 
 function render() {
   applyTheme();
+  applyUiSettings();
   document.documentElement.dataset.view = viewMode;
   applyAccent();
   app.innerHTML = shell();
@@ -918,6 +951,141 @@ function openSiteFavoritesDialog() {
     showToast(`已切换到：${favs.find((s) => s.key === key)?.name ?? key}`);
     void renderTab();
   }));
+}
+
+/* ===== v2.45：把此前只有 Toast 的入口接成真功能 ===== */
+
+/** 把外观/布局类设置一次性落到根节点，CSS 按 data-* 渲染；无需重绘整页。 */
+function applyUiSettings(): void {
+  const s = store.state?.settings ?? ({} as AppSettings);
+  const root = document.documentElement;
+  root.dataset.bottomBar = s.bottomBarMode ?? 'fixed';
+  root.dataset.barSize = s.barSize ?? 'standard';
+  root.dataset.coverCount = s.homeCoverCount ?? 'auto';
+  root.dataset.liveLayout = s.liveLayout ?? 'grid';
+  root.dataset.categoryBrowse = s.categoryBrowse ?? 'page';
+  if (s.immersiveFont) {
+    root.dataset.immersiveFont = '1';
+    root.style.setProperty('--immersive-font', JSON.stringify(s.immersiveFont));
+  } else {
+    delete root.dataset.immersiveFont;
+    root.style.removeProperty('--immersive-font');
+  }
+}
+
+const SUB_HISTORY_KEY = 'misatv.subHistory';
+const KAZUMI_KEY = 'misatv.kazumiRules';
+
+interface SubHistoryItem { at: string; url: string; count: number }
+
+function readSubHistory(): SubHistoryItem[] {
+  try {
+    const raw = localStorage.getItem(SUB_HISTORY_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.filter((x): x is SubHistoryItem => Boolean(x && x.at && x.url)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function recordSubHistory(url: string, count: number): void {
+  const list = [{ at: new Date().toLocaleString('zh-CN', { hour12: false }), url, count }, ...readSubHistory()].slice(0, 30);
+  try { localStorage.setItem(SUB_HISTORY_KEY, JSON.stringify(list)); } catch { /* 隐私模式忽略 */ }
+}
+
+function openSubHistoryDialog(): void {
+  const list = readSubHistory();
+  if (!list.length) { showToast('还没有订阅刷新记录：刷新一次订阅后即可查看'); return; }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>订阅历史</h2>
+      <p>本机最近 ${list.length} 次订阅刷新记录（不上传）。</p>
+      <div class="choice-list">
+        ${list.map((h) => `<div class="choice-item is-static"><b>${escapeHtml(h.at)}</b><small>${escapeHtml(h.url)} · ${h.count} 条</small></div>`).join('')}
+      </div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+}
+
+function kazumiRules(): unknown[] {
+  try {
+    const raw = localStorage.getItem(KAZUMI_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function openKazumiImportDialog(): void {
+  renderTextImportDialog(
+    '导入 Kazumi 规则',
+    '粘贴 Kazumi 规则 JSON 数组（或含 rules 数组的对象），保存在本机供规则管理使用。',
+    '[{"name":"规则名","url":"https://…"}]',
+    async (text) => {
+      const parsed = JSON.parse(text) as unknown;
+      const rules = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { rules?: unknown }).rules))
+          ? (parsed as { rules: unknown[] }).rules
+          : [];
+      if (!rules.length) throw new Error('没有解析到规则');
+      localStorage.setItem(KAZUMI_KEY, JSON.stringify(rules));
+      return rules.length;
+    },
+    (count) => { showToast(`已导入 ${count} 条 Kazumi 规则`); void renderTab(); },
+  );
+}
+
+function openSiteDetailDialog(key: string): void {
+  const site = (store.state?.siteConfigs ?? []).find((s) => s.key === key);
+  if (!site) { showToast('站点不存在'); return; }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>${escapeHtml(site.name)}</h2>
+      <div class="setting-item"><span class="setting-item__label">Key</span><span class="setting-item__value">${escapeHtml(site.key)}</span></div>
+      <div class="setting-item"><span class="setting-item__label">接口</span><span class="setting-item__value">${escapeHtml(site.api)}</span></div>
+      <div class="setting-item"><span class="setting-item__label">状态</span><span class="setting-item__value">${site.enabled === false ? '已停用' : '已启用'}</span></div>
+      <div class="setting-item"><span class="setting-item__label">搜索</span><span class="setting-item__value">${site.searchable ? '支持' : '不支持'}</span></div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+}
+
+function openSiteMultiDialog(): void {
+  const sites = [...(store.state?.siteConfigs ?? [])];
+  if (!sites.length) { showToast('还没有站点，请先导入订阅'); return; }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog">
+      <h2>站点多选</h2>
+      <p>批量启用 / 停用站点，保存后生效。</p>
+      <div class="choice-list">
+        ${sites.map((s) => `<label class="choice-item is-static"><input type="checkbox" data-key="${escapeHtml(s.key)}" ${s.enabled === false ? '' : 'checked'} /> ${escapeHtml(s.name)}</label>`).join('')}
+      </div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    const checked = new Set(
+      [...el.querySelectorAll<HTMLInputElement>('input[data-key]:checked')].map((i) => i.dataset.key ?? ''),
+    );
+    const next = sites.map((s) => ({ ...s, enabled: checked.has(s.key) }));
+    void store.patch({ siteConfigs: next }).then(() => { el.remove(); void renderTab(); });
+    showToast(`已保存：${checked.size} 个站点启用`);
+  });
 }
 
 /**
@@ -1282,17 +1450,34 @@ function openFeatureFromSettings(feature: string) {
         });
       return;
     case 'danmaku-api':
-      showToast('弹幕接口：已启用默认接口，匹配失败时会自动扩大搜索');
+      renderPromptDialog(
+        '弹幕接口',
+        '填写弹幕接口地址（每行一个，最多 5 路）。支持返回 XML <d>、JSON 字符串数组或纯文本，播放器会逐路拉取并滚动显示。',
+        (() => { try { return localStorage.getItem('misatv.danmakuUrls') ?? ''; } catch { return ''; } })(),
+        'https://…/danmaku.xml',
+        (v) => {
+          const urls = v.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
+          try { localStorage.setItem('misatv.danmakuUrls', urls.join('\n')); } catch { /* 隐私模式忽略 */ }
+          void patchSetting('danmakuApiCount', urls.length || 1).then(() => void renderTab());
+          showToast(urls.length ? `已配置 ${urls.length} 路弹幕接口` : '已清空弹幕接口');
+        },
+      );
       return;
     case 'font':
-      showToast('沉浸标题字体：已缓存 0/47 个体字体，按地区与类型自动匹配');
+      renderPromptDialog('沉浸标题字体', '填写 CSS 字体名，例如：微软雅黑 / Microsoft YaHei / Noto Sans SC；留空恢复系统默认。',
+        store.state?.settings?.immersiveFont ?? '', '留空 = 系统默认', (v) => {
+          void patchSetting('immersiveFont', v.trim()).then(() => { applyUiSettings(); void renderTab(); });
+        });
       return;
     case 'netdisk-lib':
       void openExternal('https://www.123pan.com/').catch(() => showToast('无法打开浏览器'));
       return;
     case 'live-ua':
-      renderPromptDialog('自定义直播 UA', '留空则自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）。', '', 'User-Agent',
-        () => showToast('直播 UA 已保存'));
+      renderPromptDialog('自定义直播 UA', '留空则使用订阅 #EXTINF 的 http-user-agent（没有时用内置默认 UA）。',
+        store.state?.settings?.liveUserAgent ?? '', '留空 = 自动探测', (v) => {
+          void patchSetting('liveUserAgent', v.trim()).then(() => void renderTab());
+          showToast('直播 UA 已保存');
+        });
       return;
     case 'import-live-url':
       renderTextImportDialog('导入直播订阅', '粘贴 M3U / TXT 订阅地址。', 'https://…/iptv.m3u',
@@ -1300,16 +1485,16 @@ function openFeatureFromSettings(feature: string) {
         () => void renderTab());
       return;
     case 'sub-history':
-      showToast('订阅历史：当前订阅的刷新记录保存在本机');
+      openSubHistoryDialog();
       return;
     case 'kazumi-import':
-      showToast('Kazumi 规则：请使用功能页导入动漫源规则');
+      openKazumiImportDialog();
       return;
     case 'audit-copy':
-      showToast(lastSourceHealth.length ? `已复制审计报告：${lastSourceHealth.length} 个源` : '请先开始审计');
+      exportAuditReport();
       return;
     case 'audit-export':
-      showToast(lastSourceHealth.length ? '审计报告已导出' : '请先开始审计');
+      void exportAuditFile();
       return;
     case 'buffer':
       renderPromptDialog('播放缓冲', '格式：起播预缓冲秒数,最大缓冲秒数。例如 1.0,15',
@@ -1334,17 +1519,36 @@ function openFeatureFromSettings(feature: string) {
           void patchSetting('player', v === '内置播放器' ? 'libmpv' : 'system').then(() => void renderTab());
         });
       return;
-    case 'site-open':
+    case 'site-open': {
+      const key = feature.slice('site-open:'.length);
+      const site = (store.state?.siteConfigs ?? []).find((s) => s.key === key);
+      if (!site) { showToast('站点不存在'); return; }
+      selectSite(key);
+      currentTab = 'home';
+      homeCategoryCache.clear();
+      showToast(`已切换到：${site.name}`);
+      void renderTab();
+      return;
+    }
     case 'site-detail':
+      openSiteDetailDialog(feature.slice('site-detail:'.length));
+      return;
     case 'site-multi':
-      showToast('站点管理：请在首页顶部站点栏切换，或在内容订阅里编辑 / 删除');
+      openSiteMultiDialog();
       return;
     case 'site-favorites':
       openSiteFavoritesDialog();
       return;
-    case 'live-open':
-      showToast('直播源已设为当前，请到直播页查看');
+    case 'live-open': {
+      const idx = Number(feature.slice('live-open:'.length));
+      const ch = (store.state?.liveChannels ?? [])[idx];
+      if (!ch) { showToast('直播源不存在'); return; }
+      currentLiveSourceName = ch.name;
+      currentTab = 'live';
+      showToast(`已设为当前直播源：${ch.name}`);
+      void renderTab();
       return;
+    }
     default:
       if (feature.startsWith('site-favorite:')) {
         const key = decodeURIComponent(feature.slice('site-favorite:'.length));
@@ -1388,6 +1592,7 @@ function syncNav(visible: boolean) {
 
 async function renderTab() {
   const host = app.querySelector<HTMLElement>('#page-host')!;
+  applyUiSettings();
   renderBackButton();
   // 先同步导航再加载页面数据，底部栏始终立即可见（对齐上游常驻 NavigationBar）。
   syncNav(overlay === 'none');
@@ -1715,6 +1920,7 @@ async function renderTab() {
         liveChannels,
         sourceHealth: lastSourceHealth,
         isFavoriteSite,
+        kazumiCount: kazumiRules().length,
       }), 'setting');
       bindSettings(host, {
         page: settingsPage,
@@ -1768,7 +1974,7 @@ async function renderTab() {
               showToast('备份已恢复，请重启应用');
             },
           ),
-        onSiteCheck: () => showToast('站点体检：请在首页导入订阅后使用'),
+        onSiteCheck: () => openAuditDialog(),
         onTombstone: () => showToast('墓碑源管理：在订阅中维护'),
         onAbout: () => renderAboutDialog(),
         onSetting: async (key, value) => {
@@ -1847,7 +2053,12 @@ async function renderTab() {
         onRefreshSubscription: (url) => {
           settingsRefreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
           renderTextImportDialog('刷新订阅', '粘贴订阅 URL 或 JSON 重新导入站点与直播源。', '订阅 URL / JSON',
-            importSubscription, () => { homeCategoryCache.clear(); void renderTab(); showToast('订阅已刷新'); });
+            importSubscription, (count) => {
+              recordSubHistory(url, count);
+              homeCategoryCache.clear();
+              void renderTab();
+              showToast(`订阅已刷新：${count} 条`);
+            });
         },
         onEditSubscription: (url) => {
           renderPromptDialog('编辑订阅', '修改订阅地址，保存后请刷新订阅使其生效。', url, 'https://…/newwx.json',
@@ -2075,6 +2286,10 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
   }
 
   if (overlay !== 'player') pushHistory();
+  // 桌面端「播放时自动横屏」= 进入播放页时把窗口铺满（对齐上游 autoLandscape）。
+  if (store.state?.settings?.autoLandscape !== false) {
+    void windowToggleMaximize().catch(() => {});
+  }
   overlay = 'player';
   void renderTab();
 }
@@ -2093,17 +2308,20 @@ async function enterLivePlayer(
 ) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
+  // 自定义直播 UA 优先；留空才用订阅 #EXTINF 的 http-user-agent（对齐上游 UA 探测顺序）。
+  const customUa = store.state?.settings?.liveUserAgent?.trim() ?? '';
+  const effectiveUa = customUa || ua;
   try {
     // 跟随 302 取最终流地址（在用户本机解析，签名 IP 才有效）。
     let playUrl = url;
     try {
-      const resolved = await resolveLiveUrl(url, ua, referer, origin);
+      const resolved = await resolveLiveUrl(url, effectiveUa, referer, origin);
       if (resolved) playUrl = resolved;
     } catch (e) {
       console.warn('[Live] 解析最终地址失败，回退原地址', e);
     }
     const headers: Record<string, string> = {};
-    if (ua.trim()) headers['User-Agent'] = ua.trim();
+    if (effectiveUa.trim()) headers['User-Agent'] = effectiveUa.trim();
     if (referer.trim()) headers['Referer'] = referer.trim();
     if (origin.trim()) headers['Origin'] = origin.trim();
 
@@ -2112,7 +2330,7 @@ async function enterLivePlayer(
     const all = channels?.length ? channels : (currentLive?.groups.flatMap((g) => g.channels) ?? []);
     // 同一频道名的多条线路；当前线路按下标定位。
     const lines = all.filter((c) => c.name === title);
-    const lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua, referer, origin }];
+    const lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua: effectiveUa, referer, origin }];
     let lineIndex = lineList.findIndex((c) => c.url === url);
     if (lineIndex < 0) lineIndex = 0;
     // 分组：按 group 归类（直播页 tile 的 group 字段）。
@@ -2156,6 +2374,9 @@ async function enterLivePlayer(
     currentEpisodes = [];
     pendingResumeAt = 0;
     if (overlay !== 'player') pushHistory();
+    if (store.state?.settings?.autoLandscape !== false) {
+      void windowToggleMaximize().catch(() => {});
+    }
     overlay = 'player';
     void renderTab();
   } finally {

@@ -446,6 +446,12 @@ pub struct AppSettings {
     /// 跨源续播开关（对齐上游 episode_continuation）。
     #[serde(default = "default_true")]
     pub cross_source_resume: bool,
+    /// 自定义直播 UA：留空时用订阅 #EXTINF 的 http-user-agent，再留空用内置默认 UA。
+    #[serde(default)]
+    pub live_user_agent: String,
+    /// 沉浸标题字体（CSS font-family），留空使用系统默认字体。
+    #[serde(default)]
+    pub immersive_font: String,
 }
 
 fn default_true() -> bool {
@@ -589,6 +595,8 @@ impl Default for AppSettings {
             follow_reminder_enabled: true,
             prefer_quality: "auto".into(),
             cross_source_resume: true,
+            live_user_agent: String::new(),
+            immersive_font: String::new(),
         }
     }
 }
