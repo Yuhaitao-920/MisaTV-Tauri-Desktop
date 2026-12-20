@@ -1053,6 +1053,9 @@ function applyUiSettings(): void {
   root.dataset.coverCount = s.homeCoverCount ?? 'auto';
   root.dataset.liveLayout = s.liveLayout ?? 'grid';
   root.dataset.categoryBrowse = s.categoryBrowse ?? 'page';
+  // 沉浸模式字号倍率（对齐上游 immersiveFontScale / TextScaler.linear）：作用于整个沉浸界面。
+  const imScale = [1, 1.1, 1.2].includes(s.immersiveFontScale ?? 1) ? (s.immersiveFontScale ?? 1) : 1;
+  root.style.setProperty('--im-font-scale', String(imScale));
   if (s.immersiveFont) {
     root.dataset.immersiveFont = '1';
     root.style.setProperty('--immersive-font', JSON.stringify(s.immersiveFont));
@@ -1656,6 +1659,8 @@ function openFeatureFromSettings(feature: string) {
     onSetting: async (key, value) => {
       const s = store.state?.settings ?? ({} as AppSettings);
       await store.patch({ settings: { ...s, [key]: value } });
+      // 字号倍率改后立即作用于沉浸界面（对齐上游 TextScaler 实时生效）。
+      if (key === 'immersiveFontScale') applyUiSettings();
     },
     onOpenUrl: (url, title) => openPlayer(title, url),
   });

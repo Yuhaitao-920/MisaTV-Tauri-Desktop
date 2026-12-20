@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-const APP_VERSION = 'v2.53';
+const APP_VERSION = 'v2.54';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -376,6 +376,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${chipRow('barSize', '横条大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
         <div class="set-divider"></div>
         ${toggleRow('immersiveMode', '沉浸观影模式', s.immersiveMode ?? false, '大屏 TV 布局：首页海报轮播、横图卡片、沉浸式详情页（选集自动匹配 B 站/TMDB 剧照）；播放器保持不变')}
+        ${segmentRow('immersiveFontScale', '沉浸模式字号', ['标准', '大', '特大'], (({ 1: '标准', 1.1: '大', 1.2: '特大' } as Record<string, string>)[String(s.immersiveFontScale ?? 1)] ?? '标准'), '沉浸观影模式的大屏字号倍率：标准 1.0 / 大 1.1 / 特大 1.2（对齐上游沉浸式字号）')}
         ${toggleRow('immersiveSubtitleCycle', '首页台词轮换', s.immersiveSubtitleCycle ?? true, '首页顶部每 30 秒轮换一句影视台词，点击可按片名搜索；关闭后连 LOGO 与档案名一起收起，导入按钮下移到「N 个可用站点」那一行')}
         ${toggleRow('playerStandalone', '内置播放器独立窗口', s.playerStandalone ?? false, '在软件主界面之外打开独立播放器窗口，主界面保持可见；关闭则像现在一样在软件主界面内播放')}
       `, true, `主题色 ● · 横条${({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准'} · ${s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻'}`)}
@@ -598,6 +599,7 @@ function mapSegmentValue(key: keyof AppSettings, label: string): boolean | strin
     categoryBrowse: { '换页': 'page', '瀑布': 'waterfall' },
     homeCoverCount: { '自动': 'auto', '4 个': '4', '5 个': '5', '6 个': '6', '7 个': '7', '8 个': '8' },
     liveLayout: { '网格': 'grid', '平铺': 'flat' },
+    immersiveFontScale: { '标准': 1.0, '大': 1.1, '特大': 1.2 },
   };
   return maps[key as string]?.[label] ?? label;
 }

@@ -175,6 +175,8 @@ export interface AppSettings {
   overlayFontSize?: number;
   /** 双击画面暂停/继续（对齐上游 doubleTapPlayback，默认关=双击全屏）。 */
   doubleTapPlayback?: boolean;
+  /** 沉浸观影模式字号倍率（对齐上游 immersiveFontScale）：1 标准 / 1.1 大 / 1.2 特大。 */
+  immersiveFontScale?: number;
 }
 
 /** 家庭档案成员（对齐上游 ViewerProfile / FamilyMember）。 */
@@ -381,6 +383,7 @@ export const defaultSettings: AppSettings = {
   overlayVisible: false,
   overlayFontSize: 14,
   doubleTapPlayback: false,
+  immersiveFontScale: 1,
 };
 
 const fallback: AppState = {

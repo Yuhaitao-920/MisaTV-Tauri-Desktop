@@ -499,6 +499,10 @@ pub struct AppSettings {
     /// 只对点播生效；直播双击仍固定全屏。
     #[serde(default)]
     pub double_tap_playback: bool,
+    /// 沉浸观影模式字号倍率（对齐上游 immersiveFontScale）：1.0 标准 / 1.1 大 / 1.2 特大。
+    /// 作用于整个沉浸 shell（上游 TextScaler.linear），坏值回退 1.0。
+    #[serde(default = "default_one", deserialize_with = "deserialize_immersive_font_scale")]
+    pub immersive_font_scale: f64,
 }
 
 /// 对齐上游 kDefaultPlayerOverlayMetrics：标题/集数/分辨率/时钟/进度/网速。
@@ -603,6 +607,24 @@ where
     Ok(normalize_hold_rate(v))
 }
 
+/// 沉浸模式字号倍率档位归一：只在 [1.0, 1.1, 1.2]（对齐上游「标准/大/特大」）内保留，
+/// 其余回退默认 1.0，避免坏值让沉浸界面缩放到不可用。
+fn normalize_immersive_font_scale(v: f64) -> f64 {
+    const CHOICES: [f64; 3] = [1.0, 1.1, 1.2];
+    if v.is_finite() && CHOICES.iter().any(|c| (*c - v).abs() < 1e-6) {
+        v
+    } else {
+        1.0
+    }
+}
+fn deserialize_immersive_font_scale<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = f64::deserialize(deserializer).unwrap_or(1.0);
+    Ok(normalize_immersive_font_scale(v))
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -669,6 +691,7 @@ impl Default for AppSettings {
             overlay_visible: false,
             overlay_font_size: 14.0,
             double_tap_playback: false,
+            immersive_font_scale: 1.0,
         }
     }
 }

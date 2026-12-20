@@ -1776,5 +1776,8 @@ html[data-live-layout="flat"] .live-tile { min-height: 56px; }
 html[data-immersive-font] .im-hero__title,
 html[data-immersive-font] .im-shelf__title,
 html[data-immersive-font] .im-topbar__label { font-family: var(--immersive-font, inherit); }
+/* 沉浸模式字号倍率（对齐上游 immersiveFontScale / TextScaler.linear）：作用于整个沉浸界面。
+   zoom 让文字与布局同步放大，符合 TV 大屏语义；标准档为 1，不改变现有布局。 */
+html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .choice-item.is-static { cursor: default; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .choice-item.is-static small { color: var(--text-faint); word-break: break-all; }
