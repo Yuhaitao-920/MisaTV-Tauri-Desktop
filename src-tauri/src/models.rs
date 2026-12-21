@@ -459,6 +459,9 @@ pub struct AppSettings {
     /// 底部横条：fixed / auto
     #[serde(default = "default_bottom_bar_mode")]
     pub bottom_bar_mode: String,
+    /// 导航栏位置（对齐上游 NavBarPosition）：bottom / left / right
+    #[serde(default = "default_bottom")]
+    pub nav_bar_position: String,
     /// 横条大小：compact / standard / large / xlarge
     #[serde(default = "default_bar_size")]
     pub bar_size: String,
@@ -679,6 +682,9 @@ fn default_theme_mode() -> String {
 fn default_bottom_bar_mode() -> String {
     "fixed".into()
 }
+fn default_bottom() -> String {
+    "bottom".into()
+}
 fn default_bar_size() -> String {
     "standard".into()
 }
@@ -778,6 +784,7 @@ impl Default for AppSettings {
             edge_cache: false,
             theme_mode: "system".into(),
             bottom_bar_mode: "fixed".into(),
+            nav_bar_position: "bottom".into(),
             bar_size: "standard".into(),
             player_standalone: false,
             category_browse: "page".into(),

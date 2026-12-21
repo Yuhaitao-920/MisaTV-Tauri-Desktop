@@ -33,6 +33,15 @@ export interface PlayerContext {
   episodes?: Array<{ name: string; url: string }>;
   /** 播放地址需要的请求头（部分站点鉴权必需） */
   headers?: Record<string, string>;
+  /**
+   * 同一次取链的多清晰度（对齐上游 EpisodeQualities）：当前集可选清晰度列表。
+   * 只在本次播放生命周期使用，切换时用 onQualityChange 回传，不写历史/媒体库。
+   */
+  qualities?: Array<{ url: string; label: string; headers?: Record<string, string> }>;
+  /** 当前清晰度标签（用于高亮）。 */
+  qualityLabel?: string;
+  /** 切换清晰度：调用方用新地址重新进播放器（保留进度）。 */
+  onQualityChange?: (index: number) => void;
   onBack: () => void;
   /** 设备流转：把当前播放地址推给同局域网的另一台 MisaTV（对齐上游 flow_client）。 */
   onFlow?: () => void;
@@ -283,6 +292,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
             <button class="icon-btn player-text-btn" id="btn-skip" title="跳过片头/片尾">${icons.timer}<span class="player-text-btn__label">跳过</span></button>
             <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
+            ${(ctx.qualities?.length ?? 0) > 1 ? `<button class="icon-btn player-text-btn" id="btn-quality" title="清晰度（本次取链可选）">${icons.filter}<span class="player-text-btn__label">${esc(ctx.qualityLabel || '清晰度')}</span></button>` : ''}
             <button class="icon-btn player-text-btn" id="btn-aspect" title="画面比例/裁剪">${icons.crop}<span class="player-text-btn__label">裁剪</span></button>
             <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情/均衡器">${icons.tune}<span class="player-text-btn__label">均衡</span></button>
             <button class="icon-btn player-text-btn" id="btn-settings" title="播放设置">${icons.details}<span class="player-text-btn__label">设置</span></button>
@@ -1049,6 +1059,29 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   });
   // 应用按剧记住的倍速到内核。
   if (rate !== s.defaultRate) mpv.setRate(rate).catch(() => {});
+
+  // 清晰度切换（对齐上游 EpisodeQualities）：列出本次取链的同集清晰度，选中后回传重进播放器。
+  root.querySelector<HTMLElement>('#btn-quality')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const list = ctx.qualities ?? [];
+    if (list.length <= 1) { toast('本次取链只有一个清晰度'); return; }
+    sheet.innerHTML = `
+      <div class="player-sheet__head">清晰度 · 本次取链 <button data-sheet-close>✕</button></div>
+      <div class="sub-list">${list.map((q, i) => `
+        <button class="sub-list-row ${q.label === ctx.qualityLabel ? 'is-selected' : ''}" data-quality="${i}">
+          <span class="sub-list-row__icon">${icons.filter}</span>
+          <span class="sub-list-row__body"><span class="sub-list-row__title">${esc(q.label)}</span>
+          <span class="sub-list-row__sub">${q.label === ctx.qualityLabel ? '正在使用' : '点击切换'}</span></span>
+        </button>`).join('')}</div>`;
+    sheet.style.display = 'block';
+    sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
+    sheet.querySelectorAll<HTMLElement>('[data-quality]').forEach((b) =>
+      b.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        sheet.style.display = 'none';
+        ctx.onQualityChange?.(Number(b.dataset.quality ?? 0));
+      }));
+  });
 
   // 字幕时间偏移（对齐上游 subtitle_shift）：从按剧保存值恢复。
   let subShift = s.rememberRatePerTitle !== false ? (ctx.savedSubShift ?? 0) : 0;

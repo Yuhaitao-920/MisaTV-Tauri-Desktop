@@ -96,6 +96,9 @@ import {
   type VodList,
 } from './api';
 import { fetchText } from './api';
+import { EpisodeQualities } from './quality-rules';
+import { effectiveNavPosition } from './nav-position';
+import { classifyFailure, failureText } from './play-rules';
 import { loadQuotes } from './quote-store';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
@@ -197,6 +200,12 @@ let currentTitle = '';
 let currentVod: Vod | null = null;
 let currentPlayUrl = '';
 let currentPlayHeaders: Record<string, string> = {};
+/** 本次取链的同集多清晰度流（对齐上游 EpisodeQualities）：仅本次播放生命周期使用。 */
+let currentQualities: EpisodeQualities | null = null;
+/** 当前选中的清晰度标签（供播放器高亮）。 */
+let currentQualityLabel = '';
+/** 切换清晰度重进播放器时保留的清晰度组（skipResolve 时消费一次）。 */
+let pendingQualities: EpisodeQualities | null = null;
 /** 已知直播频道索引（含 #EXTINF 的 UA/Referer），按 url 取回放统计时补 header。
  *  直播频道经多条链路（live 页 / live-player 页 / 频道选择弹窗）进入播放，
  *  统一在这里登记，避免沿每层 hander 透传 channel 对象。 */
@@ -1359,6 +1368,7 @@ function applyUiSettings(): void {
   const s = store.state?.settings ?? ({} as AppSettings);
   const root = document.documentElement;
   root.dataset.bottomBar = s.bottomBarMode ?? 'fixed';
+  root.dataset.navPosition = effectiveNavPosition(s.navBarPosition);
   root.dataset.barSize = s.barSize ?? 'standard';
   root.dataset.coverCount = s.homeCoverCount ?? 'auto';
   root.dataset.liveLayout = s.liveLayout ?? 'grid';
@@ -1925,11 +1935,18 @@ async function runDiagnosis(host: HTMLElement) {
   ok('跨源续播', s?.crossSourceResume !== false);
   try {
     const logs = await readLogs();
-    const errs = (logs ?? '').split('\n').filter((l) => /error|失败|timeout|超时|404|bind/i.test(l)).slice(-5);
+    const errs = (logs ?? '').split('\n').filter((l) => /error|失败|timeout|超时|403|401|404|bind/i.test(l)).slice(-5);
     if (errs.length) {
       lines.push('');
       lines.push('最近日志异常：');
-      errs.forEach((l) => lines.push(`  · ${l.slice(0, 160)}`));
+      errs.forEach((l) => {
+        // 对齐上游 play_diagnosis.classifyFailure：HTTP 状态优先于错误文案，
+        // 把 403/401 单独归类，避免一律显示「取链失败」误导用户换源。
+        const m = /(?:HTTP|status|状态)\D*(\d{3})|\b(403|401|404)\b/i.exec(l);
+        const code = m ? Number(m[1] ?? m[2]) : null;
+        const kind = classifyFailure({ upstreamStatus: code, message: l });
+        lines.push(`  · [${failureText(kind)}] ${l.slice(0, 160)}`);
+      });
     } else {
       lines.push('');
       lines.push('最近日志无异常记录');
@@ -2713,6 +2730,38 @@ async function renderTab() {
       settings: store.state?.settings,
       episodes: currentEpisodes,
       headers: currentPlayHeaders,
+      // 多清晰度切换（对齐上游 EpisodeQualities.options）：按标签去重，当前清晰度优先。
+      qualities: (() => {
+        if (!currentQualities) return undefined;
+        const current = { url: currentPlayUrl, qualityLabel: currentQualityLabel } as import('./api').PlayResult;
+        return currentQualities.options(current).map((q) => ({
+          url: q.url,
+          label: q.qualityLabel || '默认',
+          headers: q.headers,
+        }));
+      })(),
+      qualityLabel: currentQualityLabel,
+      onQualityChange: (index: number) => {
+        if (!currentQualities) return;
+        const current = { url: currentPlayUrl, qualityLabel: currentQualityLabel } as import('./api').PlayResult;
+        const options = currentQualities.options(current);
+        const target = options[index];
+        if (!target || target.url === currentPlayUrl) { showToast('已是当前清晰度'); return; }
+        // 记住续播进度，用新地址重进播放器（对齐上游切换清晰度保留播放位置）。
+        // 保留整组清晰度，切过去后仍可再切回；地址已是直链，skipResolve 避免二次解析。
+        pendingQualities = currentQualities;
+        const old = app.querySelector<HTMLElement>('#page-player') as (HTMLElement & { _cleanup?: () => void }) | null;
+        old?._cleanup?.();
+        void mpv.getProperty('time-pos').then((v) => {
+          pendingResumeAt = Math.max(0, Number(v) || 0);
+          void mpv.destroy().catch(() => {});
+          void doEnterPlayer(currentTitle, target.url, false, target.headers, true);
+        }).catch(() => {
+          pendingResumeAt = 0;
+          void mpv.destroy().catch(() => {});
+          void doEnterPlayer(currentTitle, target.url, false, target.headers, true);
+        });
+      },
       resumeAt: pendingResumeAt,
       resumeRatio: pendingResumeAt > 0 ? 0 : crossSourceResumeRatio(currentTitle, currentVod?.id || currentTitle),
       live: currentLive ?? undefined,
@@ -3549,7 +3598,14 @@ async function enterPlayer(title: string, url: string, allowLogin = true, extraH
   }
 }
 
-async function doEnterPlayer(title: string, url: string, allowLogin = true, extraHeaders?: Record<string, string>) {
+async function doEnterPlayer(
+  title: string,
+  url: string,
+  allowLogin = true,
+  extraHeaders?: Record<string, string>,
+  /** 已是蜘蛛解析出的直链（如切换清晰度）：跳过再次 resolve_play，直接用该地址。 */
+  skipResolve = false,
+) {
   currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
   currentTitle = title;
   currentPlaySourceUrl = url;
@@ -3564,7 +3620,7 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true, extr
   let play = normalizeSpiderPlay(url, flag);
   let resolveError = '';
 
-  if (key && url) {
+  if (key && url && !skipResolve) {
     try {
       const resolved = await resolvePlay(key, flag, url);
       play = normalizeSpiderPlay(resolved, flag);
@@ -3603,12 +3659,33 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true, extr
     showToast(resolveError || play.message || '没有可用的播放地址，请检查网盘登录或换一条线路');
     return;
   }
+
+  // 对齐上游 EpisodeQualities：按画质偏好在同一次取链的多清晰度里选流，
+  // 并把整组流带到播放器供用户手动切换。仅在有 alternatives 时生效，不改变单清晰度链路。
+  const qualPref = store.state?.settings?.preferQuality ?? 'auto';
+  if (pendingQualities) {
+    // 切换清晰度重进：沿用原清晰度组，把当前地址对齐到组里对应项（保留再切换能力）。
+    currentQualities = pendingQualities;
+    pendingQualities = null;
+    const matched = currentQualities.streams.find((s) => s.url === play.url) ?? { ...play, qualityLabel: currentQualityLabel };
+    play = { ...matched, alternatives: currentQualities.streams.slice(1), headers: matched.headers ?? play.headers };
+    currentQualityLabel = matched.qualityLabel ?? '';
+  } else if (play.alternatives?.length) {
+    currentQualities = new EpisodeQualities(play);
+    const chosen = currentQualities.preferred(qualPref);
+    play = { ...chosen, alternatives: play.alternatives, headers: chosen.headers ?? play.headers };
+    currentQualityLabel = chosen.qualityLabel ?? '';
+  } else {
+    currentQualities = null;
+    currentQualityLabel = play.qualityLabel ?? '';
+  }
+
   currentPlayUrl = play.url;
   // 外部传入的请求头（如媒体服务器 resolveEpisode 的 Authorization）优先保留。
   currentPlayHeaders = { ...play.headers, ...(extraHeaders ?? {}) };
 
   const vip = !!store.state?.flags?.some((f) => f === flag);
-  if (play.url && (play.parse !== 0 || vip)) {
+  if (!skipResolve && play.url && (play.parse !== 0 || vip)) {
     const click = store.state?.siteConfigs?.find((s) => s.key === key)?.click ?? '';
     showToast('正在 VIP / 网页解析…');
     try {

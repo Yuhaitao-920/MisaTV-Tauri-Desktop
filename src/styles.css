@@ -1813,6 +1813,41 @@ html[data-bar-size="xlarge"] { --nav-height: 78px; }
 html[data-bottom-bar="auto"] .navbar-wrap { opacity: .38; transition: opacity .2s ease; }
 html[data-bottom-bar="auto"] .navbar-wrap:hover,
 html[data-bottom-bar="auto"] .navbar-wrap:focus-within { opacity: 1; }
+
+/* ===== 导航栏位置（对齐上游 NavBarPosition：bottom/left/right）=====
+ * 桌面端可把导航栏竖排到左侧/右侧：.app 改横向 flex，导航槽变竖条，
+ * nav-item 改为行内图标+文字，横向滑动指示器在竖排下隐藏（用 is-active 高亮）。 */
+html[data-nav-position="left"] .app,
+html[data-nav-position="right"] .app { flex-direction: row; }
+html[data-nav-position="right"] .app { flex-direction: row-reverse; }
+html[data-nav-position="left"] #nav-slot,
+html[data-nav-position="right"] #nav-slot {
+  flex: 0 0 108px; width: 108px; height: 100%;
+  display: flex; align-items: stretch;
+}
+html[data-nav-position="left"] .navbar-wrap,
+html[data-nav-position="right"] .navbar-wrap {
+  padding: 10px 6px; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+}
+html[data-nav-position="left"] .navbar,
+html[data-nav-position="right"] .navbar {
+  width: 100%; max-width: none; height: auto; max-height: 100%;
+  grid-template-columns: 1fr; grid-template-rows: repeat(6, 1fr);
+  border-radius: 18px; padding: 6px;
+}
+html[data-nav-position="left"] .navbar__indicator,
+html[data-nav-position="right"] .navbar__indicator { display: none; }
+html[data-nav-position="left"] .nav-item,
+html[data-nav-position="right"] .nav-item {
+  flex-direction: row; gap: 8px; justify-content: flex-start;
+  padding: 0 12px; font-size: 13px; border-radius: 12px;
+}
+html[data-nav-position="left"] .nav-item.is-active,
+html[data-nav-position="right"] .nav-item.is-active {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+html[data-nav-position="right"] .nav-item.is-active { box-shadow: inset -3px 0 0 var(--accent); }
 html[data-cover-count="4"] .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 html[data-cover-count="5"] .poster-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 html[data-cover-count="6"] .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }

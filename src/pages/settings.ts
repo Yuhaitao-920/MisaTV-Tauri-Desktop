@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.76';
+export const APP_VERSION = 'v2.77';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -377,8 +377,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       ${section('外观', 'palette', themeLabel, `
         ${themeModeTabs(themeMode)}
         ${colorRow(accent)}
-        ${chipRow('bottomBarMode', '底部横条', ['常驻', '自动隐藏'], s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻', '常驻时固定在底部；自动隐藏时只在鼠标靠近窗口底部时滑出，并可遮住上方封面')}
-        ${chipRow('barSize', '横条大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
+        ${chipRow('navBarPosition', '导航栏位置', ['底部', '左侧', '右侧'], ({ bottom: '底部', left: '左侧', right: '右侧' } as Record<string, string>)[s.navBarPosition ?? 'bottom'] ?? '底部', '桌面端可把导航栏放在底部/左侧/右侧；切换后立即生效')}
+        ${chipRow('bottomBarMode', '导航栏显示', ['常驻', '自动隐藏'], s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻', '常驻时为导航栏预留空间；自动隐藏时鼠标靠近窗口边缘即可唤出')}
+        ${chipRow('barSize', '导航栏大小', ['紧凑', '标准', '较大', '超大'], ({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准')}
         <div class="set-divider"></div>
         ${toggleRow('immersiveMode', '沉浸观影模式', s.immersiveMode ?? false, '大屏 TV 布局：首页海报轮播、横图卡片、沉浸式详情页（选集自动匹配 B 站/TMDB 剧照）；播放器保持不变')}
         ${segmentRow('immersiveFontScale', '沉浸模式字号', ['标准', '大', '特大'], (({ 1: '标准', 1.1: '大', 1.2: '特大' } as Record<string, string>)[String(s.immersiveFontScale ?? 1)] ?? '标准'), '沉浸观影模式的大屏字号倍率：标准 1.0 / 大 1.1 / 特大 1.2（对齐上游沉浸式字号）')}
@@ -603,6 +604,7 @@ function mapSegmentValue(key: keyof AppSettings, label: string): boolean | strin
   const maps: Record<string, Record<string, string | number | boolean>> = {
     themeMode: { '跟随系统': 'system', '浅色': 'light', '深色': 'dark' },
     bottomBarMode: { '常驻': 'fixed', '自动隐藏': 'auto' },
+    navBarPosition: { '底部': 'bottom', '左侧': 'left', '右侧': 'right' },
     barSize: { '紧凑': 'compact', '标准': 'standard', '较大': 'large', '超大': 'xlarge' },
     categoryBrowse: { '换页': 'page', '瀑布': 'waterfall' },
     homeCoverCount: { '自动': 'auto', '4 个': '4', '5 个': '5', '6 个': '6', '7 个': '7', '8 个': '8' },

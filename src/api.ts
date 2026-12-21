@@ -1,4 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
+import { parseQualityChoices, variantName } from './quality-rules';
+
+// 供外部（播放器清晰度切换）复用；types 层只导出类型，避免运行期循环依赖。
+export type { EpisodeQualities } from './quality-rules';
+export { variantName };
 
 export interface SiteConfig {
   key: string;
@@ -100,6 +105,8 @@ export interface AppSettings {
   themeMode?: 'system' | 'light' | 'dark';
   /** 底部条模式：常驻 / 自动隐藏 */
   bottomBarMode?: 'fixed' | 'auto';
+  /** 导航栏位置（对齐上游 NavBarPosition）：bottom / left / right */
+  navBarPosition?: 'bottom' | 'left' | 'right';
   /** 横条大小：紧凑 / 标准 / 较大 / 超大 */
   barSize?: 'compact' | 'standard' | 'large' | 'xlarge';
   /** 内置播放器独立窗口 */
@@ -461,6 +468,7 @@ export const defaultSettings: AppSettings = {
   // 播放与外观（按截图默认值）
   themeMode: 'system',
   bottomBarMode: 'fixed',
+  navBarPosition: 'bottom',
   barSize: 'standard',
   playerStandalone: false,
   categoryBrowse: 'page',
@@ -706,6 +714,10 @@ export interface PlayResult {
   message: string;
   externalLink: string;
   playable: boolean;
+  /** 同次取链的其它清晰度，只在本次播放生命周期使用，不写入媒体库/历史。 */
+  alternatives?: PlayResult[];
+  /** 本条流的清晰度标签（如 4K / 1080P），用于清晰度切换与去重。 */
+  qualityLabel?: string;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -859,6 +871,13 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
   }
 
   if (Array.isArray(decoded)) {
+    // 对齐上游：顶层数组含 Map 或可播直链时，按多清晰度数组整体归一化
+    // （[名称,地址,…] / [{...},…]），而不是逐条只取第一个可播地址。
+    const hasMap = decoded.some((item) => !!item && typeof item === 'object' && !Array.isArray(item));
+    const hasPlayable = decoded.some((item) => typeof item === 'string' && isPlayableMediaUrl(item));
+    if (hasMap || hasPlayable) {
+      return normalizeSpiderPlay({ url: decoded }, flag);
+    }
     for (const item of decoded) {
       const result = normalizeSpiderPlay(item, flag);
       if (result.playable || result.parse) return result;
@@ -876,6 +895,28 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
   const parse = parseRaw === undefined || asString(parseRaw) === '' ? 0 : Number(parseRaw) || 0;
   const message = asString(map['msg'] ?? map['message']);
   const rawUrl = map['url'];
+
+  // 对齐上游 play_result_parser：TVBox 多清晰度 `url` 数组（[名称,地址,…] 或
+  // [{resolutionName,url,header},…]）归一化为首发 + alternatives，供播放器清晰度切换。
+  // 只在能解析出至少一条可播直链时采用；否则回退到原来的「取第一个非空地址」口径。
+  if (Array.isArray(rawUrl) && parse === 0) {
+    const choices = parseQualityChoices(rawUrl, flag, map, (raw, headers) => {
+      const parts = splitUrlHeaders(raw);
+      return { url: parts.url, headers: { ...parts.headers, ...headers } };
+    });
+    if (choices) {
+      return playResult({
+        url: choices.first.url,
+        parse: 0,
+        flag,
+        headers: choices.first.headers,
+        message: choices.first.message || message,
+        qualityLabel: choices.first.qualityLabel,
+        alternatives: choices.alternatives,
+      });
+    }
+  }
+
   const urlCandidates = Array.isArray(rawUrl) ? rawUrl.map(asString) : [asString(rawUrl)];
   const target = urlCandidates.find((u) => u.trim()) ?? '';
   if (!target) {
