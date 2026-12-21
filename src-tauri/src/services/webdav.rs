@@ -51,6 +51,66 @@ fn hex(c: u8) -> Option<u8> {
     }
 }
 
+/// 归一化远端路径：补前导 `/`、去尾部 `/`（对齐上游 SyncSettings.normalizeRemotePath）。
+pub fn normalize_remote_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return "/MisaTV/sync.json".into();
+    }
+    let with_slash = if trimmed.starts_with('/') {
+        trimmed.to_string()
+    } else {
+        format!("/{}", trimmed)
+    };
+    with_slash.trim_end_matches('/').to_string()
+}
+
+fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+fn abs_url(config: &WebDavConfig, path: &str) -> String {
+    let base = config.url.trim_end_matches('/');
+    format!("{}{}", base, normalize_remote_path(path))
+}
+
+/// WebDAV GET 读取文本文件；404 返回 Ok(None)（对齐上游 DavService.getText）。
+pub async fn get_text(config: &WebDavConfig, path: &str) -> Result<Option<String>, String> {
+    let url = abs_url(config, path);
+    let mut req = client()?.get(&url);
+    if !config.username.is_empty() {
+        req = req.basic_auth(&config.username, Some(&config.password));
+    }
+    let resp = req.send().await.map_err(|e| format!("WebDAV 读取失败: {e}"))?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(format!("WebDAV 读取失败: HTTP {}", resp.status()));
+    }
+    Ok(Some(resp.text().await.map_err(|e| e.to_string())?))
+}
+
+/// WebDAV PUT 写入文本文件（对齐上游 DavService.putText）。
+pub async fn put_text(config: &WebDavConfig, path: &str, text: &str) -> Result<(), String> {
+    let url = abs_url(config, path);
+    let mut req = client()?
+        .put(&url)
+        .header("Content-Type", "application/json; charset=utf-8");
+    if !config.username.is_empty() {
+        req = req.basic_auth(&config.username, Some(&config.password));
+    }
+    let resp = req.body(text.to_string()).send().await.map_err(|e| format!("WebDAV 写入失败: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("WebDAV 写入失败: HTTP {}", resp.status()));
+    }
+    Ok(())
+}
+
 /// WebDAV PROPFIND 列出目录。
 pub async fn list(config: &WebDavConfig, path: Option<&str>) -> Result<Vec<WebDavEntry>, String> {
     let base = config.url.trim_end_matches('/');
@@ -58,12 +118,7 @@ pub async fn list(config: &WebDavConfig, path: Option<&str>) -> Result<Vec<WebDa
         Some(p) if !p.is_empty() => format!("{}/{}", base, p.trim_start_matches('/')),
         _ => format!("{}/", base),
     };
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(30))
-        .danger_accept_invalid_certs(true)
-        .build()
-        .map_err(|e| e.to_string())?;
-    let mut req = client.request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), &target);
+    let mut req = client()?.request(reqwest::Method::from_bytes(b"PROPFIND").unwrap(), &target);
     req = req.header("Depth", "1").header("Content-Type", "application/xml");
     if !config.username.is_empty() {
         req = req.basic_auth(&config.username, Some(&config.password));
@@ -127,4 +182,29 @@ fn parse_propfind(xml: &str) -> Result<Vec<WebDavEntry>, String> {
         buf.clear();
     }
     Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_path_adds_leading_slash_and_trims_tail() {
+        assert_eq!(normalize_remote_path("MisaTV/sync.json/"), "/MisaTV/sync.json");
+        assert_eq!(normalize_remote_path("/MisaTV/sync.json"), "/MisaTV/sync.json");
+        assert_eq!(normalize_remote_path("  "), "/MisaTV/sync.json");
+    }
+
+    #[test]
+    fn abs_url_joins_base_and_path() {
+        let cfg = WebDavConfig {
+            url: "https://dav.test/remote.php/dav/".into(),
+            username: String::new(),
+            password: String::new(),
+        };
+        assert_eq!(
+            abs_url(&cfg, "/MisaTV/sync.json"),
+            "https://dav.test/remote.php/dav/MisaTV/sync.json"
+        );
+    }
 }

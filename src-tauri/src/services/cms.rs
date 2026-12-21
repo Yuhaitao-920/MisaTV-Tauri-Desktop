@@ -85,6 +85,83 @@ pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
     Ok(sites)
 }
 
+/// 苹果 CMS 采集接口直接返回影片页（对齐上游 ConfigParser.decodeUrlSubscription）：
+/// 把 `{code:1,list:[...],class:[...]}` 包装成只含一个站点定义的订阅，
+/// 绝不把当天的影片列表当订阅快照（否则每次刷新都产生无意义的历史版本）。
+/// 非采集接口形态原样返回。
+pub fn decode_url_subscription(raw: &str, url: &str) -> String {
+    let body = raw.trim().to_string();
+    let trimmed = body.trim_start();
+    if !body.contains("\"list\"") || !trimmed.starts_with('{') {
+        return body;
+    }
+    let root: Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(_) => return body,
+    };
+    let obj = match root.as_object() {
+        Some(o) => o,
+        None => return body,
+    };
+    // 已是订阅配置（含这些键）则不处理。
+    const CONFIG_KEYS: &[&str] = &["sites", "lives", "live", "urls", "storeHouse"];
+    if CONFIG_KEYS.iter().any(|k| obj.contains_key(*k)) {
+        return body;
+    }
+    // code != 1 表示采集接口失败，原样返回由上层报错。
+    if let Some(code) = obj.get("code") {
+        if code.as_str().unwrap_or("") != "1" && code.as_i64() != Some(1) {
+            return body;
+        }
+    }
+    let list = match obj.get("list").and_then(Value::as_array) {
+        Some(l) => l,
+        None => return body,
+    };
+    let has_classes = obj.get("class").and_then(Value::as_array).map(|classes| {
+        classes.iter().any(|c| {
+            c.get("type_id").is_some() && c.get("type_name").and_then(Value::as_str).is_some()
+        })
+    }).unwrap_or(false);
+    let has_videos = list.iter().any(|v| {
+        v.get("vod_id").is_some() && v.get("vod_name").and_then(Value::as_str).is_some()
+    });
+    let is_vod_api = {
+        let lower = url.to_lowercase();
+        lower.contains("/provide/vod")
+    };
+    if !is_vod_api && !has_classes {
+        return body;
+    }
+    if !has_videos && !(is_vod_api && has_classes && list.is_empty()) {
+        return body;
+    }
+    // 站点地址用原始 URL（去查询串），key 用 sha256(api) 前缀，对齐上游 `cms_<sha256>`。
+    let api = url.split('?').next().unwrap_or(url).trim().to_string();
+    if api.is_empty() {
+        return body;
+    }
+    let host = reqwest::Url::parse(&api)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_string()))
+        .unwrap_or_else(|| "CMS".into());
+    let digest = {
+        use sha2::{Digest as _, Sha256};
+        let mut hasher = Sha256::new();
+        hasher.update(api.as_bytes());
+        format!("{:x}", hasher.finalize())
+    };
+    let wrapped = serde_json::json!({
+        "sites": [{
+            "key": format!("cms_{}", digest),
+            "name": host,
+            "type": 1,
+            "api": api,
+        }]
+    });
+    wrapped.to_string()
+}
+
 /// 解析订阅中的直播源（lives 数组），对齐 TVBox 格式。
 pub fn parse_lives(text: &str) -> Vec<crate::models::LiveChannel> {
     let root: Value = match serde_json::from_str(text.trim()) {
@@ -490,5 +567,25 @@ mod tests {
     fn build_url_without_query_appends_params() {
         let out = build_url("http://api.test/api.php", &[("ac".into(), "list".into())]).unwrap();
         assert_eq!(out, "http://api.test/api.php?ac=list");
+    }
+
+    #[test]
+    fn decode_cms_vod_api_to_site() {
+        // 对齐上游 decodeUrlSubscription：苹果 CMS 采集接口影片页 → 单站点定义。
+        let raw = r#"{"code":1,"class":[{"type_id":1,"type_name":"电影"}],"list":[{"vod_id":1,"vod_name":"测试片"}]}"#;
+        let out = decode_url_subscription(raw, "http://api.test/api.php/provide/vod?ac=list");
+        let sites = parse_subscription(&out).expect("应包装成可解析的订阅");
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].api, "http://api.test/api.php/provide/vod");
+        assert!(sites[0].key.starts_with("cms_"));
+    }
+
+    #[test]
+    fn decode_cms_keeps_regular_subscription() {
+        // 已是订阅配置（含 sites）应原样返回，不误包装。
+        let raw = r#"{"sites":[{"key":"a","name":"A","api":"http://a/api.php"}]}"#;
+        let out = decode_url_subscription(raw, "http://x/sub.json");
+        assert!(out.contains("\"sites\""));
+        assert_eq!(parse_subscription(&out).unwrap().len(), 1);
     }
 }

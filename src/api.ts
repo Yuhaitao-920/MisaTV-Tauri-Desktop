@@ -155,8 +155,10 @@ export interface AppSettings {
   timelinePreview?: boolean;
   /** 内嵌字幕优先 */
   embeddedSubtitle?: boolean;
-  /** 连播预取下一集（默认开） */
+  /** 连播预取下一集连接（默认开） */
   prefetchNext?: boolean;
+  /** 预加载下一集首个分片（对齐上游 preloadNext，默认关）：需自动连播+边播缓存，播到 80% 后预热 */
+  preloadNext?: boolean;
   /** 按剧记住倍速（默认开） */
   rememberRatePerTitle?: boolean;
   /** 追剧更新提醒总开关（默认开） */
@@ -293,8 +295,11 @@ export interface AppState {
   sites: string[];
   siteConfigs?: SiteConfig[];
   liveChannels?: LiveChannel[];
-  history: Array<{ id: string; title: string; cover?: string; progress: number; memberId?: string }>;
-  favorites: Array<{ id: string; title: string; cover?: string; memberId?: string }>;
+  history: Array<{ id: string; title: string; cover?: string; progress: number; memberId?: string; updatedAt?: number }>;
+  favorites: Array<{ id: string; title: string; cover?: string; memberId?: string; createdAt?: number; updatedAt?: number }>;
+  /** 历史同步墓碑：key → 删除版本（对齐上游 historyTombstones） */
+  historyDeletedVersions?: Record<string, string>;
+  historyClearVersion?: string;
   searchHistory?: string[];
   settings?: AppSettings;
   netdisks?: NetdiskAccount[];
@@ -426,6 +431,7 @@ export const defaultSettings: AppSettings = {
   timelinePreview: false,
   embeddedSubtitle: false,
   prefetchNext: true,
+  preloadNext: false,
   rememberRatePerTitle: true,
   followReminderEnabled: true,
   preferQuality: 'auto',
@@ -1724,6 +1730,27 @@ export async function promptDriveLogin(
 export async function webdavList(config: WebDavConfig, path?: string): Promise<WebDavEntry[]> {
   return invoke<WebDavEntry[]>('webdav_list', { config, path: path ?? null });
 }
+
+/** WebDAV 双向同步：拉取远端 → LWW 墓碑合并 → 写回远端（对齐上游 syncViaWebDav）。 */
+export async function webdavSync(
+  config: WebDavConfig, remotePath: string, deviceName: string,
+): Promise<SyncMergeReport> {
+  return invoke<SyncMergeReport>('webdav_sync', { config, remotePath, deviceName });
+}
+
+/** 上传本机订阅链接到 WebDAV（对齐上游 SubscriptionLinks.upload）。 */
+export async function webdavUploadSubscriptions(
+  config: WebDavConfig, remotePath: string, selected: string[],
+): Promise<number> {
+  return invoke<number>('webdav_upload_subscriptions', { config, remotePath, selected });
+}
+
+/** 读取远端订阅链接中本机缺的部分（对齐上游 SubscriptionLinks.read）。 */
+export async function webdavReadSubscriptions(
+  config: WebDavConfig, remotePath: string,
+): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>('webdav_read_subscriptions', { config, remotePath });
+}
 export async function parseMagnet(uri: string): Promise<BtInfo> {
   return invoke<BtInfo>('parse_magnet', { uri });
 }
@@ -1784,7 +1811,13 @@ export interface DownloadRecord {
   createdAt?: number;
 }
 export interface SyncSettings {
-  deviceName?: string; lanToken?: string; remotePath?: string; lastSyncAt?: number;
+  deviceName?: string; lanToken?: string; remotePath?: string; lastSyncAt?: number; davServerUrl?: string;
+}
+
+/** WebDAV 双向同步报告（对齐上游 SyncMergeReport） */
+export interface SyncMergeReport {
+  historyAccepted?: number; favoritesChanged?: number; skipsChanged?: number;
+  profileNamesChanged?: number; remoteDevice?: string; pushed?: boolean;
 }
 
 export async function mediaTest(server: MediaServer): Promise<MediaServerInfo> {

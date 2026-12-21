@@ -20,6 +20,7 @@ pub mod source_circuit;
 pub mod spider;
 pub mod spider_runtime;
 pub mod sync;
+pub mod sync_bundle;
 pub mod syncplay;
 pub mod tv_assist;
 pub mod uc_tv;

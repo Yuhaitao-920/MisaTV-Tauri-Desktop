@@ -53,6 +53,12 @@ pub struct AppState {
     /// 多端同步设置。
     #[serde(default)]
     pub sync_settings: SyncSettings,
+    /// 历史同步墓碑：key → 删除时的版本号 `<16位毫秒>|<eventId>`（对齐上游 historyTombstones.deletedVersions）。
+    #[serde(default)]
+    pub history_deleted_versions: std::collections::HashMap<String, String>,
+    /// 历史同步「清空」墓碑版本（对齐上游 historyTombstones.clearVersion）。
+    #[serde(default)]
+    pub history_clear_version: String,
     // ==== 对齐上游 1.7.0：8 大功能组 ====
     /// 家庭档案成员列表（对齐上游 ViewerProfile）。
     #[serde(default)]
@@ -255,6 +261,9 @@ pub struct SyncSettings {
     pub remote_path: String,
     #[serde(default)]
     pub last_sync_at: i64,
+    /// 上次同步使用的 WebDAV 服务器 URL（对齐上游 davServerId，日志定位用）。
+    #[serde(default)]
+    pub dav_server_url: String,
 }
 
 impl Default for SyncSettings {
@@ -264,6 +273,7 @@ impl Default for SyncSettings {
             lan_token: String::new(),
             remote_path: "/MisaTV/sync.json".into(),
             last_sync_at: 0,
+            dav_server_url: String::new(),
         }
     }
 }
@@ -471,9 +481,13 @@ pub struct AppSettings {
     /// 内嵌字幕优先（对齐上游 embedded subtitle）。
     #[serde(default)]
     pub embedded_subtitle: bool,
-    /// 连播预取下一集（对齐上游 preloadNext / prefetch）。
+    /// 连播预取下一集（对齐上游 prefetch 连接预热：播放开始预热下一集连接）。
     #[serde(default = "default_true")]
     pub prefetch_next: bool,
+    /// 预加载下一集首个分片（对齐上游 PlayerSettings.preloadNext，默认关）：
+    /// 需开启自动连播 + 边播缓存，播放到 80% 后通过本地中继预取下一集首个 HLS 分片。
+    #[serde(default)]
+    pub preload_next: bool,
     /// 按剧记住倍速（对齐上游 per-title speed）。
     #[serde(default = "default_true")]
     pub remember_rate_per_title: bool,
@@ -728,6 +742,7 @@ impl Default for AppSettings {
             timeline_preview: false,
             embedded_subtitle: false,
             prefetch_next: true,
+            preload_next: false,
             remember_rate_per_title: true,
             follow_reminder_enabled: true,
             prefer_quality: "auto".into(),
@@ -758,6 +773,9 @@ pub struct HistoryItem {
     /// 归属成员 ID（对齐上游按 viewerId 隔离历史）；空=默认成员 viewer-default。
     #[serde(default)]
     pub member_id: String,
+    /// 最近一次更新（毫秒时间戳），对齐上游 HistoryItem.updatedAt，用于跨设备 LWW 同步。
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -872,6 +890,12 @@ pub struct FavoriteItem {
     /// 归属成员 ID（对齐上游按 viewerId 隔离收藏）；空=默认成员 viewer-default。
     #[serde(default)]
     pub member_id: String,
+    /// 创建时间（毫秒），对齐上游 FavoriteItem.createdAt。
+    #[serde(default)]
+    pub created_at: i64,
+    /// 最近一次更新（毫秒），对齐上游 FavoriteItem.updatedAt，用于跨设备 LWW 同步。
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 impl Default for AppState {
@@ -896,6 +920,8 @@ impl Default for AppState {
             local_media_dirs: Vec::new(),
             download_records: Vec::new(),
             sync_settings: SyncSettings::default(),
+            history_deleted_versions: std::collections::HashMap::new(),
+            history_clear_version: String::new(),
             viewer_profiles: vec![ViewerProfile {
                 id: "viewer-default".into(),
                 name: "默认成员".into(),

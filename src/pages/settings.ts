@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.65';
+export const APP_VERSION = 'v2.66';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -407,7 +407,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('rememberRatePerTitle', '按剧记住倍速', s.rememberRatePerTitle ?? true, '每部作品单独记住你选的倍速，下次播放自动恢复（对齐上游 per-title speed）')}
         ${toggleRow('crossSourceResume', '跨源续播', s.crossSourceResume ?? true, '换线路时核对作品/季集/版本，匹配后从上次进度接着看（对齐上游 episode_continuation）')}
         ${valueRow('preferQuality', '画质偏好', ({ auto: '自动', high1080: '优先 1080P', uhd4k: '优先 4K' } as Record<string, string>)[s.preferQuality ?? 'auto'] ?? '自动', '按画质偏好与近期线路表现选源；可在追剧中心 → 线路里手动屏蔽站点/线路')}
-        ${toggleRow('prefetchNext', '连播预取下一集', s.prefetchNext ?? true, '播放当前集时提前缓存下一集，切换更流畅；关闭可省流量')}
+        ${toggleRow('prefetchNext', '连播预取下一集', s.prefetchNext ?? true, '播放当前集时预热下一集连接首字节，切集首帧更快；关闭可省流量')}
+        ${toggleRow('preloadNext', '预加载下一集首片', s.preloadNext ?? false, '需开启自动连播和边播缓存；播到 80% 后预热下一集首个分片，仅支持 HLS 直链（对齐上游 preloadNext）')}
         ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
         ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, '不同片源响度一致，避免忽大忽小（需 mpv 支持 loudnorm）')}
         ${toggleRow('timelinePreview', '时间轴预览', s.timelinePreview ?? false, '拖动进度条时显示时间轴缩略图/章节标记（对齐上游 timeline_preview）')}

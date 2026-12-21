@@ -11,7 +11,7 @@
  */
 import { icons } from '../components/icons';
 import {
-  webdavList,
+  webdavList, webdavSync, webdavUploadSubscriptions, webdavReadSubscriptions, importSubscription,
   type WebDavEntry,
   mediaTest, mediaLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
   mediaSignIn, mediaResolveEpisode,
@@ -668,8 +668,14 @@ export function renderSync(state: AppState | null): string {
               : '<p class="sub-hint">还没有 WebDAV 服务器。请到「设置 → 网盘与数据 → WebDAV」添加。</p>'
           }
           <div class="sub-field"><label>远端文件路径</label><input id="sync-path" class="dialog-input" value="${escapeHtml(s.remotePath || '/MisaTV/sync.json')}" /></div>
-          <div class="sub-hint">${escapeHtml(last)}</div>
-          <div class="sub-actions"><button class="btn-primary" data-sync-now ${webdavs.length ? '' : 'disabled'}>${icons.refresh} 立即同步</button></div>
+          <div class="sub-hint">${escapeHtml(last)}${s.davServerUrl ? ` · 服务器 ${escapeHtml(s.davServerUrl)}` : ''}</div>
+          <div class="sub-actions">
+            <button class="btn-primary" data-sync-now ${webdavs.length ? '' : 'disabled'}>${icons.refresh} 立即同步</button>
+            <button class="btn-ghost" data-sync-upload-subs ${webdavs.length ? '' : 'disabled'}>${icons.cloud} 上传订阅链接</button>
+            <button class="btn-ghost" data-sync-import-subs ${webdavs.length ? '' : 'disabled'}>${icons.cloud} 导入远端订阅</button>
+          </div>
+          <div class="sub-hint" id="sync-result" style="min-height:18px"></div>
+          <p class="sub-hint">同步只传观看历史 / 收藏 / 片头片尾 / 订阅名称，且历史用版本号 + 墓碑合并——删除与清空不会被另一台设备的旧数据复活。订阅链接需单独上传，可能含访问令牌，请只用可信的私人 WebDAV。</p>
         </div>
         <div class="sub-card">
           <div class="sub-card__head">${icons.cloud} 一起看房间</div>
@@ -822,12 +828,118 @@ export function bindSync(root: HTMLElement, onBack: () => void) {
   root.querySelector('[data-sync-device]')?.addEventListener('click', async () => {
     await patch({ deviceName: root.querySelector<HTMLInputElement>('#sync-device')?.value.trim() ?? '' });
   });
+  const resultEl = root.querySelector<HTMLElement>('#sync-result')!;
+  const setResult = (msg: string) => { if (resultEl) resultEl.textContent = msg; };
+  // 选中的 WebDAV 服务器（对应设置页 webdavs 列表）。
+  const chosenServer = () => {
+    const sel = root.querySelector<HTMLSelectElement>('#sync-server');
+    const url = sel?.value;
+    return (store.state?.webdavs ?? []).find((w) => w.url === url)
+      ?? (store.state?.webdavs ?? [])[0];
+  };
+  const remotePath = () => root.querySelector<HTMLInputElement>('#sync-path')?.value.trim() || '/MisaTV/sync.json';
+  const deviceName = () => root.querySelector<HTMLInputElement>('#sync-device')?.value.trim()
+    || store.state?.syncSettings?.deviceName || '';
+
+  // 立即同步：拉取远端 → LWW 墓碑合并 → 写回远端（对齐上游 syncViaWebDav）。
   root.querySelector('[data-sync-now]')?.addEventListener('click', async () => {
-    const path = root.querySelector<HTMLInputElement>('#sync-path')?.value.trim();
-    await patch({ remotePath: path, lastSyncAt: Date.now() });
-    const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
-    host.innerHTML = renderSync(store.state);
-    bindSync(host, onBack);
+    const w = chosenServer();
+    if (!w) { setResult('请先在「设置 → 网盘与数据 → WebDAV」添加服务器'); return; }
+    setResult('正在同步…');
+    try {
+      const report = await webdavSync(
+        { url: w.url, username: w.username, password: w.password },
+        remotePath(), deviceName(),
+      );
+      const detail = [
+        report.historyAccepted ? `历史 ${report.historyAccepted}` : '',
+        report.favoritesChanged ? `收藏 ${report.favoritesChanged}` : '',
+        report.skipsChanged ? `片头片尾 ${report.skipsChanged}` : '',
+        report.profileNamesChanged ? `订阅名 ${report.profileNamesChanged}` : '',
+      ].filter(Boolean).join('、');
+      const summary = detail ? `已合并 ${detail}` : '本机数据已是最新，无需合并';
+      const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
+      host.innerHTML = renderSync(store.state);
+      bindSync(host, onBack);
+      const newResult = host.querySelector<HTMLElement>('#sync-result');
+      if (newResult) newResult.textContent = `${summary}${report.pushed ? '，已写回远端' : ''}`;
+    } catch (e) {
+      setResult(`同步失败：${String(e)}`);
+    }
+  });
+
+  // 上传订阅链接：勾选本机 http(s) 订阅 → 写远端 .subscriptions.json。
+  root.querySelector('[data-sync-upload-subs]')?.addEventListener('click', async () => {
+    const w = chosenServer();
+    if (!w) { setResult('请先添加 WebDAV 服务器'); return; }
+    const candidates = (store.state?.siteConfigs ?? [])
+      .map((s) => s.api)
+      .filter((u): u is string => !!u && /^https?:\/\//i.test(u) && !/\s|\\/.test(u));
+    if (!candidates.length) { setResult('没有可上传的 HTTP(S) 订阅'); return; }
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <div class="dialog__title">上传订阅链接</div>
+      <p class="sub-hint" style="margin:8px 0">仅上传所选名称和完整地址，保留远端其他条目。链接可能含访问令牌，请只使用可信的私人 WebDAV。</p>
+      <div style="max-height:260px;overflow:auto">${candidates.map((u, i) =>
+        `<label class="sub-field" style="align-items:flex-start"><input type="checkbox" data-sub="${i}" checked /><span style="word-break:break-all;font-size:12px">${escapeHtml(u)}</span></label>`
+      ).join('')}</div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-go>上传</button></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.querySelector('[data-go]')?.addEventListener('click', async () => {
+      const picked = Array.from(el.querySelectorAll<HTMLInputElement>('[data-sub]:checked'))
+        .map((c) => candidates[Number(c.dataset.sub)]);
+      el.remove();
+      setResult('正在上传…');
+      try {
+        const n = await webdavUploadSubscriptions(
+          { url: w.url, username: w.username, password: w.password }, remotePath(), picked,
+        );
+        setResult(`已上传 ${n} 条订阅链接`);
+      } catch (e) { setResult(`上传失败：${String(e)}`); }
+    });
+  });
+
+  // 导入远端订阅：列出本机缺少的链接，勾选后逐条导入。
+  root.querySelector('[data-sync-import-subs]')?.addEventListener('click', async () => {
+    const w = chosenServer();
+    if (!w) { setResult('请先添加 WebDAV 服务器'); return; }
+    setResult('正在读取远端订阅…');
+    try {
+      const links = await webdavReadSubscriptions(
+        { url: w.url, username: w.username, password: w.password }, remotePath(),
+      );
+      const entries = Object.entries(links ?? {});
+      if (!entries.length) { setResult('远端没有本机缺少的订阅'); return; }
+      const el = document.createElement('div');
+      el.className = 'overlay';
+      el.innerHTML = `<div class="dialog">
+        <div class="dialog__title">导入远端订阅</div>
+        <p class="sub-hint" style="margin:8px 0">仅列出本机没有的链接。导入会访问所选地址，请只选择可信来源。</p>
+        <div style="max-height:260px;overflow:auto">${entries.map(([u, name], i) =>
+          `<label class="sub-field" style="align-items:flex-start"><input type="checkbox" data-sub="${i}" checked /><span style="word-break:break-all;font-size:12px">${escapeHtml(String(name))}<br/><small>${escapeHtml(u)}</small></span></label>`
+        ).join('')}</div>
+        <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-go>导入</button></div>
+      </div>`;
+      document.body.appendChild(el);
+      el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+      el.querySelector('[data-go]')?.addEventListener('click', async () => {
+        const picked = Array.from(el.querySelectorAll<HTMLInputElement>('[data-sub]:checked'))
+          .map((c) => entries[Number(c.dataset.sub)]);
+        el.remove();
+        setResult('正在导入…');
+        let ok = 0; const failed: string[] = [];
+        for (const [u, name] of picked) {
+          try { await importSubscription(u); ok++; } catch { failed.push(String(name)); }
+        }
+        setResult(`已导入 ${ok} 条订阅${failed.length ? `，失败：${failed.join('、')}` : ''}`);
+        const host = root.closest<HTMLElement>('#page-host') ?? root.parentElement!;
+        host.innerHTML = renderSync(store.state);
+        bindSync(host, onBack);
+      });
+    } catch (e) { setResult(`读取失败：${String(e)}`); }
   });
 
   const rooms = root.querySelector<HTMLElement>('#sync-rooms')!;

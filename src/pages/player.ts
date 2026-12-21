@@ -468,6 +468,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let playing = false;
   let duration = 0;
   let lastPos = 0;
+  /** 下一集首片预加载是否已触发（对齐上游 NextEpisodePreload._attempted，每集只预热一次）。 */
+  let nextPreloadFired = false;
   let controlsTimer = 0;
   let started = false;
   // 观看统计累计（对齐上游 ViewingSessionTracker，离开页面时上报）。
@@ -1672,6 +1674,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         lastProgressAt = Date.now();
       }
       const ratio = duration ? Math.min(1, lastPos / duration) : 0;
+      // 预加载下一集首个分片（对齐上游 NextEpisodePreload.due，播到 80% 后触发）：
+      // 独立开关 preloadNext，需自动连播 + 边播缓存；只触发一次；失败静默不影响当前播放。
+      if (s.preloadNext && s.autoPlay && s.edgeCache && !looksLive && !nextPreloadFired
+          && duration > 0 && ratio >= 0.8 && ratio < 1) {
+        const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
+        const nextEp = ctx.episodes?.[idx + 1];
+        if (nextEp?.url) {
+          nextPreloadFired = true;
+          void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
+            pdiag(`预加载下一集首片 ${ok ? '成功' : '失败'} idx=${idx + 1}`);
+          }).catch(() => { nextPreloadFired = false; });
+        }
+      }
       if (fill) fill.style.width = `${ratio * 100}%`;
       if (thumb) thumb.style.left = `${ratio * 100}%`;
       if (timeEl) timeEl.textContent = fmt(lastPos);
@@ -1976,13 +1991,13 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }).catch(() => {});
     }
 
-    // 连播预取下一集（对齐上游 prefetch_controls）：开启后预热下一集连接首字节，
+    // 连播预取下一集连接（对齐上游 prefetch_controls）：开启后预热下一集连接首字节，
     // 减少切集首帧等待；只建立连接、不缓存整段、不落盘，失败静默不影响当前播放。
     if (s.prefetchNext && episodes.length > 1) {
       const nextEp = episodes[(currentEpisode + 1) % episodes.length];
       if (nextEp?.url) {
         void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
-          pdiag(`预取下一集 ${ok ? '成功' : '失败'} idx=${currentEpisode + 1}`);
+          pdiag(`预取下一集连接 ${ok ? '成功' : '失败'} idx=${currentEpisode + 1}`);
         }).catch(() => {});
       }
     }

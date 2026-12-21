@@ -25,6 +25,14 @@ async fn with_timeout<T>(future: impl std::future::Future<Output = T>) -> Option
 /// 98 站点里常有一二十个 DNS 失败/超时站点，等齐它们会把首页拖到 90 秒以上。
 const HOME_TOTAL_BUDGET: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// 当前毫秒时间戳（对齐上游 DateTime.now().millisecondsSinceEpoch，用于跨设备 LWW 同步）。
+fn now_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// 当前活动成员 ID；空值归一为默认成员（对齐上游 ViewerId.defaultMember）。
 fn active_member(state: &AppState) -> String {
     let id = state.active_viewer_id.trim();
@@ -323,12 +331,21 @@ pub async fn import_subscription(
     store: State<'_, StateStore>,
     text: String,
 ) -> Result<usize, String> {
-    let body =
-        if text.trim_start().starts_with("http://") || text.trim_start().starts_with("https://") {
-            download_subscription(text.trim()).await?
+    let is_url = text.trim_start().starts_with("http://") || text.trim_start().starts_with("https://");
+    let url_copy = text.trim().to_string();
+    let raw_body =
+        if is_url {
+            download_subscription(&url_copy).await?
         } else {
             text
         };
+    // 对齐上游 decodeUrlSubscription：苹果 CMS 采集接口直接返回影片页时，
+    // 只保存站点定义，不把当天影片列表当订阅快照。
+    let body = if is_url {
+        cms::decode_url_subscription(&raw_body, &url_copy)
+    } else {
+        raw_body
+    };
 
     let sites = cms::parse_subscription(&body)?;
     let mut next = store.snapshot();
@@ -405,11 +422,14 @@ pub fn toggle_favorite(store: State<'_, StateStore>, vod: Vod) -> Result<bool, S
         next.favorites
             .retain(|f| !(f.id == vod.id && belongs_to_member(&f.member_id, &member)));
     } else {
+        let now = now_millis();
         next.favorites.push(FavoriteItem {
             id: vod.id,
             title: vod.name,
             cover: vod.cover,
             member_id: member,
+            created_at: now,
+            updated_at: now,
         });
     }
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
@@ -431,6 +451,7 @@ pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> 
             cover: vod.cover,
             progress,
             member_id: member,
+            updated_at: now_millis(),
         },
     );
     // 每个成员各自保留上限，避免一个成员刷历史把其它成员的记录挤掉。
@@ -457,6 +478,11 @@ pub fn clear_history(store: State<'_, StateStore>) -> Result<(), String> {
     // 对齐上游：清空历史只清当前成员，不影响其它家庭成员。
     next.history
         .retain(|h| !belongs_to_member(&h.member_id, &member));
+    // 对齐上游 history_sync：清空留下全局墓碑（版本号 `<16位毫秒>|<eventId>`），
+    // 让另一台设备的旧快照无法把已清空的历史"复活"。桌面端按成员隔离，
+    // 墓碑 key 用 `成员|*` 前缀，合并时只压制该成员的旧条目。
+    let version = format!("{:016}|clear:{}", now_millis(), member);
+    next.history_clear_version = version;
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
     Ok(())
 }
@@ -1481,6 +1507,153 @@ pub async fn webdav_list(
     path: Option<String>,
 ) -> Result<Vec<services::webdav::WebDavEntry>, String> {
     services::webdav::list(&config, path.as_deref()).await
+}
+
+/// WebDAV 双向同步（对齐上游 AppState.syncViaWebDav）：
+/// 拉取远端同步包 → 按 LWW 墓碑合并进本机 → 把合并结果写回远端。
+/// 只同步历史 / 收藏 / 片头片尾 / 订阅名称，不传订阅内容与账号凭据。
+#[tauri::command]
+pub async fn webdav_sync(
+    store: State<'_, StateStore>,
+    config: services::webdav::WebDavConfig,
+    remote_path: String,
+    device_name: String,
+) -> Result<services::sync_bundle::SyncMergeReport, String> {
+    let path = services::webdav::normalize_remote_path(&remote_path);
+
+    // 1) 拉取远端（await 期间不持 state 锁）。
+    let remote = services::webdav::get_text(&config, &path).await?;
+    let mut merged_state = store.snapshot();
+    let mut report = services::sync_bundle::SyncMergeReport::default();
+    if let Some(text) = remote {
+        if !text.trim().is_empty() {
+            let bundle = services::sync_bundle::parse_bundle(&text)?;
+            report = services::sync_bundle::apply_bundle(&mut merged_state, &bundle);
+        }
+    }
+
+    // 2) 用合并后的状态构建新包（历史版本/墓碑取合并后的值）。
+    let bundle = services::sync_bundle::build_bundle(&merged_state, &device_name, now_millis());
+    let payload = serde_json::to_string(&bundle).map_err(|e| e.to_string())?;
+
+    // 3) 写回远端，成功后才落盘本机并更新时间戳（避免写失败却改了同步时间）。
+    services::webdav::put_text(&config, &path, &payload).await?;
+    let now = now_millis();
+    merged_state.sync_settings.remote_path = path.clone();
+    merged_state.sync_settings.last_sync_at = now;
+    merged_state.sync_settings.dav_server_url = config.url.trim_end_matches('/').to_string();
+    report.pushed = true;
+    // 用 mutate 整体替换，保证历史墓碑表等新字段一起落盘。
+    store.mutate(|state| *state = merged_state)?;
+    log::info!(
+        "WebDAV 同步完成: {} → {}（历史 {} · 收藏 {} · 片头片尾 {} · 订阅名 {}）",
+        config.url,
+        path,
+        report.history_accepted,
+        report.favorites_changed,
+        report.skips_changed,
+        report.profile_names_changed
+    );
+    Ok(report)
+}
+
+/// 上传本机订阅链接到 WebDAV（对齐上游 SubscriptionLinks.upload）：
+/// 写 `<remotePath>.subscriptions.json`，只含 http(s) 且无 userinfo 的地址，合并保留远端已有条目。
+#[tauri::command]
+pub async fn webdav_upload_subscriptions(
+    store: State<'_, StateStore>,
+    config: services::webdav::WebDavConfig,
+    remote_path: String,
+    selected: Vec<String>,
+) -> Result<usize, String> {
+    if selected.is_empty() {
+        return Ok(0);
+    }
+    let base = services::webdav::normalize_remote_path(&remote_path);
+    let path = format!("{}.subscriptions.json", base);
+    fn allowed(url: &str) -> bool {
+        let u = url.trim();
+        if !u.starts_with("http://") && !u.starts_with("https://") {
+            return false;
+        }
+        if let Ok(parsed) = reqwest::Url::parse(u) {
+            !parsed.host_str().unwrap_or_default().is_empty()
+                && parsed.username().is_empty()
+                && parsed.password().is_none()
+                && !u.chars().any(|c| c.is_whitespace() || c == '\\')
+        } else {
+            false
+        }
+    }
+    let state = store.snapshot();
+    let mut links: serde_json::Map<String, serde_json::Value> = serde_json::Map::new();
+    // 保留远端已有条目。
+    if let Some(text) = services::webdav::get_text(&config, &path).await? {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if value.get("version").and_then(|v| v.as_i64()) == Some(1) {
+                if let Some(obj) = value.get("links").and_then(|v| v.as_object()) {
+                    for (k, v) in obj {
+                        if allowed(k) {
+                            if let Some(name) = v.as_str() {
+                                links.insert(k.clone(), serde_json::Value::String(name.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut added = 0usize;
+    for site in &state.site_configs {
+        let api = site.api.trim();
+        if !allowed(api) || !selected.iter().any(|s| s.trim() == api) {
+            continue;
+        }
+        links.insert(api.to_string(), serde_json::Value::String(site.name.clone()));
+        added += 1;
+    }
+    if links.is_empty() {
+        return Ok(0);
+    }
+    let payload = serde_json::json!({ "version": 1, "links": links });
+    services::webdav::put_text(&config, &path, &payload.to_string()).await?;
+    Ok(added)
+}
+
+/// 从 WebDAV 读取远端订阅链接（对齐上游 SubscriptionLinks.read）：
+/// 返回本机尚缺少的 {url: name}（调用方展示勾选后再逐条导入）。
+#[tauri::command]
+pub async fn webdav_read_subscriptions(
+    store: State<'_, StateStore>,
+    config: services::webdav::WebDavConfig,
+    remote_path: String,
+) -> Result<serde_json::Value, String> {
+    let base = services::webdav::normalize_remote_path(&remote_path);
+    let path = format!("{}.subscriptions.json", base);
+    let text = match services::webdav::get_text(&config, &path).await? {
+        Some(t) => t,
+        None => return Ok(serde_json::json!({})),
+    };
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("远端订阅列表不是合法 JSON: {e}"))?;
+    let links = value.get("links").and_then(|v| v.as_object())
+        .ok_or_else(|| "远端订阅列表格式无效".to_string())?;
+    let state = store.snapshot();
+    let local: std::collections::HashSet<&str> = state
+        .site_configs
+        .iter()
+        .map(|s| s.api.trim())
+        .collect();
+    let mut out = serde_json::Map::new();
+    for (url, name) in links {
+        if local.contains(url.as_str()) {
+            continue;
+        }
+        if let Some(n) = name.as_str() {
+            out.insert(url.clone(), serde_json::Value::String(n.to_string()));
+        }
+    }
+    Ok(serde_json::Value::Object(out))
 }
 
 #[tauri::command]
