@@ -17,6 +17,14 @@ export interface LiveHandlers {
   onExport?: () => void;
   /** 展开订阅源（远程 m3u/txt → 频道列表），对齐上游 liveService.load。 */
   onFetch?: (url: string) => Promise<LiveChannel[]>;
+  /** 直播频道收藏（对齐上游 toggleLiveFavorite/isLiveFavorite）。 */
+  onToggleFavorite?: (key: string) => Promise<boolean>;
+  isFavorite?: (key: string) => boolean;
+}
+
+/** 直播频道收藏键（对齐上游 liveChannelKey = `源名|分组|频道名`）。 */
+export function liveFavoriteKey(sourceName: string, group: string, channelName: string): string {
+  return `${sourceName}|${group}|${channelName}`;
 }
 
 /** 按分组归类频道，保持首次出现顺序。 */
@@ -36,19 +44,28 @@ function groupChannels(channels: LiveChannel[]): Array<{ name: string; items: Li
   return groups;
 }
 
-function tileHtml(c: LiveChannel, all: LiveChannel[], sourceName = ''): string {
+function tileHtml(
+  c: LiveChannel,
+  all: LiveChannel[],
+  sourceName = '',
+  favKey = '',
+  isFav = false,
+): string {
   const first = Array.from(c.name.trim())[0] ?? '?';
   // 同一频道名可能有多条线路（本地订阅里以同名重复出现），统计条数。
   const lineCount = all.filter((x) => x.name === c.name).length;
   return `
-    <button class="live-tile" data-live-url="${escapeHtml(c.url)}" data-title="${escapeHtml(c.name)}" data-source-name="${escapeHtml(sourceName)}">
-      <span class="live-tile__logo">${escapeHtml(first)}</span>
-      <span class="live-tile__body">
-        <span class="live-tile__name">${escapeHtml(c.name)}</span>
-        <span class="live-tile__sub">${lineCount} 条线路</span>
-      </span>
-      <span class="live-tile__play">${icons.play}</span>
-    </button>`;
+    <div class="live-tile" data-live-url="${escapeHtml(c.url)}" data-title="${escapeHtml(c.name)}" data-source-name="${escapeHtml(sourceName)}">
+      <button class="live-tile__main" data-live-play>
+        <span class="live-tile__logo">${escapeHtml(first)}</span>
+        <span class="live-tile__body">
+          <span class="live-tile__name">${escapeHtml(c.name)}</span>
+          <span class="live-tile__sub">${lineCount} 条线路</span>
+        </span>
+        <span class="live-tile__play">${icons.play}</span>
+      </button>
+      <button class="live-tile__fav ${isFav ? 'is-fav' : ''}" data-live-fav="${escapeHtml(favKey)}" title="${isFav ? '取消收藏' : '收藏频道'}">${icons.heart}</button>
+    </div>`;
 }
 
 /** 渲染直播页骨架；展开后的频道由 bindLive 异步填充到 #live-body。 */
@@ -98,7 +115,7 @@ export function renderLive(state: AppState | null): string {
 }
 
 /** 渲染展开后的分组 + 频道网格（对齐上游 _DesktopBody）。 */
-function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHandlers['onPlay'], allSources: LiveChannel[], sourceName = ''): void {
+function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHandlers, allSources: LiveChannel[], sourceName = ''): void {
   const groups = groupChannels(channels);
   if (!groups.length) {
     body.innerHTML = `<div class="empty empty--guide"><div class="empty__icon">${icons.live}</div><div class="empty__title">没有解析到频道</div><div class="empty__msg">订阅内容可能为空，或格式暂不支持。</div></div>`;
@@ -110,7 +127,10 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHand
         ${groups.map((g, i) => `<button class="live-group ${i === 0 ? 'is-active' : ''}" data-group="${i}"><span class="live-group__name">${escapeHtml(g.name)}</span><span class="live-group__count">${g.items.length}</span></button>`).join('')}
       </div>
       <div class="live-grid-wrap">
-        ${groups.map((g, i) => `<div class="live-grid" data-grid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.items.map((c) => tileHtml(c, allSources, sourceName)).join('')}</div>`).join('')}
+        ${groups.map((g, i) => `<div class="live-grid" data-grid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.items.map((c) => {
+          const favKey = liveFavoriteKey(sourceName, g.name, c.name);
+          return tileHtml(c, allSources, sourceName, favKey, handlers.isFavorite?.(favKey) ?? false);
+        }).join('')}</div>`).join('')}
       </div>
     </div>`;
 
@@ -125,11 +145,22 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], onPlay: LiveHand
       });
     });
   });
-  // 频道播放
-  body.querySelectorAll<HTMLButtonElement>('[data-live-url]').forEach((btn) => {
-    btn.addEventListener('click', () =>
-      onPlay(btn.dataset.title ?? '', btn.dataset.liveUrl ?? '', channels, btn.dataset.sourceName ?? ''),
+  // 频道播放（点主体，不触发收藏按钮）
+  body.querySelectorAll<HTMLElement>('[data-live-url]').forEach((tile) => {
+    tile.querySelector<HTMLElement>('[data-live-play]')?.addEventListener('click', () =>
+      handlers.onPlay(tile.dataset.title ?? '', tile.dataset.liveUrl ?? '', channels, tile.dataset.sourceName ?? ''),
     );
+  });
+  // 频道收藏切换（对齐上游 onFavorite）
+  body.querySelectorAll<HTMLButtonElement>('[data-live-fav]').forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!handlers.onToggleFavorite) return;
+      const key = btn.dataset.liveFav ?? '';
+      const added = await handlers.onToggleFavorite(key);
+      btn.classList.toggle('is-fav', added);
+      btn.title = added ? '取消收藏' : '收藏频道';
+    });
   });
 }
 
@@ -170,7 +201,7 @@ export function bindLive(
     currentChannels = channels;
     const groups = groupChannels(channels);
     if (sub) sub.textContent = `${sources.length} 条线路 · ${groups.length} 个分组`;
-    renderBody(body, channels, handlers.onPlay, channels, source.name);
+    renderBody(body, channels, handlers, channels, source.name);
   };
 
   // 订阅源切换

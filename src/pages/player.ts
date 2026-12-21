@@ -1,6 +1,6 @@
 import { icons } from '../components/icons';
 import {
-  mpv, openExternal, recordHistory, windowMinimize, windowClose, windowToggleFullscreen,
+  mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
   syncplayPublish,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
@@ -1720,7 +1720,29 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }
       // 进度记忆（无痕模式不写观看历史/断点，对齐上游 incognito）
       if (s.progressMemory && !s.incognito && ctx.vod && started && lastPos > 3) {
-        await recordHistory(ctx.vod, ratio);
+        // 对齐上游 updateHistoryProgress：写入集信息 + 请求头 + 时长/位置，供跨源精确回源。
+        const epIdx = ctx.episodes?.findIndex((e) => e.url === ctx.url) ?? -1;
+        const epName = epIdx >= 0 ? ctx.episodes![epIdx].name : '';
+        try {
+          await updateHistoryProgress({
+            key: ctx.vod.id || ctx.title,
+            title: ctx.vod.name || ctx.title,
+            progress: ratio,
+            sourceKey: (ctx.vod as Vod & { source?: string }).source ?? '',
+            vodId: ctx.vod.id || '',
+            flag: ctx.skipResourceKey?.split('|')[0] ?? '',
+            episodeName: epName,
+            episodeIndex: epIdx >= 0 ? epIdx : 0,
+            url: ctx.url,
+            headers: ctx.headers ? JSON.stringify(ctx.headers) : '',
+            durationMs: Math.round(duration * 1000),
+            positionMs: Math.round(lastPos * 1000),
+            cover: ctx.vod.cover,
+          });
+        } catch {
+          // 精确回写失败（旧档/异常）回退简单比例记录，保证断点不丢。
+          await recordHistory(ctx.vod, ratio).catch(() => {});
+        }
       }
       // 自动连播
       if (s.autoPlay && duration > 0 && st.eofReached) {

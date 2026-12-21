@@ -4,6 +4,7 @@ import {
   ucTvCreate, ucTvPoll, ucTvExchange,
   openExternal, getState, webdavList, parseMagnet, probeRange,
   spiderRuntimes, spiderShellInfo, syncCreate, syncJoin, syncCommand, syncList, setBossKey,
+  exportSkipSegments, importSkipSegments, clearSkipSegments,
   syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
@@ -140,6 +141,10 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="setting-item setting-item--toggle" data-setting="incognito" data-type="bool">
             <span class="setting-item__label">无痕模式<small>开启后所有播放都不写入观看历史与断点进度；播放器内仍可对单次播放临时关闭</small></span>
             <span class="switch ${incognitoOn ? 'is-on' : ''}"><span class="switch__knob"></span></span>
+          </div>
+          <div class="feat-row">
+            <span class="setting-item__label">片头片尾跳过记录<small>跨设备导入/导出已保存的片头片尾秒数，或清空全部记录</small></span>
+            <button class="btn-ghost feat-row__action" data-feature="skip-segments">管理 ›</button>
           </div>
         </div>
       </section>
@@ -948,6 +953,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'syncplay-join': void syncplayDialog(handlers); break;
         case 'device-name': void deviceNameDialog(); break;
         case 'filter-words': void filterWordsDialog(handlers); break;
+        case 'skip-segments': void skipSegmentsDialog(); break;
         case 'boss-key': void bossKeyDialog(handlers); break;
       }
     });
@@ -1094,6 +1100,52 @@ async function filterWordsDialog(handlers: FeatureHandlers = {}) {
     const words = normalizeFilterKeywords(wordsBox.value.split('\n'));
     handlers.onFilterConfig?.(words, currentHash);
     showToast('内容过滤设置已保存');
+    el.remove();
+  });
+}
+
+/** 片头片尾跳过记录管理（对齐上游 skipSegmentsJson / importSkipSegmentsJson / clearSkipSegments）。 */
+async function skipSegmentsDialog() {
+  let json = '';
+  try {
+    json = await exportSkipSegments();
+  } catch {
+    json = '{}';
+  }
+  const count = Object.keys(JSON.parse(json || '{}')).length;
+  const el = dialog('片头片尾跳过记录', `
+    <p>已保存 ${count} 条片头片尾跳过设置。可导出 JSON 备份到另一台设备，或粘贴其它设备的 JSON 导入（同键以导入为准）。</p>
+    <textarea id="ss-json" class="dialog__textarea" rows="10" style="width:100%;resize:vertical;font-family:monospace;font-size:12px">${json.replace(/</g, '&lt;')}</textarea>
+    <div class="dialog__actions" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+      <button class="btn-ghost" id="ss-copy">复制 JSON</button>
+      <button class="btn-primary" id="ss-import">导入</button>
+      <button class="btn-ghost" id="ss-clear" style="color:#e0483d">清空全部</button>
+      <button class="btn-ghost" data-close>关闭</button>
+    </div>`);
+  el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
+  const box = el.querySelector<HTMLTextAreaElement>('#ss-json')!;
+  el.querySelector('#ss-copy')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(box.value);
+      showToast('已复制到剪贴板');
+    } catch {
+      box.select();
+      showToast('请手动复制选中的 JSON');
+    }
+  });
+  el.querySelector('#ss-import')?.addEventListener('click', async () => {
+    try {
+      const n = await importSkipSegments(box.value);
+      showToast(`已导入 ${n} 条片头片尾记录`);
+      el.remove();
+    } catch (e) {
+      showToast(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  });
+  el.querySelector('#ss-clear')?.addEventListener('click', async () => {
+    if (!window.confirm('确定清空全部片头片尾跳过记录？此操作不可撤销。')) return;
+    await clearSkipSegments();
+    showToast('已清空片头片尾记录');
     el.remove();
   });
 }

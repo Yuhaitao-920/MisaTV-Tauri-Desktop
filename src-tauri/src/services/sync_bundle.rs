@@ -361,6 +361,19 @@ mod tests {
             progress: 0.0,
             member_id: String::new(),
             updated_at: updated,
+            source_key: String::new(),
+            source_name: String::new(),
+            vod_id: String::new(),
+            detail_request_id: String::new(),
+            flag: String::new(),
+            episode_name: String::new(),
+            episode_index: 0,
+            url: String::new(),
+            raw_url: String::new(),
+            headers: String::new(),
+            duration_ms: 0,
+            position_ms: 0,
+            remarks: String::new(),
         }
     }
 

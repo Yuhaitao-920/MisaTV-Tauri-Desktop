@@ -2171,7 +2171,7 @@ dependencies = [
 
 [[package]]
 name = "misatv-rust"
-version = "2.67.0"
+version = "2.68.0"
 dependencies = [
  "base64 0.22.1",
  "futures",

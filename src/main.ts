@@ -62,6 +62,7 @@ import {
   updateFavorite,
   markFavoriteSeen,
   checkFavoriteUpdates,
+  toggleLiveFavorite,
   removeHistory,
   HOLD_RATE_CHOICES,
   holdRateLabel,
@@ -2284,6 +2285,13 @@ async function renderTab() {
         },
         onRefresh: () => void renderTab(),
         onExport: () => showToast('直播线路导出请使用设置中的备份导出'),
+        isFavorite: (key) => (store.state?.liveFavorites ?? []).includes(key),
+        onToggleFavorite: async (key) => {
+          const added = await toggleLiveFavorite(key);
+          await store.init();
+          showToast(added ? '已收藏频道' : '已取消收藏');
+          return added;
+        },
       }, store.state);
       break;
     case 'library':

@@ -100,6 +100,10 @@ pub struct AppState {
     /// 但按资源级生效——同一资源所有剧集共用最近一次保存的 intro/outro 秒数。
     #[serde(default)]
     pub skip_segments: std::collections::HashMap<String, SkipSegment>,
+    /// 直播频道收藏（对齐上游 app_state.liveFavorites）：key = `源名|分组|频道名`，
+    /// 订阅地址变动后仍能命中。写入时排序，便于跨设备比对。
+    #[serde(default)]
+    pub live_favorites: Vec<String>,
 }
 
 /// 片头片尾跳过记录（对齐上游 skip_segments.dart 的 SkipRecord）。
@@ -776,6 +780,46 @@ pub struct HistoryItem {
     /// 最近一次更新（毫秒时间戳），对齐上游 HistoryItem.updatedAt，用于跨设备 LWW 同步。
     #[serde(default)]
     pub updated_at: i64,
+    // ---- 单集续播元数据（对齐上游 HistoryItem，用于跨源精确回源与断点续播）----
+    /// 来源站点 key（对齐上游 sourceKey）。
+    #[serde(default)]
+    pub source_key: String,
+    /// 来源站点显示名（对齐上游 sourceName）。
+    #[serde(default)]
+    pub source_name: String,
+    /// 影片 ID（对齐上游 vodId）。
+    #[serde(default)]
+    pub vod_id: String,
+    /// 详情请求 ID（对齐上游 detailRequestId），蜘蛛回源时用。
+    #[serde(default)]
+    pub detail_request_id: String,
+    /// 线路标识（对齐上游 flag）。
+    #[serde(default)]
+    pub flag: String,
+    /// 集展示名（对齐上游 episodeName，如「第12集」）。
+    #[serde(default)]
+    pub episode_name: String,
+    /// 集序号（对齐上游 episodeIndex，0 起）。
+    #[serde(default)]
+    pub episode_index: i64,
+    /// 实际播放地址（对齐上游 url）。
+    #[serde(default)]
+    pub url: String,
+    /// 原始播放地址（对齐上游 rawUrl），网盘/临时地址回源用。
+    #[serde(default)]
+    pub raw_url: String,
+    /// 播放请求头（对齐上游 headers，JSON 对象字符串）。
+    #[serde(default)]
+    pub headers: String,
+    /// 总时长（毫秒，对齐上游 durationMs）。
+    #[serde(default)]
+    pub duration_ms: i64,
+    /// 上次播放位置（毫秒，对齐上游 positionMs）。
+    #[serde(default)]
+    pub position_ms: i64,
+    /// 备注（对齐上游 remarks）。
+    #[serde(default)]
+    pub remarks: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -970,6 +1014,7 @@ impl Default for AppState {
             live_channel_lines: std::collections::HashMap::new(),
             window_size: None,
             skip_segments: std::collections::HashMap::new(),
+            live_favorites: Vec::new(),
         }
     }
 }

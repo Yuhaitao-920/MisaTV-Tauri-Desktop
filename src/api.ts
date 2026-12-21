@@ -324,7 +324,7 @@ export interface AppState {
   sites: string[];
   siteConfigs?: SiteConfig[];
   liveChannels?: LiveChannel[];
-  history: Array<{ id: string; title: string; cover?: string; progress: number; memberId?: string; updatedAt?: number }>;
+  history: HistoryEntry[];
   favorites: FavoriteEntry[];
   /** 历史同步墓碑：key → 删除版本（对齐上游 historyTombstones） */
   historyDeletedVersions?: Record<string, string>;
@@ -359,6 +359,31 @@ export interface AppState {
   windowSize?: { width: number; height: number };
   /** 片头片尾跳过设置（对齐上游 skip_segments.dart）：key = `resource|episode`，按资源级生效 */
   skipSegments?: Record<string, SkipSegment>;
+  /** 直播频道收藏（对齐上游 liveFavorites）：key = `源名|分组|频道名` */
+  liveFavorites?: string[];
+}
+
+/** 观看历史条目（对齐上游 HistoryItem，含单集续播元数据）。 */
+export interface HistoryEntry {
+  id: string;
+  title: string;
+  cover?: string;
+  progress: number;
+  memberId?: string;
+  updatedAt?: number;
+  sourceKey?: string;
+  sourceName?: string;
+  vodId?: string;
+  detailRequestId?: string;
+  flag?: string;
+  episodeName?: string;
+  episodeIndex?: number;
+  url?: string;
+  rawUrl?: string;
+  headers?: string;
+  durationMs?: number;
+  positionMs?: number;
+  remarks?: string;
 }
 
 /** 片头片尾跳过记录（对齐上游 SkipRecord）。 */
@@ -917,6 +942,53 @@ export async function checkFavoriteUpdates(force = false): Promise<number> {
   return invoke<number>('check_favorite_updates', { force });
 }
 
+/** 切换直播频道收藏（key = `源名|分组|频道名`），返回切换后是否收藏（对齐上游 toggleLiveFavorite）。 */
+export async function toggleLiveFavorite(key: string): Promise<boolean> {
+  return invoke<boolean>('toggle_live_favorite', { key });
+}
+
+/** 单集播放进度精确回写参数（对齐上游 HistoryItem 元数据）。 */
+export interface HistoryProgress {
+  key: string;
+  title: string;
+  progress: number;
+  sourceKey?: string;
+  sourceName?: string;
+  vodId?: string;
+  detailRequestId?: string;
+  flag?: string;
+  episodeName?: string;
+  episodeIndex?: number;
+  url?: string;
+  rawUrl?: string;
+  headers?: string;
+  durationMs?: number;
+  positionMs?: number;
+  cover?: string | null;
+}
+
+/** 精确回写单集历史进度与集信息（对齐上游 updateHistoryProgress）。 */
+export async function updateHistoryProgress(p: HistoryProgress): Promise<void> {
+  await invoke('update_history_progress', {
+    key: p.key,
+    title: p.title,
+    progress: p.progress,
+    sourceKey: p.sourceKey ?? '',
+    sourceName: p.sourceName ?? '',
+    vodId: p.vodId ?? '',
+    detailRequestId: p.detailRequestId ?? '',
+    flag: p.flag ?? '',
+    episodeName: p.episodeName ?? '',
+    episodeIndex: p.episodeIndex ?? 0,
+    url: p.url ?? '',
+    rawUrl: p.rawUrl ?? '',
+    headers: p.headers ?? '',
+    durationMs: p.durationMs ?? 0,
+    positionMs: p.positionMs ?? 0,
+    cover: p.cover ?? null,
+  });
+}
+
 export async function recordHistory(vod: Vod, progress = 0): Promise<void> {
   await invoke('record_history', { vod, progress });
 }
@@ -974,6 +1046,21 @@ export async function saveSkipSegment(
   label: string,
 ): Promise<AppState> {
   return invoke<AppState>('save_skip_segment', { resource, episode, intro, outro, label });
+}
+
+/** 导出全部片头片尾记录为 JSON（对齐上游 skipSegmentsJson）。 */
+export async function exportSkipSegments(): Promise<string> {
+  return invoke<string>('export_skip_segments');
+}
+
+/** 导入片头片尾记录 JSON，返回导入条数（对齐上游 importSkipSegmentsJson）。 */
+export async function importSkipSegments(text: string): Promise<number> {
+  return invoke<number>('import_skip_segments', { text });
+}
+
+/** 清空全部片头片尾记录（对齐上游 clearSkipSegments）。 */
+export async function clearSkipSegments(): Promise<void> {
+  await invoke('clear_skip_segments');
 }
 
 /** 导出最近 7 天的运行日志到可访问目录，返回目标路径。 */

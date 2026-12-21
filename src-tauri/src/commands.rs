@@ -465,6 +465,19 @@ pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> 
             progress,
             member_id: member,
             updated_at: now_millis(),
+            source_key: String::new(),
+            source_name: String::new(),
+            vod_id: String::new(),
+            detail_request_id: String::new(),
+            flag: String::new(),
+            episode_name: String::new(),
+            episode_index: 0,
+            url: String::new(),
+            raw_url: String::new(),
+            headers: String::new(),
+            duration_ms: 0,
+            position_ms: 0,
+            remarks: String::new(),
         },
     );
     // 每个成员各自保留上限，避免一个成员刷历史把其它成员的记录挤掉。
@@ -2509,9 +2522,156 @@ pub async fn check_favorite_updates<R: tauri::Runtime>(
     Ok(found)
 }
 
+// ---------- 直播频道收藏（对齐上游 app_state.toggleLiveFavorite / isLiveFavorite） ----------
+
+/// 切换直播频道收藏（key = `源名|分组|频道名`，订阅地址变动后仍命中）。返回切换后是否收藏。
+#[tauri::command]
+pub fn toggle_live_favorite(store: State<'_, StateStore>, key: String) -> Result<bool, String> {
+    let mut next = store.snapshot();
+    let key = key.trim().to_string();
+    if key.is_empty() {
+        return Err("直播收藏 key 不能为空".to_string());
+    }
+    let added = if let Some(pos) = next.live_favorites.iter().position(|k| k == &key) {
+        next.live_favorites.remove(pos);
+        false
+    } else {
+        next.live_favorites.push(key);
+        true
+    };
+    next.live_favorites.sort();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(added)
+}
+
+// ---------- 片头片尾批量导入/导出/清空（对齐上游 app_state.skipSegmentsJson 等） ----------
+
+/// 导出全部片头片尾记录为 JSON（对齐上游 skipSegmentsJson）。
+#[tauri::command]
+pub fn export_skip_segments(store: State<'_, StateStore>) -> Result<String, String> {
+    let state = store.snapshot();
+    serde_json::to_string(&state.skip_segments).map_err(|e| e.to_string())
+}
+
+/// 解析单条片头片尾记录（对齐上游 normalizeSkipRecord）：intro/outro 必须是非负整数，
+/// 其余字段可选；非法记录返回 None 被忽略。
+fn parse_skip_record(v: &serde_json::Value) -> Option<SkipSegment> {
+    let intro = v.get("intro").and_then(|x| x.as_i64())?;
+    let outro = v.get("outro").and_then(|x| x.as_i64())?;
+    if intro < 0 || outro < 0 {
+        return None;
+    }
+    Some(SkipSegment {
+        intro,
+        outro,
+        at: v.get("at").and_then(|x| x.as_i64()).unwrap_or(0),
+        from: v.get("from").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+    })
+}
+
+/// 导入片头片尾记录：同键以导入为准，其余保留（对齐上游 importSkipSegmentsJson）。
+/// 返回成功导入的条数。忽略格式非法的单条记录。
+#[tauri::command]
+pub fn import_skip_segments(store: State<'_, StateStore>, text: String) -> Result<usize, String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| "片头片尾文件格式不正确".to_string())?;
+    let obj = parsed.as_object().ok_or_else(|| "片头片尾文件格式不正确".to_string())?;
+    let mut next = store.snapshot();
+    let mut count = 0usize;
+    for (k, v) in obj {
+        if let Some(record) = parse_skip_record(v) {
+            next.skip_segments.insert(k.clone(), record);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Ok(0);
+    }
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(count)
+}
+
+/// 清空全部片头片尾记录（对齐上游 clearSkipSegments）。
+#[tauri::command]
+pub fn clear_skip_segments(store: State<'_, StateStore>) -> Result<(), String> {
+    let mut next = store.snapshot();
+    next.skip_segments.clear();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?).map(|_| ())
+}
+
+// ---------- 单集历史进度精确回写（对齐上游 app_state.updateHistoryProgress） ----------
+
+/// 精确更新当前成员某条历史的播放进度与集信息（按 key 定位，不存在则新建）。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn update_history_progress(
+    store: State<'_, StateStore>,
+    key: String,
+    title: String,
+    progress: f64,
+    source_key: String,
+    source_name: String,
+    vod_id: String,
+    detail_request_id: String,
+    flag: String,
+    episode_name: String,
+    episode_index: i64,
+    url: String,
+    raw_url: String,
+    headers: String,
+    duration_ms: i64,
+    position_ms: i64,
+    cover: Option<String>,
+) -> Result<(), String> {
+    let mut next = store.snapshot();
+    let member = active_member(&next);
+    let now = now_millis();
+    if let Some(h) = next.history.iter_mut().find(|h| {
+        h.id == key && belongs_to_member(&h.member_id, &member)
+    }) {
+        h.progress = progress;
+        h.updated_at = now;
+        h.source_key = source_key;
+        h.source_name = source_name;
+        h.vod_id = vod_id;
+        h.detail_request_id = detail_request_id;
+        h.flag = flag;
+        h.episode_name = episode_name;
+        h.episode_index = episode_index;
+        h.url = url;
+        h.raw_url = raw_url;
+        h.headers = headers;
+        h.duration_ms = duration_ms;
+        h.position_ms = position_ms;
+    } else {
+        next.history.insert(0, HistoryItem {
+            id: key,
+            title,
+            cover,
+            progress,
+            member_id: member,
+            updated_at: now,
+            source_key,
+            source_name,
+            vod_id,
+            detail_request_id,
+            flag,
+            episode_name,
+            episode_index,
+            url,
+            raw_url,
+            headers,
+            duration_ms,
+            position_ms,
+            remarks: String::new(),
+        });
+    }
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?).map(|_| ())
+}
+
 #[cfg(test)]
 mod favorite_tests {
-    use super::favorite_signature;
+    use super::{favorite_signature, parse_skip_record};
 
     #[test]
     fn signature_empty_detail() {
@@ -2543,5 +2703,35 @@ mod favorite_tests {
         let url = "https://cdn.example.com/a.m3u8?t=123#https://cdn.example.com/b.m3u8?t=456".to_string();
         let sig = favorite_signature("", None, Some(&url));
         assert_eq!(sig, "|:2:第2集");
+    }
+
+    #[test]
+    fn skip_record_valid() {
+        let v: serde_json::Value =
+            serde_json::from_str(r#"{"intro":90,"outro":120,"at":123,"from":"第3集"}"#).unwrap();
+        let rec = parse_skip_record(&v).unwrap();
+        assert_eq!(rec.intro, 90);
+        assert_eq!(rec.outro, 120);
+        assert_eq!(rec.at, 123);
+        assert_eq!(rec.from, "第3集");
+    }
+
+    #[test]
+    fn skip_record_optional_fields_default() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"intro":0,"outro":30}"#).unwrap();
+        let rec = parse_skip_record(&v).unwrap();
+        assert_eq!(rec.intro, 0);
+        assert_eq!(rec.outro, 30);
+        assert_eq!(rec.at, 0);
+        assert_eq!(rec.from, "");
+    }
+
+    #[test]
+    fn skip_record_rejects_invalid() {
+        // 缺 intro/outro、负数、非数字都非法。
+        assert!(parse_skip_record(&serde_json::json!({"intro":10})).is_none());
+        assert!(parse_skip_record(&serde_json::json!({"intro":-1,"outro":10})).is_none());
+        assert!(parse_skip_record(&serde_json::json!({"intro":"x","outro":10})).is_none());
+        assert!(parse_skip_record(&serde_json::json!({})).is_none());
     }
 }
