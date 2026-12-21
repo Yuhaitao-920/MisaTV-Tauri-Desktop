@@ -1141,6 +1141,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.70-portable.zip` 12,735,544 B，SHA256 `0b9a93a29ba8b53317ed3c42d9e1fe9a78a48d02d1799227a8d8e25b05414e60`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 
+### 交付校验（v2.71，2026-12-21，第二十七轮审计：补齐 follow_center/viewing_stats 三大纯规则层）
+
+- **同步**：`git fetch`/`push` 均遇 schannel 502 / 代理 CONNECT 502，改用 GitHub API 核对：远端 main `289e088` 的 tree `e64c3ce0fa` 与本地 HEAD tree 完全一致（等效 `HEAD...origin/main = 0 0`）；上游最新提交仍 `842c940c`（纯 Android TV ARMv7 构建，与 Windows 桌面无关）。推送走 Git Data API 影子提交：9 个文件 blob SHA 全与本地一致，远端 tree `6945c0097c` = 本地 tree `6945c0097c`。
+- **补齐 5 项**（详见版本脉络表 v2.71 行）：续播目标决策、真实观看日历、追剧状态机+自动归档、观看统计年份选择、观看日期热力图。
+- **本地校验**：`npm run build` 通过（29 模块，tsc 无错）；续播规则纯函数自检 20/20、年度汇总自检 9/9（含跨年切片/去重/无痕排除/成员隔离）；84 项 Rust 单测全绿。
+- **CI**：run `50764763784` success（head sha `28fa47a870`）；影子提交远端 commit `a04785ec`、tree `6945c0097c`。
+- **Release**：v2.71（id `490976207`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.71
+- 全内置 MSI `MisaTV-Tauri-v2.71-full.msi` 182,198,433 B，SHA256 `0f1fa8998f5b07ea4e77c70836372db00c4b4bedd1e20e21e7eeab823302b61d`
+- 瘦包 MSI `MisaTV-Tauri-v2.71-thin.msi` 7,778,304 B，SHA256 `247f98f58f2fa698d2108489639d6fe756e35606297167c164c61fc9154d5ab2`
+- 便携 ZIP `MisaTV-Tauri-v2.71-portable.zip` 12,748,899 B，SHA256 `0484fd4cb0c0784721c9485886f4b48e9308ac5d8f0ef60299fc76f3d13f4bb7`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
