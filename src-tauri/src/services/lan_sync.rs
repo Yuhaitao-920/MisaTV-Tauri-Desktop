@@ -79,6 +79,11 @@ fn constant_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+/// tiny_http 的 Request::url() 含 query；路由匹配只能用路径部分。
+fn route_of(url: &str) -> &str {
+    url.split('?').next().unwrap_or("")
+}
+
 fn query_value(uri: &str, key: &str) -> Option<String> {
     let query = uri.split_once('?')?.1.split('#').next()?;
     for pair in query.split('&') {
@@ -313,11 +318,13 @@ fn token_ok(request: &tiny_http::Request, expected: &str) -> bool {
 fn handle_request(app: &AppHandle, store: &StateStore, mut request: tiny_http::Request) {
     let method = request.method().to_string();
     let path = request.url().to_string();
+    // tiny_http 的 url() 带 query（/sync?token=...），匹配路由前必须去掉。
+    let route = route_of(&path).to_string();
     let result: Result<(u16, String), String> = (|| {
         if method != "GET" && method != "POST" {
             return Ok((405, json!({"error": "method not allowed"}).to_string()));
         }
-        match path.as_str() {
+        match route.as_str() {
             "/ping" => {
                 let state = store.snapshot();
                 Ok((
@@ -824,6 +831,12 @@ mod tests {
         assert!(constant_eq("abc123", "abc123"));
         assert!(!constant_eq("abc123", "abc124"));
         assert!(!constant_eq("abc", "abcd"));
+    }
+
+    #[test]
+    fn route_ignores_query_string() {
+        assert_eq!(route_of("/sync?token=abc"), "/sync");
+        assert_eq!(route_of("/flow"), "/flow");
     }
 
     #[test]
