@@ -120,6 +120,7 @@ import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
+import { shouldAutoArchive } from './follow-rules';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
@@ -154,6 +155,10 @@ type SecondaryState =
   | { kind: 'follow'; view: FollowView }
   | { kind: 'live-player'; ctx: LiveCtx };
 let secondary: SecondaryState | null = null;
+/** 追剧日历当前周偏移（0=本周，负数=过去，正数=未来；对齐上游 weekOffset）。 */
+let followCalWeek = 0;
+/** 观看统计当前年份（0=自动取有数据的最新年份；对齐上游 ViewingStats.years 选择）。 */
+let statsYear = 0;
 
 /** 页面历史栈：支持详情页 → 播放器 → 二级页逐层返回上一级（对齐上游 Navigator.pop）。 */
 interface NavSnapshot {
@@ -197,6 +202,8 @@ let currentPlaySourceUrl = '';
 /** 看门狗换源重取的续播起点（秒）：对齐上游 openEpisode(startMs: resume)。
  *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
 let pendingResumeAt = 0;
+/** 追剧续播目标集（对齐上游 FollowContinueTarget.canOpen）：详情选集就绪后自动定位起播。 */
+let pendingFollowEpisode: { key: string; index: number } | null = null;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 沉浸页当前焦点作品（自动匹配标题字体用；对齐上游 hero 卡片的地区/题材）。 */
 let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: string[]; countries?: string[] } | null = null;
@@ -1610,15 +1617,38 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
 /** 收藏更新检查进行中（追剧中心按钮显示进度，对齐上游 favoriteChecking）。 */
 let favoriteChecking = false;
 
+/** 自动归档（对齐上游 autoArchiveEnded）：已标记完结且全看完的作品，持久化 status=completed。 */
+function autoArchiveFollows(): void {
+  const cur = store.state?.followStatus ?? {};
+  const patch: Record<string, string> = {};
+  for (const w of buildFollowWorks(store.state)) {
+    if (shouldAutoArchive(w.continue, w.ended, true) && cur[w.id] !== 'completed') {
+      patch[w.id] = 'completed';
+    }
+  }
+  if (Object.keys(patch).length) void store.patch({ followStatus: { ...cur, ...patch } });
+}
+
 function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>) {
-  host.innerHTML = renderFollow(store.state, state.view, favoriteChecking);
+  host.innerHTML = renderFollow(store.state, state.view, favoriteChecking, followCalWeek, statsYear);
   bindFollow(host, {
     onView: (view) => { state.view = view; renderFollowPage(host, state); },
-    onPlay: (id, title) => {
-      const works = buildFollowWorks(store.state);
-      const w = works.find((x) => x.id === id);
-      if (w) openDetail(id, title, null);
-      else showToast('未找到该作品，请从收藏进入详情播放');
+    onPlay: (id, title, extra) => {
+      // 对齐上游：播放前清「有更新」标记（异步、不阻塞导航）。
+      void markFavoriteSeen(id).catch(() => {});
+      const fav = memberFavorites(store.state).find((f) => f.id === id);
+      const vod: Vod | null = fav
+        ? { id: (fav.vodId || fav.id), name: fav.title, cover: fav.cover, source: fav.sourceKey || undefined } as Vod
+        : null;
+      openDetail(fav?.vodId || id, fav?.title || title, vod);
+      // 续播目标：待详情异步补齐选集后，定位到目标集并从保存位置起播（对齐上游 continueTarget.canOpen）。
+      if (extra && extra.episodeIndex >= 0) {
+        pendingResumeAt = Math.max(0, extra.startSec || 0);
+        pendingFollowEpisode = { key: extra.episodeKey, index: extra.episodeIndex };
+      } else {
+        pendingResumeAt = 0;
+        pendingFollowEpisode = null;
+      }
     },
     // 对齐上游：进详情前先清「有更新」标记（异步落盘，不阻塞导航）。
     onOpenFavorite: (id, title) => {
@@ -1639,6 +1669,7 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       void checkFavoriteUpdates(true).then((found) => {
         favoriteChecking = false;
         return store.init().then(() => {
+          autoArchiveFollows();
           renderFollowPage(host, state);
           showToast(found > 0 ? `发现 ${found} 部收藏有更新` : '已是最新，没有发现更新');
         });
@@ -1649,6 +1680,23 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       });
     },
     onReminderSettings: () => openReminderSettingsDialog(() => renderFollowPage(host, state)),
+    onSetStatus: (workId, status) => {
+      const cur = store.state?.followStatus ?? {};
+      void store.patch({ followStatus: { ...cur, [workId]: status } })
+        .then(() => renderFollowPage(host, state));
+    },
+    onToggleEnded: (workId) => {
+      const cur = store.state?.followStatus ?? {};
+      const key = `${workId}:ended`;
+      void store.patch({ followStatus: { ...cur, [key]: cur[key] === '1' ? '0' : '1' } })
+        .then(() => renderFollowPage(host, state));
+    },
+    onCalWeek: (delta) => {
+      // -1/1 相对当前周移动；0 回到本周。
+      followCalWeek = delta === 0 ? 0 : followCalWeek + delta;
+      renderFollowPage(host, state);
+    },
+    onStatsYear: (year) => { statsYear = year; renderFollowPage(host, state); },
     onEditFavorite: (id, title, note) => {
       void updateFavorite(id, title, note).then(() => store.init()).then(() => {
         renderFollowPage(host, state);
@@ -3216,15 +3264,39 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
 
   // 蜘蛛站点的首页/搜索结果通常不带选集，异步补一次 detailContent。
   const key = siteKeyOf(currentVod.source);
-  if (key && !playableEpisodes(currentVod).length) {
+  const hasEps = playableEpisodes(currentVod).length > 0;
+  const consumeFollowResume = () => {
+    const target = pendingFollowEpisode;
+    if (!target) return;
+    pendingFollowEpisode = null;
+    // 优先按集序号定位，其次按 url/key 精确匹配。
+    let idx = target.index >= 0 && target.index < currentEpisodes.length ? target.index : -1;
+    if (idx < 0 && target.key) idx = currentEpisodes.findIndex((e) => e.url === target.key);
+    if (idx >= 0) {
+      const ep = currentEpisodes[idx];
+      pendingResumeAt = Math.max(0, pendingResumeAt);
+      void enterPlayer(ep.name || title, ep.url);
+    } else {
+      // 目标集暂未就绪（详情异步未带该集），停在详情页让用户手动选。
+      showToast('未定位到续播集，请手动选择');
+    }
+  };
+  if (key && !hasEps) {
     void fetchDetail(key, currentVod.id, currentVod)
       .then((full) => {
         if (overlay !== 'detail' || currentVod?.id !== full.id) return;
         currentVod = full;
         currentEpisodes = playableEpisodes(full);
         void renderTab();
+        consumeFollowResume();
       })
-      .catch(() => {});
+      .catch(() => { pendingFollowEpisode = null; });
+  } else if (hasEps) {
+    // 首页已带选集：直接消费续播目标。
+    consumeFollowResume();
+  } else {
+    // 无选集且无蜘蛛源：目标无法定位，留详情提示。
+    pendingFollowEpisode = null;
   }
 }
 

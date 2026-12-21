@@ -16,12 +16,20 @@ import type {
   AppState, ViewerProfile, ViewingEvent, Bookmark,
 } from '../api';
 import { memberHistory, memberFavorites, favoriteDisplayName } from '../api';
+import {
+  decideContinueTarget, buildViewingCalendar, viewingYears, summarizeViewingYear,
+  type RuleEpisode, type ContinueTarget, type ContinueSummary,
+} from '../follow-rules';
+
+/** 追剧状态（对齐上游 FollowStatus）。 */
+export type FollowStatus = 'wantToWatch' | 'watching' | 'completed';
 
 export type FollowView = 'works' | 'calendar' | 'members' | 'stats' | 'lines' | 'diagnosis' | 'bookmarks';
 
 export interface FollowHandlers {
   onView: (view: FollowView) => void;
-  onPlay: (id: string, title: string) => void;
+  /** 播放/续播。extra 存在时直达指定集并从 startSec 续播（对齐上游 continueTarget）。 */
+  onPlay: (id: string, title: string, extra?: { episodeKey: string; episodeIndex: number; startSec: number }) => void;
   onToggleWatched: (workId: string, epId: string) => void;
   onToggleReminder: (workId: string) => void;
   onSetGroup: (workId: string, group: string) => void;
@@ -44,6 +52,14 @@ export interface FollowHandlers {
   favoriteChecking?: boolean;
   /** 追剧提醒设置（静默时段 / 检查间隔 / 通知权限，对齐上游 FollowReminderScopeSettings）。 */
   onReminderSettings?: () => void;
+  /** 切换追剧状态（想看/在看/已看完，对齐上游 FollowStatus）。 */
+  onSetStatus?: (workId: string, status: FollowStatus) => void;
+  /** 标记作品已完结/未完结（对齐上游 FollowWork.ended）。 */
+  onToggleEnded?: (workId: string) => void;
+  /** 日历周切换（相对偏移：上一周 -1 / 本周 0 / 下一周 +1 的基准）。 */
+  onCalWeek?: (delta: number) => void;
+  /** 观看统计年份选择（对齐上游 ViewingStats.years）。 */
+  onStatsYear?: (year: number) => void;
 }
 
 function esc(s: string): string {
@@ -71,24 +87,42 @@ export interface FollowWorkView {
   sourceKey?: string;
   reminder: boolean;
   group: string;
+  /** 追剧状态（对齐上游 FollowStatus；空=按观看证据推断）。 */
+  status: FollowStatus | '';
+  /** 是否判定完结（上游 FollowWork.ended）。 */
+  ended: boolean;
   episodes: Array<{ id: string; label: string; watched: boolean; progress: number }>;
+  /** 续播目标决策（对齐上游 summarizeFollowWork.target）。 */
+  continue: ContinueSummary;
 }
 
 export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
   const favorites = memberFavorites(state);
   const history = memberHistory(state);
   const watched = state?.followWatched ?? {};
+  const statusMap = state?.followStatus ?? {};
   return favorites.map((f) => {
     // 同作品的历史记录（按 id 前缀匹配，上游用 trusted episode identity；桌面端用 id 关联）。
-    const eps = history
-      .filter((h) => h.id === f.id || h.id.startsWith(`${f.id}$`) || h.id.startsWith(`${f.id}#`))
-      .map((h) => ({
-        id: h.id,
-        label: h.title.includes('第') ? (h.title.split('第').pop() ?? h.title) : (h.title || '正片'),
-        // 追剧中心写入的是「作品ID|集ID」复合键；兼容旧存档里直接用集ID的格式。
-        watched: watched[`${f.id}|${h.id}`] ?? watched[h.id] ?? (h.progress > 0.9),
-        progress: h.progress,
-      }));
+    const hist = history.filter((h) => h.id === f.id || h.id.startsWith(`${f.id}$`) || h.id.startsWith(`${f.id}#`));
+    const eps = hist.map((h) => ({
+      id: h.id,
+      label: h.title.includes('第') ? (h.title.split('第').pop() ?? h.title) : (h.title || '正片'),
+      // 追剧中心写入的是「作品ID|集ID」复合键；兼容旧存档里直接用集ID的格式。
+      watched: watched[`${f.id}|${h.id}`] ?? watched[h.id] ?? (h.progress > 0.9),
+      progress: h.progress,
+    }));
+    // 续播决策：把历史归一化成上游 FollowEpisode，按集号/进度/时间决策（对齐 follow_episode_rules）。
+    const rules: RuleEpisode[] = hist.map((h) => ({
+      key: h.id,
+      label: h.title.includes('第') ? (h.title.split('第').pop() ?? h.title) : (h.title || '正片'),
+      order: h.episodeIndex,
+      watched: watched[`${f.id}|${h.id}`] ?? watched[h.id] ?? (h.progress > 0.9),
+      positionMs: h.positionMs,
+      durationMs: h.durationMs,
+      available: true,
+      lastPlayedAt: h.updatedAt,
+    }));
+    const ended = statusMap[`${f.id}:ended`] === '1';
     return {
       id: f.id,
       title: favoriteDisplayName(f),
@@ -99,12 +133,15 @@ export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
       sourceKey: f.sourceKey,
       reminder: state?.followReminders?.[f.id] ?? false,
       group: state?.followGroups?.[f.id] ?? '',
+      status: (statusMap[f.id] as FollowStatus | undefined) ?? '',
+      ended,
       episodes: eps,
+      continue: decideContinueTarget(rules, { ended }),
     };
   });
 }
 
-export function renderFollow(state: AppState | null, view: FollowView, checking = false): string {
+export function renderFollow(state: AppState | null, view: FollowView, checking = false, calendarWeek = 0, statYear = 0): string {
   return `
     <div class="page follow-page" id="page-follow">
       <div class="follow-head">
@@ -113,19 +150,19 @@ export function renderFollow(state: AppState | null, view: FollowView, checking 
           ${VIEWS.map((v) => `<button class="follow-tab ${view === v.key ? 'is-active' : ''}" data-follow-view="${v.key}">${icons[v.icon]}<span>${v.label}</span></button>`).join('')}
         </div>
       </div>
-      <div class="follow-body">${renderView(state, view, checking)}</div>
+      <div class="follow-body">${renderView(state, view, checking, calendarWeek, statYear)}</div>
     </div>`;
 }
 
-function renderView(state: AppState | null, view: FollowView, checking: boolean): string {
+function renderView(state: AppState | null, view: FollowView, checking: boolean, calendarWeek: number, statYear: number): string {
   switch (view) {
     case 'works': return renderWorks(state, checking);
-    case 'calendar': return renderCalendar(state);
+    case 'calendar': return renderCalendar(state, calendarWeek);
     case 'bookmarks': return renderBookmarks(state);
     case 'lines': return renderLines(state);
     case 'diagnosis': return renderDiagnosis(state);
     case 'members': return renderMembers(state);
-    case 'stats': return renderStats(state);
+    case 'stats': return renderStats(state, statYear);
   }
 }
 
@@ -157,18 +194,29 @@ function renderWorks(state: AppState | null, checking: boolean): string {
         const badge = w.hasUpdate ? `<span class="follow-card__badge">有更新</span>` : '';
         // 对齐上游：有更新时备注显示更新提示，否则显示用户备注/原始备注。
         const note = w.hasUpdate && w.updateNote ? w.updateNote : (w.note ?? '');
+        const t = w.continue.target;
+        // 状态徽标（对齐上游 FollowStatus）。
+        const st = w.status || (t.isFinished ? 'completed' : (done > 0 ? 'watching' : 'wantToWatch'));
+        const stLabel = st === 'completed' ? '已看完' : st === 'watching' ? '在看' : '想看';
+        // 续播目标：可打开时把目标集 key 与起点随按钮带上，供 main.ts 直达续播。
+        const playData = t.canOpen
+          ? `data-follow-play="${esc(w.id)}" data-play-ep="${esc(t.episodeKey ?? '')}" data-play-idx="${t.episodeIndex ?? -1}" data-play-start="${Math.round(t.startMs / 1000)}"`
+          : `data-follow-play="${esc(w.id)}"`;
         return `<div class="follow-card" data-follow-work="${esc(w.id)}">
-          <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}${badge}</div>
+          <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}${badge}<span class="follow-card__status follow-card__status--${st}">${stLabel}</span></div>
           <div class="follow-card__body">
             <div class="follow-card__title">${esc(w.title)}</div>
             <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}${note ? ` · ${esc(note)}` : ''}</div>
+            <div class="follow-card__continue">${icons.play} ${esc(t.message)}</div>
             <div class="follow-card__eps">${w.episodes.slice(0, 12).map((e) => `
               <button class="ep-chip ${e.watched ? 'is-watched' : ''}" data-toggle-watched="${esc(w.id)}|${esc(e.id)}" title="${esc(e.label)}">${esc(e.label)}</button>`).join('')}</div>
             <div class="follow-card__actions">
+              <button class="follow-btn" data-set-status="${esc(w.id)}" title="切换追剧状态">${icons.tune} ${stLabel}</button>
+              <button class="follow-btn" data-toggle-ended="${esc(w.id)}" title="标记作品已完结/未完结">${w.ended ? '✓已完结' : '完结?'}</button>
               <button class="follow-btn ${w.reminder ? 'is-on' : ''}" data-toggle-reminder="${esc(w.id)}">${icons.timer} ${w.reminder ? '已提醒' : '提醒'}</button>
               <button class="follow-btn" data-set-group="${esc(w.id)}">${icons.folder} 分组</button>
               <button class="follow-btn" data-edit-fav="${esc(w.id)}" data-edit-title="${esc(w.title)}" data-edit-note="${esc(w.note ?? '')}" title="编辑标题/备注">${icons.tune} 编辑</button>
-              <button class="follow-btn follow-btn--play" data-follow-play="${esc(w.id)}">${icons.play} 播放</button>
+              <button class="follow-btn follow-btn--play" ${playData}>${icons.play} ${t.canOpen ? '续播' : '播放'}</button>
             </div>
           </div>
         </div>`;
@@ -176,40 +224,35 @@ function renderWorks(state: AppState | null, checking: boolean): string {
     </div>`).join('')}</div>`;
 }
 
-function renderCalendar(state: AppState | null): string {
-  // 追剧更新提醒总开关（对齐上游 followReminderEnabled）：关闭时不展示任何提醒项。
-  const reminderEnabled = state?.settings?.followReminderEnabled !== false;
-  if (!reminderEnabled) {
-    return `<div class="follow-calendar">
-      <div class="follow-section-title">更新日历<small>提醒已在「设置 → 播放行为」关闭</small></div>
-      <div class="sub-empty"><div class="sub-empty__icon">${icons.timer}</div>
-        <div class="sub-empty__title">追剧更新提醒已关闭</div>
-        <div class="sub-empty__msg">前往「设置 → 播放行为」打开「追剧更新提醒」即可恢复日历与提醒列表</div></div>
-    </div>`;
-  }
+function renderCalendar(state: AppState | null, weekOffset: number): string {
+  // 真实周历：由观看事件按本地日期分桶（对齐上游 follow_calendar，桌面端用真实事件替代排期）。
+  const events = (state?.viewingEvents ?? [])
+    .filter((e) => !e.incognito && e.activeMs > 0)
+    .map((e) => ({ workId: e.workId, workTitle: e.workTitle, startedAtMs: e.startedAtMs, activeMs: e.activeMs }));
+  const cal = buildViewingCalendar(events, weekOffset);
   const works = buildFollowWorks(state).filter((w) => w.reminder);
-  const now = new Date();
-  const days = Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(now); d.setDate(now.getDate() + i);
-    return d;
-  });
+  const weekLabel = `${cal.weekStartKey} ~ ${cal.weekEndKey}`;
   return `<div class="follow-calendar">
-    <div class="follow-section-title">更新日历<small>未来 14 天 · 已开启提醒的追剧</small>
+    <div class="follow-section-title">观看日历<small>${weekLabel} · 真实观看记录</small>
+      <span class="cal-nav">
+        <button class="follow-btn" data-cal-week="-1" title="上一周">‹</button>
+        <button class="follow-btn" data-cal-week="0" title="本周">今天</button>
+        <button class="follow-btn" data-cal-week="1" title="下一周">›</button>
+      </span>
       <button class="follow-btn" data-reminder-settings style="float:right">${icons.timer} 提醒设置</button>
     </div>
-    <div class="cal-grid">${days.map((d) => {
-      const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-      const today = d.toDateString() === now.toDateString();
-      return `<div class="cal-day ${today ? 'is-today' : ''}">
-        <div class="cal-day__date">${d.getMonth() + 1}/${d.getDate()}</div>
-        <div class="cal-day__wd">${['日','一','二','三','四','五','六'][d.getDay()]}</div>
-        <div class="cal-day__dots">${works.slice(0, 5).map(() => '<i></i>').join('')}</div>
-      </div>`;
-    }).join('')}</div>
-    <div class="follow-section-title">提醒列表<small>${works.length} 部已开启更新提醒</small></div>
+    <div class="cal-grid">${cal.days.map((d) => `
+      <div class="cal-day ${d.isToday ? 'is-today' : ''}">
+        <div class="cal-day__date">${d.month}/${d.day}</div>
+        <div class="cal-day__wd">${['日','一','二','三','四','五','六'][d.weekday]}</div>
+        <div class="cal-day__ms">${d.activeMs > 0 ? fmtHours(d.activeMs) : ''}</div>
+        <div class="cal-day__dots">${d.entries.slice(0, 5).map((e) => `<i class="${e.workId === works.find((w) => w.hasUpdate)?.id ? 'is-update' : ''}" title="${esc(e.workTitle || e.workId)}"></i>`).join('')}</div>
+      </div>`).join('')}</div>
+    <div class="cal-week-summary">本周观看 ${cal.days.filter((d) => d.activeMs > 0).length} 天 · ${fmtHours(cal.weekActiveMs)} · ${cal.weekEventCount} 次播放</div>
+    <div class="follow-section-title">提醒列表<small>${works.length} 部已开启更新提醒 · ${works.filter((w) => w.hasUpdate).length} 部有更新</small></div>
     ${works.length ? `<div class="reminder-list">${works.map((w) => `
       <div class="reminder-row">
-        <span class="reminder-row__title">${esc(w.title)}</span>
+        <span class="reminder-row__title">${esc(w.title)}${w.hasUpdate ? ' <span class="follow-card__badge">更新</span>' : ''}</span>
         <button class="follow-btn is-on" data-toggle-reminder="${esc(w.id)}">${icons.timer} 提醒中</button>
       </div>`).join('')}</div>` : `<div class="sub-empty"><div class="sub-empty__icon">${icons.timer}</div>
       <div class="sub-empty__title">没有开启提醒的追剧</div>
@@ -295,34 +338,41 @@ function avatarGlyph(m: ViewerProfile): string {
   return map[m.avatarKey] ?? '🙂';
 }
 
-function renderStats(state: AppState | null): string {
-  // 年度报告按当前家庭成员隔离（对齐上游 ViewerProfile 各自统计）。
+function renderStats(state: AppState | null, statYear: number): string {
+  // 年度报告按当前家庭成员隔离（对齐上游 ViewingStats，按成员+年份汇总、去重、跨年切片）。
   const memberId = state?.activeViewerId || 'viewer-default';
-  const events = (state?.viewingEvents ?? []).filter((e) => e.memberId === memberId && !e.incognito && e.activeMs > 0);
-  const now = new Date();
-  const year = now.getFullYear();
-  const yearEvents = events.filter((e) => new Date(e.startedAtMs).getFullYear() === year);
-  const totalMs = yearEvents.reduce((s, e) => s + e.activeMs, 0);
-  const days = new Set(yearEvents.map((e) => new Date(e.startedAtMs).toDateString())).size;
-  const works = new Map<string, { title: string; ms: number }>();
-  for (const e of yearEvents) {
-    const cur = works.get(e.workId) ?? { title: e.workTitle, ms: 0 };
-    cur.ms += e.activeMs; works.set(e.workId, cur);
-  }
-  const top = [...works.entries()].map(([id, v]) => ({ id, ...v })).sort((a, b) => b.ms - a.ms).slice(0, 10);
+  const yearEvents = (state?.viewingEvents ?? []).map((e) => ({
+    id: e.id, memberId: e.memberId, workId: e.workId, workTitle: e.workTitle,
+    startedAtMs: e.startedAtMs, activeMs: e.activeMs,
+    utcOffsetMinutes: e.utcOffsetMinutes, incognito: e.incognito,
+  }));
+  const years = viewingYears(yearEvents, memberId);
+  const year = statYear && years.includes(statYear) ? statYear : (years[0] ?? new Date().getFullYear());
+  const sum = summarizeViewingYear(yearEvents, memberId, year);
+  const yearSwitch = years.length > 1 ? `<span class="cal-nav">${years.map((y) => `
+    <button class="follow-btn ${y === year ? 'is-on' : ''}" data-stats-year="${y}">${y}</button>`).join('')}</span>` : '';
+  // 日期热力：最多展示全年有观看的日期（按上游 days 分布）。
+  const maxDay = Math.max(1, ...sum.days.map((d) => d.activeMs));
+  const heat = sum.days.length ? `<div class="stat-heat">${sum.days.map((d) => {
+    const lvl = d.activeMs / maxDay;
+    const cls = lvl > 0.66 ? 'l3' : lvl > 0.33 ? 'l2' : lvl > 0 ? 'l1' : 'l0';
+    return `<span class="stat-heat__cell ${cls}" title="${d.dateKey} · ${fmtHours(d.activeMs)}"></span>`;
+  }).join('')}</div>` : '';
   return `<div class="follow-stats">
-    <div class="follow-section-title">${year} 年度报告<small>基于本机观看事件，不含无痕记录</small></div>
+    <div class="follow-section-title">${year} 年度报告<small>基于本机观看事件 · 按 id 去重 · 不含无痕记录</small>${yearSwitch}</div>
     <div class="stat-cards">
-      <div class="stat-card"><div class="stat-card__num">${fmtHours(totalMs)}</div><div class="stat-card__label">累计观看</div></div>
-      <div class="stat-card"><div class="stat-card__num">${days}</div><div class="stat-card__label">观看天数</div></div>
-      <div class="stat-card"><div class="stat-card__num">${works.size}</div><div class="stat-card__label">观看作品</div></div>
-      <div class="stat-card"><div class="stat-card__num">${yearEvents.length}</div><div class="stat-card__label">观看次数</div></div>
+      <div class="stat-card"><div class="stat-card__num">${fmtHours(sum.totalMs)}</div><div class="stat-card__label">累计观看</div></div>
+      <div class="stat-card"><div class="stat-card__num">${sum.activeDays}</div><div class="stat-card__label">观看天数</div></div>
+      <div class="stat-card"><div class="stat-card__num">${sum.workCount}</div><div class="stat-card__label">观看作品</div></div>
+      <div class="stat-card"><div class="stat-card__num">${yearEvents.filter((e) => !e.incognito && e.activeMs > 0 && e.memberId === memberId && new Date(e.startedAtMs + (e.utcOffsetMinutes ?? 480) * 60000).getUTCFullYear() === year).length}</div><div class="stat-card__label">观看次数</div></div>
     </div>
+    <div class="follow-section-title">观看分布<small>${sum.activeDays} 天 · 颜色深浅表示当天时长</small></div>
+    ${heat || '<div class="follow-hint">还没有观看数据，播放后会自动记录</div>'}
     <div class="follow-section-title">最常观看<small>Top 10</small></div>
-    ${top.length ? `<div class="rank-list">${top.map((w, i) => `
+    ${sum.works.length ? `<div class="rank-list">${sum.works.slice(0, 10).map((w, i) => `
       <div class="rank-row"><span class="rank-row__no">${i + 1}</span>
-        <span class="rank-row__title">${esc(w.title || w.id)}</span>
-        <span class="rank-row__ms">${fmtHours(w.ms)}</span></div>`).join('')}</div>`
+        <span class="rank-row__title">${esc(w.workTitle || w.workId)}</span>
+        <span class="rank-row__ms">${fmtHours(w.activeMs)}</span></div>`).join('')}</div>`
       : `<div class="follow-hint">还没有观看数据，播放后会自动记录</div>`}
   </div>`;
 }
@@ -359,9 +409,29 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
     el.addEventListener('click', () => {
       const id = el.dataset.followPlay ?? '';
       const title = el.closest('.follow-card')?.querySelector('.follow-card__title')?.textContent ?? id;
+      const epKey = el.dataset.playEp ?? '';
+      const extra = epKey
+        ? { episodeKey: epKey, episodeIndex: Number(el.dataset.playIdx ?? -1), startSec: Number(el.dataset.playStart ?? 0) }
+        : undefined;
       // 对齐上游：进详情前先清「有更新」标记（markFavoriteSeen），再打开。
-      if (h.onOpenFavorite) h.onOpenFavorite(id, title); else h.onPlay(id, title);
+      if (extra) h.onPlay(id, title, extra);
+      else if (h.onOpenFavorite) h.onOpenFavorite(id, title);
+      else h.onPlay(id, title);
     }));
+  root.querySelectorAll<HTMLElement>('[data-set-status]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const id = el.dataset.setStatus ?? '';
+      const st = el.closest('.follow-card')?.querySelector('.follow-card__status')?.textContent ?? '';
+      const cur: FollowStatus = st === '已看完' ? 'completed' : st === '在看' ? 'watching' : 'wantToWatch';
+      const next: FollowStatus = cur === 'wantToWatch' ? 'watching' : cur === 'watching' ? 'completed' : 'wantToWatch';
+      h.onSetStatus?.(id, next);
+    }));
+  root.querySelectorAll<HTMLElement>('[data-toggle-ended]').forEach((el) =>
+    el.addEventListener('click', () => h.onToggleEnded?.(el.dataset.toggleEnded ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-cal-week]').forEach((el) =>
+    el.addEventListener('click', () => h.onCalWeek?.(Number(el.dataset.calWeek ?? 0))));
+  root.querySelectorAll<HTMLElement>('[data-stats-year]').forEach((el) =>
+    el.addEventListener('click', () => h.onStatsYear?.(Number(el.dataset.statsYear ?? 0))));
   root.querySelector<HTMLElement>('[data-fav-check]')?.addEventListener('click', () => h.onCheckUpdates?.());
   root.querySelectorAll<HTMLElement>('[data-edit-fav]').forEach((el) =>
     el.addEventListener('click', () => {

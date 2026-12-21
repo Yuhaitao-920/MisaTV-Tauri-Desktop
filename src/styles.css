@@ -1725,6 +1725,12 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .follow-card__body { flex: 1; min-width: 0; }
 .follow-card__title { font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .follow-card__meta { font-size: 11px; color: var(--text-faint); margin: 3px 0 8px; }
+.follow-card__status { position: absolute; bottom: 4px; right: 4px; font-size: 9px; font-weight: 700; padding: 1px 5px; border-radius: 5px; background: rgb(0 0 0 / 60%); color: #fff; }
+.follow-card__status--completed { background: #2e7d32; }
+.follow-card__status--watching { background: var(--accent); color: var(--accent-contrast, #fff); }
+.follow-card__status--wantToWatch { background: #6b7280; }
+.follow-card__continue { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--accent); font-weight: 600; margin: 0 0 7px; }
+.follow-card__continue svg { width: 12px; height: 12px; }
 .follow-card__eps { display: flex; flex-wrap: wrap; gap: 5px; max-height: 76px; overflow-y: auto; }
 .ep-chip { padding: 3px 8px; font-size: 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text-soft); cursor: pointer; }
 .ep-chip.is-watched { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
@@ -1739,8 +1745,13 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .cal-day.is-today { border-color: var(--accent); background: var(--accent-soft); }
 .cal-day__date { font-size: 12px; font-weight: 700; }
 .cal-day__wd { font-size: 10px; color: var(--text-faint); }
-.cal-day__dots { display: flex; gap: 2px; justify-content: center; margin-top: 5px; min-height: 5px; }
-.cal-day__dots i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+.cal-day__dots { display: flex; gap: 2px; justify-content: center; margin-top: 5px; min-height: 5px; flex-wrap: wrap; }
+.cal-day__dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.cal-day__dots i.is-update { background: #e5484d; }
+.cal-day__ms { font-size: 9px; color: var(--accent); margin-top: 3px; min-height: 11px; }
+.cal-nav { display: inline-flex; gap: 4px; margin-left: 8px; }
+.cal-nav .follow-btn { padding: 3px 8px; }
+.cal-week-summary { font-size: 11px; color: var(--text-faint); margin: 10px 0 4px; }
 .reminder-list, .block-list, .bookmark-list, .rank-list { display: flex; flex-direction: column; gap: 6px; }
 .reminder-row, .block-row, .bookmark-row, .rank-row { display: flex; align-items: center; gap: 10px; background: var(--surface-1); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .reminder-row__title, .bookmark-row__title, .rank-row__title, .block-row span:first-child { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1767,6 +1778,11 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .stat-card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 12px; padding: 14px 6px; text-align: center; }
 .stat-card__num { font-size: 20px; font-weight: 800; color: var(--accent); }
 .stat-card__label { font-size: 10px; color: var(--text-faint); margin-top: 4px; }
+.stat-heat { display: flex; flex-wrap: wrap; gap: 3px; padding: 10px; background: var(--surface-1); border: 1px solid var(--line); border-radius: 12px; }
+.stat-heat__cell { width: 11px; height: 11px; border-radius: 2px; background: var(--surface-2); }
+.stat-heat__cell.l1 { background: var(--accent-soft); }
+.stat-heat__cell.l2 { background: var(--accent); opacity: 0.6; }
+.stat-heat__cell.l3 { background: var(--accent); }
 .rank-row__no { width: 22px; font-weight: 700; color: var(--accent); }
 .rank-row__ms { font-size: 11px; color: var(--text-faint); }
 

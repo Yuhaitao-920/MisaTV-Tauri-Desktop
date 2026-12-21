@@ -75,6 +75,9 @@ pub struct AppState {
     /// 追剧中心：更新提醒开关 workId -> bool。
     #[serde(default)]
     pub follow_reminders: std::collections::HashMap<String, bool>,
+    /// 追剧中心：状态 workId -> wantToWatch|watching|completed；`workId:ended` -> "1" 表示已完结（对齐上游 FollowStatus/FollowWork.ended）。
+    #[serde(default)]
+    pub follow_status: std::collections::HashMap<String, String>,
     /// 线路偏好：按成员隔离，画质偏好/屏蔽源/屏蔽线路（对齐上游 SourceQualityPrefs）。
     #[serde(default)]
     pub source_quality: SourceQualityPrefs,
@@ -1063,6 +1066,7 @@ impl Default for AppState {
             follow_watched: std::collections::HashMap::new(),
             follow_groups: std::collections::HashMap::new(),
             follow_reminders: std::collections::HashMap::new(),
+            follow_status: std::collections::HashMap::new(),
             source_quality: SourceQualityPrefs::default(),
             viewing_events: Vec::new(),
             bookmarks: Vec::new(),

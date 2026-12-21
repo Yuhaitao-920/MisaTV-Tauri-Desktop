@@ -349,6 +349,8 @@ export interface AppState {
   followWatched?: Record<string, boolean>;
   followGroups?: Record<string, string>;
   followReminders?: Record<string, boolean>;
+  /** 追剧状态 workId -> wantToWatch|watching|completed；workId:ended -> '1' 表示已完结（对齐上游 FollowStatus/FollowWork.ended）。 */
+  followStatus?: Record<string, string>;
   sourceQuality?: SourceQualityPrefs;
   viewingEvents?: ViewingEvent[];
   bookmarks?: Bookmark[];
