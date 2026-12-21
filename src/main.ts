@@ -70,7 +70,7 @@ import {
   type VodCategory,
   type VodList,
 } from './api';
-import { checkUpdate } from './update';
+import { checkUpdate, checkUpdateOnStartup } from './update';
 import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
@@ -960,6 +960,28 @@ function renderAboutDialog(version = APP_VERSION) {
   });
 }
 
+/**
+ * 启动自动检查更新（对齐上游 UpdateGate）：非模态横幅提示，不打断首屏。
+ * 点「查看详情」打开完整的关于/更新对话框，可关闭；本次启动只提示一次。
+ */
+function showUpdateBanner(release: import('./update').AppRelease) {
+  if (document.getElementById('startup-update-banner')) return;
+  const banner = document.createElement('div');
+  banner.id = 'startup-update-banner';
+  banner.className = 'startup-update-banner';
+  banner.innerHTML = `
+    <span class="startup-update-banner__icon">↑</span>
+    <span class="startup-update-banner__text">发现新版本 <b>${escapeHtml(release.tag)}</b>，点击查看详情</span>
+    <button class="startup-update-banner__open">查看详情</button>
+    <button class="startup-update-banner__close" aria-label="关闭">×</button>`;
+  document.body.appendChild(banner);
+  banner.querySelector('.startup-update-banner__open')?.addEventListener('click', () => {
+    banner.remove();
+    renderAboutDialog();
+  });
+  banner.querySelector('.startup-update-banner__close')?.addEventListener('click', () => banner.remove());
+}
+
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
@@ -1682,7 +1704,7 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       bindMediaLibrary(host, {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
-        onPlay: (url, title) => { void enterPlayer(title, url); },
+        onPlay: (url, title, headers) => { void enterPlayer(title, url, true, headers); },
       });
       break;
     case 'downloads':
@@ -2602,24 +2624,24 @@ function isDirectUrl(url: string): boolean {
 /** 同一 url 的 enterPlayer 正在执行时不重复进入，避免两个 chunk 会话互相关闭。 */
 const enteringPlayer = new Set<string>();
 
-async function enterPlayer(title: string, url: string, allowLogin = true) {
+async function enterPlayer(title: string, url: string, allowLogin = true, extraHeaders?: Record<string, string>) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
   try {
-    await doEnterPlayer(title, url, allowLogin);
+    await doEnterPlayer(title, url, allowLogin, extraHeaders);
   } finally {
     enteringPlayer.delete(url);
   }
 }
 
-async function doEnterPlayer(title: string, url: string, allowLogin = true) {
+async function doEnterPlayer(title: string, url: string, allowLogin = true, extraHeaders?: Record<string, string>) {
   currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
   currentTitle = title;
   currentPlaySourceUrl = url;
   // 不要把选集里的原始 ID（例如夸克分享 token）当成播放地址。
   // 只有经过蜘蛛/解析确认的可播放 URL 才允许进入播放器。
   currentPlayUrl = '';
-  currentPlayHeaders = {};
+  currentPlayHeaders = { ...(extraHeaders ?? {}) };
   if (!currentEpisodes.length) currentEpisodes = [];
 
   const key = siteKeyOf(currentVod?.source);
@@ -2658,7 +2680,8 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true) {
     return;
   }
   currentPlayUrl = play.url;
-  currentPlayHeaders = play.headers;
+  // 外部传入的请求头（如媒体服务器 resolveEpisode 的 Authorization）优先保留。
+  currentPlayHeaders = { ...play.headers, ...(extraHeaders ?? {}) };
 
   const vip = !!store.state?.flags?.some((f) => f === flag);
   if (play.url && (play.parse !== 0 || vip)) {
@@ -3084,6 +3107,15 @@ void bindRuntimeDownloadProgress();
 void bindVideoDownloadProgress();
 void bindTvAssistActions();
 void bindSyncplayState();
+
+// 启动自动检查更新（对齐上游 UpdateGate）：默认开，延迟 3 秒不抢首屏带宽；
+// 关闭后仅影响自动检查，「关于」里仍可手动检查。失败静默，不打扰用户。
+void checkUpdateOnStartup(
+  APP_VERSION,
+  store.state?.settings?.checkUpdatesOnStartup ?? true,
+).then(({ release, hasUpdate }) => {
+  if (hasUpdate && release) showUpdateBanner(release);
+}).catch(() => { /* 网络失败静默 */ });
 
 /* ============================================================
  * 手机协助动作桥（对齐上游 tv_assist_action_router / phone 提交动作）

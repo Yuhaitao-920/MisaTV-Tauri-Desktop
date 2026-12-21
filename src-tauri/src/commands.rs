@@ -1777,6 +1777,25 @@ pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
     )
 }
 
+/// 媒体服务器账号密码登录（对齐上游 signIn）：成功后返回带 token/userId 的配置。
+#[tauri::command]
+pub async fn media_server_sign_in(
+    server: MediaServer,
+    username: String,
+    password: String,
+) -> Result<MediaServer, String> {
+    services::media_server::sign_in(&server, &username, &password).await
+}
+
+/// 按集解析真实播放源（对齐上游 resolveEpisode）：PlaybackInfo → 直链 + Authorization 头。
+#[tauri::command]
+pub async fn media_server_resolve_episode(
+    server: MediaServer,
+    entry_url: String,
+) -> Result<services::media_server::ResolvedPlayback, String> {
+    services::media_server::resolve_episode(&server, &entry_url).await
+}
+
 // ---------- 自绘标题栏窗口控制（对齐上游桌面端无边框窗口） ----------
 #[tauri::command]
 pub fn window_minimize(window: tauri::Window) {

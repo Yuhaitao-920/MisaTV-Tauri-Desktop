@@ -221,6 +221,9 @@ pub struct MediaServer {
     pub api_key: String,
     #[serde(default)]
     pub user_id: String,
+    /// 账号密码登录后的用户名（对齐上游 MediaServer.userName）。
+    #[serde(default)]
+    pub user_name: String,
 }
 
 /// 一条下载记录。
@@ -513,6 +516,10 @@ pub struct AppSettings {
     /// 优先级：命中的接口规则 > 订阅自带 ua > 全局默认 UA > 内置表/自动探测。
     #[serde(default)]
     pub live_ua_policy: LiveUaPolicy,
+    /// 启动时自动检查更新（对齐上游 PlayerSettings.checkUpdatesOnStartup）：
+    /// 默认开；关闭后仍可在「关于」里手动检查。
+    #[serde(default = "default_true")]
+    pub check_updates_on_startup: bool,
 }
 
 /// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
@@ -734,6 +741,7 @@ impl Default for AppSettings {
             double_tap_playback: false,
             immersive_font_scale: 1.0,
             live_ua_policy: LiveUaPolicy::default(),
+            check_updates_on_startup: true,
         }
     }
 }

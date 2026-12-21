@@ -163,3 +163,18 @@ export async function checkUpdate(localVersion: string): Promise<{ current: stri
     hasUpdate: !!release && isNewer(release.version, current),
   };
 }
+
+/**
+ * 启动自动检查（对齐上游 UpdateGate）：延迟若干毫秒让首屏与封面请求先跑，
+ * 不抢带宽、不盖住启动动画。仅当 enabled 时检查，返回是否有新版本。
+ */
+export async function checkUpdateOnStartup(
+  localVersion: string,
+  enabled: boolean,
+  delayMs = 3000,
+): Promise<{ release: AppRelease | null; hasUpdate: boolean }> {
+  if (!enabled) return { release: null, hasUpdate: false };
+  await new Promise<void>((r) => setTimeout(r, delayMs));
+  const { release, hasUpdate } = await checkUpdate(localVersion);
+  return { release, hasUpdate };
+}

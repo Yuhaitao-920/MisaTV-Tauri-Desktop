@@ -183,6 +183,8 @@ export interface AppSettings {
   immersiveFontScale?: number;
   /** 自定义直播 UA 策略（对齐上游 LiveUaPolicy）：默认 UA + 按接口的例外规则。 */
   liveUaPolicy?: LiveUaPolicy;
+  /** 启动时自动检查更新（对齐上游 checkUpdatesOnStartup，默认开；关闭后仍可手动检查）。 */
+  checkUpdatesOnStartup?: boolean;
 }
 
 /** 一条「接口 → UA」规则（对齐上游 LiveUaRule）。 */
@@ -435,6 +437,7 @@ export const defaultSettings: AppSettings = {
   doubleTapPlayback: false,
   immersiveFontScale: 1,
   liveUaPolicy: { defaultUa: '', rules: [] },
+  checkUpdatesOnStartup: true,
 };
 
 const fallback: AppState = {
@@ -664,18 +667,33 @@ function tryDecode(text: string): unknown {
   }
 }
 
-/** 兼容 TVBox 常见写法：`http://host/a.m3u8@User-Agent=xx@Referer=yy`。 */
+/**
+ * 兼容 TVBox 常见写法：`http://host/a.m3u8@User-Agent=xx@Referer=yy`。
+ * 对齐上游 text_utils.dart：后缀只按受支持的请求头名称拆分，且只在 URL 的
+ * authority 之后匹配——普通查询参数里的 `@token=`、`user:pass@host`、
+ * 域名中间的 `@` 都必须原样保留，不能被误当请求头截断。
+ */
+const INLINE_HEADER_RE = /@(referer|referrer|user-agent|ua|cookie)=/gi;
+function inlineHeaderMatches(s: string): RegExpExecArray[] {
+  const authority = /^https?:\/\/[^/?#]+/i.exec(s);
+  if (!authority) return [];
+  const out: RegExpExecArray[] = [];
+  INLINE_HEADER_RE.lastIndex = authority[0].length;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_HEADER_RE.exec(s)) !== null) out.push(m);
+  return out;
+}
 function splitUrlHeaders(raw: string): { url: string; headers: Record<string, string> } {
   const s = raw.trim();
   const headers: Record<string, string> = {};
-  const match = /@([A-Za-z0-9-]+)=/.exec(s);
-  if (!match || match.index === 0) return { url: s, headers };
-  const url = s.slice(0, match.index);
-  if (!/^https?:\/\//i.test(url)) return { url: s, headers };
-  const rest = s.slice(match.index + 1);
-  for (const kv of rest.matchAll(/([A-Za-z0-9-]+)=([^@]*)/g)) {
+  const matches = inlineHeaderMatches(s);
+  if (!matches.length) return { url: s, headers };
+  const url = s.slice(0, matches[0].index);
+  for (let i = 0; i < matches.length; i++) {
+    const kv = matches[i];
     const key = kv[1].toLowerCase();
-    const value = kv[2].trim();
+    const end = i + 1 === matches.length ? s.length : matches[i + 1].index;
+    const value = s.slice(kv.index + kv[0].length, end).trim();
     if (!value) continue;
     if (key === 'referer' || key === 'referrer') headers['Referer'] ??= value;
     else if (key === 'user-agent' || key === 'ua') headers['User-Agent'] ??= value;
@@ -1736,6 +1754,8 @@ export async function syncPosition(id: string): Promise<number | null> { return 
 // ---------- 二级页面：媒体库 / 下载 / 同步 ----------
 export interface MediaServer {
   id: string; kind: string; name: string; baseUrl: string; apiKey?: string; userId?: string;
+  /** 账号密码登录后的用户名（对齐上游 MediaServer.userName）。 */
+  userName?: string;
 }
 export interface MediaServerInfo { name: string; version: string; }
 export interface MediaLibrary { id: string; name: string; }
@@ -1784,6 +1804,19 @@ export async function mediaImageUrl(server: MediaServer, itemId: string): Promis
 }
 export async function mediaStreamUrl(server: MediaServer, itemId: string): Promise<string> {
   return invoke<string>('media_server_stream_url', { server, itemId });
+}
+/** 媒体服务器账号密码登录（对齐上游 signIn）：返回带 token/userId 的配置。 */
+export async function mediaSignIn(server: MediaServer, username: string, password: string): Promise<MediaServer> {
+  return invoke<MediaServer>('media_server_sign_in', { server, username, password });
+}
+/** 播放解析结果：源地址 + 请求头（对齐上游 PlayResult）。 */
+export interface ResolvedPlayback {
+  url: string;
+  headers: Record<string, string>;
+}
+/** 按集解析真实播放源（对齐上游 resolveEpisode）：PlaybackInfo → 直链 + Authorization 头。 */
+export async function mediaResolveEpisode(server: MediaServer, entryUrl: string): Promise<ResolvedPlayback> {
+  return invoke<ResolvedPlayback>('media_server_resolve_episode', { server, entryUrl });
 }
 export async function saveWebdav(account: WebDavAccount): Promise<void> {
   return invoke<void>('save_webdav', { account });

@@ -14,6 +14,7 @@ import {
   webdavList,
   type WebDavEntry,
   mediaTest, mediaLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
+  mediaSignIn, mediaResolveEpisode,
   type MediaServer, type MediaLibrary, type MediaItem,
   type AppState, type Programme,
   syncList, syncCreate, syncJoin, syncCommand, epgFetch,
@@ -238,7 +239,7 @@ function renderLocalMedia(state: AppState | null): string {
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -260,10 +261,18 @@ export function bindMediaLibrary(
       </div>
       <input id="ms-name" class="dialog-input" placeholder="名称（可留空）" />
       <input id="ms-url" class="dialog-input" placeholder="服务器地址，如 http://192.168.1.10:8096" style="margin-top:8px" />
-      <input id="ms-key" class="dialog-input" placeholder="API Key" style="margin-top:8px" />
+      <input id="ms-key" class="dialog-input" placeholder="API Key（或用下方账号登录）" style="margin-top:8px" />
       <input id="ms-user" class="dialog-input" placeholder="用户 ID（可选）" style="margin-top:8px" />
-      <div id="ms-test" class="set-hint" style="min-height:18px"></div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--divider,rgba(127,127,127,.2))">
+        <div class="set-hint" style="margin-bottom:6px">账号密码登录（对齐上游 signIn，需 HTTPS 或本机地址）</div>
+        <div style="display:flex;gap:8px">
+          <input id="ms-username" class="dialog-input" placeholder="用户名" style="flex:1" />
+          <input id="ms-password" class="dialog-input" placeholder="密码" type="password" style="flex:1" />
+        </div>
+      </div>
+      <div id="ms-test" class="set-hint" style="min-height:18px;margin-top:8px"></div>
       <div class="dialog__actions">
+        <button class="btn-ghost" data-login>账号登录</button>
         <button class="btn-ghost" data-test>测试连接</button>
         <button class="btn-ghost" data-close>取消</button>
         <button class="btn-primary" data-save>保存</button>
@@ -285,6 +294,22 @@ export function bindMediaLibrary(
       baseUrl: (el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim(),
       apiKey: (el.querySelector<HTMLInputElement>('#ms-key')?.value ?? '').trim(),
       userId: (el.querySelector<HTMLInputElement>('#ms-user')?.value ?? '').trim(),
+      userName: (el.querySelector<HTMLInputElement>('#ms-username')?.value ?? '').trim(),
+    });
+    el.querySelector('[data-login]')?.addEventListener('click', async () => {
+      const t = el.querySelector<HTMLElement>('#ms-test')!;
+      const username = (el.querySelector<HTMLInputElement>('#ms-username')?.value ?? '').trim();
+      const password = (el.querySelector<HTMLInputElement>('#ms-password')?.value ?? '').trim();
+      if (!draft().baseUrl) { t.textContent = '请先填写服务器地址'; return; }
+      if (!username || !password) { t.textContent = '请填写用户名和密码'; return; }
+      t.textContent = '正在登录…';
+      try {
+        const logged = await mediaSignIn(draft(), username, password);
+        (el.querySelector<HTMLInputElement>('#ms-key')!).value = logged.apiKey ?? '';
+        (el.querySelector<HTMLInputElement>('#ms-user')!).value = logged.userId ?? '';
+        (el.querySelector<HTMLInputElement>('#ms-username')!).value = logged.userName ?? username;
+        t.textContent = `登录成功：${logged.userName || username}`;
+      } catch (e) { t.textContent = `登录失败：${String(e)}`; }
     });
     el.querySelector('[data-test]')?.addEventListener('click', async () => {
       const t = el.querySelector<HTMLElement>('#ms-test')!;
@@ -364,10 +389,22 @@ function openMediaBrowser(
   body: HTMLElement,
   server: MediaServer,
   libs: MediaLibrary[],
-  handlers: { onPlay: (url: string, title: string) => void },
+  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>) => void },
 ) {
   let libraryId = libs[0]?.id ?? '';
   let search = '';
+
+  // 对齐上游 resolveEpisode：点播时先请求 PlaybackInfo 拿直链 + Authorization 头，
+  // 失败则回退旧的 streamUrl（原画直通）。
+  async function playItem(id: string, name: string) {
+    let url = await mediaStreamUrl(server, id);
+    let headers: Record<string, string> | undefined;
+    try {
+      const resolved = await mediaResolveEpisode(server, url);
+      if (resolved?.url) { url = resolved.url; headers = resolved.headers; }
+    } catch { /* 回退 streamUrl */ }
+    handlers.onPlay(url, name, headers);
+  }
 
   async function showItems(parentId: string, term = '') {
     body.innerHTML = '<div class="sub-loading">正在读取媒体项…</div>';
@@ -421,14 +458,12 @@ function openMediaBrowser(
             bindSubBack(body, () => void showItems(libraryId, search));
             body.querySelectorAll<HTMLElement>('[data-ep-id]').forEach((b) =>
               b.addEventListener('click', async () => {
-                const url = await mediaStreamUrl(server, b.dataset.epId ?? '');
-                handlers.onPlay(url, b.dataset.epName ?? name);
+                await playItem(b.dataset.epId ?? '', b.dataset.epName ?? name);
               }),
             );
           } catch (e) { body.innerHTML = subEmpty(icons.cloud, '读取剧集失败', String(e)); }
         } else {
-          const url = await mediaStreamUrl(server, id);
-          handlers.onPlay(url, name);
+          await playItem(id, name);
         }
       }),
     );

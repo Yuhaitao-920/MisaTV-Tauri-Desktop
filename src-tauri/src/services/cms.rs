@@ -169,15 +169,48 @@ pub fn parse_flags(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 对齐上游 CmsSource._buildUri：只更新 CMS 自己的查询参数，其他参数（可能是
+/// 签名、token 或重复 key）原样保留，绝不把整个查询串拆成 Map 后重新编码。
+/// 否则带签名的地址（如 `?sign=a%2Bb&k=1&k=2`）会被重编码/丢弃而鉴权失败。
 fn build_url(api: &str, params: &[(String, String)]) -> Result<String, String> {
+    fn enc(value: &str) -> String {
+        percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+    }
     let mut url = reqwest::Url::parse(api).map_err(|e| format!("站点地址无效: {e}"))?;
-    {
-        let mut query = url.query_pairs_mut();
-        for (k, v) in params {
-            query.append_pair(k, v);
+    let original_query = url.query().unwrap_or("").to_string();
+    let fragment = url.fragment().map(|f| f.to_string());
+    url.set_query(None);
+    url.set_fragment(None);
+
+    let mut pending: Vec<(String, String)> = params.to_vec();
+    let mut parts: Vec<String> = Vec::new();
+    for part in original_query.split('&').filter(|p| !p.is_empty()) {
+        let key_raw = part.split('=').next().unwrap_or("");
+        let key = percent_encoding::percent_decode_str(key_raw)
+            .decode_utf8_lossy()
+            .to_string();
+        if let Some(pos) = pending.iter().position(|(k, _)| k == &key) {
+            let (_, value) = pending.remove(pos);
+            parts.push(format!("{}={}", enc(&key), enc(&value)));
+        } else {
+            // 原样保留，含签名与重复 key。
+            parts.push(part.to_string());
         }
     }
-    Ok(url.to_string())
+    for (key, value) in pending {
+        parts.push(format!("{}={}", enc(&key), enc(&value)));
+    }
+
+    let mut out = url.to_string();
+    if !parts.is_empty() {
+        out.push('?');
+        out.push_str(&parts.join("&"));
+    }
+    if let Some(frag) = fragment {
+        out.push('#');
+        out.push_str(&frag);
+    }
+    Ok(out)
 }
 
 async fn fetch_text(url: &str) -> Result<String, String> {
@@ -435,5 +468,27 @@ mod tests {
         assert_eq!(sites.len(), 1);
         assert_eq!(sites[0].api, "http://a.com/api.php", "多 API 应取第一个");
         assert!(sites[0].searchable);
+    }
+
+    #[test]
+    fn build_url_preserves_signature_and_duplicate_keys() {
+        // 对齐上游 CmsSource._buildUri：签名/重复参数原样保留，只更新 CMS 自己的 key。
+        let api = "http://api.test/?ac=list&token=a%2Bb%3D&k=1&k=2#frag";
+        let params = vec![
+            ("ac".to_string(), "search".to_string()),
+            ("wd".to_string(), "海贼 王".to_string()),
+        ];
+        let out = build_url(api, &params).expect("应构建成功");
+        assert!(out.contains("token=a%2Bb%3D"), "签名参数必须原样保留: {out}");
+        assert!(out.contains("k=1&k=2"), "重复 key 必须保留: {out}");
+        assert!(out.contains("ac=search"), "CMS 参数应被更新: {out}");
+        assert!(out.contains("wd=%E6%B5%B7%E8%B4%BC%20%E7%8E%8B") || out.contains("wd=%E6%B5%B7%E8%B4%BC+%E7%8E%8B"), "中文应编码: {out}");
+        assert!(out.ends_with("#frag"), "片段应保留: {out}");
+    }
+
+    #[test]
+    fn build_url_without_query_appends_params() {
+        let out = build_url("http://api.test/api.php", &[("ac".into(), "list".into())]).unwrap();
+        assert_eq!(out, "http://api.test/api.php?ac=list");
     }
 }

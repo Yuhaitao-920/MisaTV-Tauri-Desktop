@@ -155,6 +155,8 @@ pub fn run() {
             commands::media_server_episodes,
             commands::media_server_image_url,
             commands::media_server_stream_url,
+            commands::media_server_sign_in,
+            commands::media_server_resolve_episode,
             commands::export_logs,
             commands::export_report,
             commands::fetch_text,

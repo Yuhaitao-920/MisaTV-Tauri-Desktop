@@ -516,12 +516,24 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
 }
 
 /**
- * 对齐上游 drive_share_push.dart 的「推送播放」：粘贴 HTTP(S) 视频直链立即播放。
+ * 对齐上游 drive_share_push.dart 的「推送播放」（3f80da136）。
  * directPushUrl 口径与上游一致——排除空白/控制字符/反斜杠、非 http(s)、无 host、
- * 带 userinfo、网盘分享链接、疑似网页链接；网盘分享交给「网盘免登录直链」处理。
+ * 带 userinfo、网盘分享链接、疑似网页链接；保留原始签名查询串与无扩展名流地址。
  */
+function normalizeHostUrl(raw: string): string {
+  // 上游 url_utils.normalizeHostUrl：把中文域名/异常空白归一，签名查询串保持原样。
+  const s = raw.trim().replace(/^[\u200B\u2060]+|[\u200B\u2060]+$/g, '');
+  // 含空白/控制字符/反斜杠时不重建 URL：JS URL 会把空格编码成 %20，
+  // 反而绕过 directPushUrl 的空白校验，把整段分享文案误当成一条直链。
+  if (/[\s\x00-\x1F\\]/.test(s)) return s;
+  try {
+    const u = new URL(s);
+    return `${u.protocol}//${u.host}${u.pathname}${u.search}${u.hash}`;
+  } catch { return s; }
+}
+
 function directPushUrl(input: string): string | null {
-  const text = input.trim();
+  const text = normalizeHostUrl(input);
   if (/[\s\x00-\x1F\\]/.test(text)) return null;
   let uri: URL;
   try { uri = new URL(text); } catch { return null; }
@@ -542,9 +554,51 @@ function isLikelyVideoPage(text: string): boolean {
   return /(v\.qq\.com|iqiyi\.com|youku\.com|bilibili\.com|douyin\.com|kuaishou\.com|mgtv\.com|sohu\.com)/i.test(text);
 }
 
+/** 网盘服务商识别（分享文案里出现的关键字）。 */
+function providerOf(text: string): string | null {
+  if (/quark|夸克/i.test(text)) return 'quark';
+  if (/uc/i.test(text)) return 'uc';
+  if (/baidu|百度/i.test(text)) return 'baidu';
+  if (/115/i.test(text)) return '115';
+  if (/aliyun|阿里|天翼|189/i.test(text)) return 'aliyun';
+  return null;
+}
+
+/**
+ * 手输和剪贴板共用：从整段分享文案里提取唯一一条链接（签名参数原样保留），
+ * 多条链接拒绝（避免误播文案里的无关链接）。对齐上游 parsePushInput。
+ * 返回 { link, error }：error 非空表示需提示用户。
+ */
+export function parsePushInput(input: string): { link: string | null; error: string | null } {
+  const text = input.trim().replace(/^[\u200B\u2060]+|[\u200B\u2060]+$/g, '').trim();
+  if (!text) return { link: null, error: '请先输入或复制链接' };
+  const direct = directPushUrl(text);
+  if (direct) return { link: direct, error: null };
+
+  const links = Array.from(
+    text.matchAll(/https?:\/\/[^\s<>"'“”【】]+/gi),
+  ).slice(0, 2).map((m) => m[0]);
+  if (links.length > 1) return { link: null, error: '检测到多个链接，请只保留一条视频直链或网盘分享链接' };
+  if (!links.length) {
+    // 兼容无协议分享、已有的网盘描述符。
+    return providerOf(text)
+      ? { link: text, error: null }
+      : { link: null, error: '请提供一条 HTTP(S) 视频直链或支持的网盘分享链接' };
+  }
+  const raw = links[0].replace(/[。；，！、]+$/, '');
+  const normalized = normalizeHostUrl(raw);
+  try {
+    const uri = new URL(normalized);
+    if (!uri.hostname || uri.username || uri.password) return { link: null, error: '链接地址无效（不能带账号信息）' };
+  } catch { return { link: null, error: '链接地址无效' }; }
+  if (looksLikeShareLink(raw) || providerOf(text)) return { link: raw, error: null };
+  if (isLikelyVideoPage(raw)) return { link: null, error: '这是网页播放页，请使用「网盘免登录直链」或直接粘贴 m3u8/mp4 直链' };
+  return { link: raw, error: null };
+}
+
 export function pushPlayDialog(handlers: FeatureHandlers) {
   const el = dialog('推送播放', `
-    <p>粘贴 HTTP(S) 视频直链（m3u8 / mp4 / mkv 等）立即播放；网盘分享请用「网盘免登录直链」。</p>
+    <p>粘贴 HTTP(S) 视频直链（m3u8 / mp4 / mkv 等）或一段网盘分享文案，立即播放；网盘分享请用「网盘免登录直链」。</p>
     <input id="push-url" class="dialog-input" placeholder="https://example.com/video.m3u8" />
     <div id="push-msg" style="margin-top:10px;min-height:18px;color:var(--text-faint);font-size:12px"></div>
     <div class="dialog__actions">
@@ -557,12 +611,12 @@ export function pushPlayDialog(handlers: FeatureHandlers) {
   const input = el.querySelector<HTMLInputElement>('#push-url')!;
   const msg = el.querySelector<HTMLElement>('#push-msg')!;
   const play = () => {
-    const direct = directPushUrl(input.value);
-    if (!direct) {
-      msg.textContent = '请提供 HTTP(S) 视频直链，或到「网盘免登录直链」解析分享链接';
+    const { link, error } = parsePushInput(input.value);
+    if (error || !link) {
+      msg.textContent = error ?? '请提供 HTTP(S) 视频直链，或到「网盘免登录直链」解析分享链接';
       return;
     }
-    handlers.onOpenUrl?.(direct, '直链播放');
+    handlers.onOpenUrl?.(link, '直链播放');
     el.remove();
   };
   el.querySelector('#push-go')?.addEventListener('click', play);
@@ -570,11 +624,18 @@ export function pushPlayDialog(handlers: FeatureHandlers) {
     try {
       const text = await navigator.clipboard.readText();
       input.value = text.trim();
-      play();
+      const { link, error } = parsePushInput(text);
+      if (error || !link) {
+        msg.textContent = error ?? '剪贴板中没有可用链接';
+        return;
+      }
+      handlers.onOpenUrl?.(link, '直链播放');
+      el.remove();
     } catch {
       msg.textContent = '读取剪贴板失败，请手动粘贴后点「播放」';
     }
   });
+  input.addEventListener('input', () => { msg.textContent = ''; });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') play(); });
   input.focus();
 }

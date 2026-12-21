@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.64';
+export const APP_VERSION = 'v2.65';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -484,6 +484,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <div class="set-about__meta"><b>MisaTV</b><small>${handlers.appVersion ?? APP_VERSION} · Tauri 2 桌面版</small></div>
         </div>
         <div class="set-about__desc">基于 TVBox / CatVod 生态的本地优先客户端，不提供、不分发任何影视内容，所有源由用户自行配置。请遵守所在地法律法规，仅用于个人学习与研究。</div>
+        ${toggleRow('checkUpdatesOnStartup', '启动时自动检查更新', s.checkUpdatesOnStartup ?? true, '仅检查 MisaTV 新版本，关闭后仍可手动检查')}
         ${actionRow('about', '检查更新', `当前 ${handlers.appVersion ?? APP_VERSION} · 从 GitHub Releases 检查新版本`)}
         <div class="set-actions">
           <button class="btn-ghost" data-action="official-site">官方网站</button>
