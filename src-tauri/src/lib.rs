@@ -64,6 +64,7 @@ pub fn run() {
             app.manage(saved_state);
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
+            app.manage(services::lan_sync::LanState::default());
             // 源阶梯熔断状态：跨启动保留冷却记录（对齐上游 SourceCircuitBreaker 单独偏好）。
             app.manage(services::source_circuit::CircuitState::load(
                 dir.join("circuit_breaker.json"),
@@ -207,6 +208,26 @@ pub fn run() {
             commands::syncplay_publish,
             commands::syncplay_chat,
             commands::syncplay_request_list,
+            commands::local_media_scan,
+            commands::lan_start_server,
+            commands::lan_stop_server,
+            commands::lan_status,
+            commands::lan_addresses,
+            commands::lan_ping,
+            commands::lan_sync,
+            commands::lan_set_receive_enabled,
+            commands::lan_flow_start,
+            commands::lan_flow_stop,
+            commands::lan_flow_devices,
+            commands::lan_flow_push,
+            commands::lan_flow_progress,
+            commands::lan_flow_decision,
+            commands::xunlei_login,
+            commands::xunlei_send_sms,
+            commands::xunlei_login_sms,
+            commands::xunlei_login_refresh,
+            commands::xunlei_logout,
+            commands::xunlei_set_enabled,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

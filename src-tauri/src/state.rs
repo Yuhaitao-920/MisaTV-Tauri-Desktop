@@ -1,10 +1,16 @@
-use std::{fs, path::PathBuf, sync::Mutex};
+use std::{
+    fs,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use crate::models::AppState;
 
+/// 可克隆的状态仓库：局域网服务 / 流转服务需要在后台线程持有同一份状态。
+#[derive(Clone)]
 pub struct StateStore {
-    inner: Mutex<AppState>,
-    file: PathBuf,
+    inner: Arc<Mutex<AppState>>,
+    file: Arc<PathBuf>,
 }
 
 impl StateStore {
@@ -14,8 +20,8 @@ impl StateStore {
             .and_then(|s| serde_json::from_str::<AppState>(&s).ok())
             .unwrap_or_default();
         Self {
-            inner: Mutex::new(state),
-            file,
+            inner: Arc::new(Mutex::new(state)),
+            file: Arc::new(file),
         }
     }
 
@@ -47,7 +53,7 @@ impl StateStore {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        fs::write(&self.file, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
+        fs::write(&*self.file, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         *current = next.clone();
         Ok(next)

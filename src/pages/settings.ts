@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.68';
+export const APP_VERSION = 'v2.69';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -428,7 +428,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       `, false, `${s.aspectRatio ?? '适应（保持比例）'} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
       ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '只用 aria2', `
         ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
-        ${navRow('feature:netdisk-share', '迅雷云盘', '未登录；支持账号密码（含验证码）或刷新令牌')}
+        ${navRow('feature:xunlei-login', '迅雷云盘', '登录 / 管理令牌：账号密码（含短信验证）或 refresh_token，不保存密码')}
         ${toggleRow('magnetPreferThunder', '磁力优先使用迅雷云盘', s.magnetPreferThunder ?? false, '先提交到迅雷云盘离线下载，云端完成后播放；未登录、关闭或失败时自动回退 aria2')}
         ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
       `, false, `迅雷云盘：未登录 · 下载 0 个 · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}

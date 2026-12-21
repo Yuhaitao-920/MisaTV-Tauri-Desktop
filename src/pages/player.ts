@@ -25,6 +25,8 @@ export interface PlayerContext {
   /** 播放地址需要的请求头（部分站点鉴权必需） */
   headers?: Record<string, string>;
   onBack: () => void;
+  /** 设备流转：把当前播放地址推给同局域网的另一台 MisaTV（对齐上游 flow_client）。 */
+  onFlow?: () => void;
   onPlayNext?: (index: number) => void;
   /**
    * 卡死换源重取：重新走 resolve_play 拿一条全新的 chunk 会话再进播放器。
@@ -217,6 +219,7 @@ export function renderPlayer(ctx: PlayerContext): string {
         </div>
         <span class="player-top__actions">
           <button class="icon-btn" id="btn-pin" title="窗口置顶（仅本次播放生效）">${icons.pin}</button>
+          <button class="icon-btn" id="btn-flow" title="设备流转：推送到同局域网设备">${icons.devices}</button>
           <button class="icon-btn" id="btn-cast" title="画中画 / 小窗播放">${icons.cast}</button>
           <button class="icon-btn" id="btn-episodes" title="播放列表">${icons.list}</button>
           <button class="icon-btn" id="btn-win-min" title="最小化">${icons.minimize}</button>
@@ -924,6 +927,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       .catch(() => toast('小窗切换失败'));
   };
   root.querySelector('#btn-cast')?.addEventListener('click', togglePip);
+  root.querySelector('#btn-flow')?.addEventListener('click', (e) => { e.stopPropagation(); ctx.onFlow?.(); });
   // 顶栏窗口控制（对齐上游桌面播放器）
   root.querySelector('#btn-win-min')?.addEventListener('click', (e) => { e.stopPropagation(); void windowMinimize(); });
   root.querySelector('#btn-win-close')?.addEventListener('click', (e) => { e.stopPropagation(); void windowClose(); });

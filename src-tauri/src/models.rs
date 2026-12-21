@@ -104,6 +104,59 @@ pub struct AppState {
     /// 订阅地址变动后仍能命中。写入时排序，便于跨设备比对。
     #[serde(default)]
     pub live_favorites: Vec<String>,
+    /// 迅雷云盘登录态（对齐上游 XunleiAccount）：只存令牌与设备指纹，不存账号密码。
+    #[serde(default)]
+    pub xunlei_account: XunleiAccount,
+}
+
+/// 迅雷云盘登录态（对齐上游 `models/xunlei_account.dart`）。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct XunleiAccount {
+    #[serde(default)]
+    pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: String,
+    #[serde(default = "default_bearer")]
+    pub token_type: String,
+    #[serde(default)]
+    pub expires_at: i64,
+    #[serde(default)]
+    pub user_id: String,
+    #[serde(default)]
+    pub nick_name: String,
+    #[serde(default)]
+    pub device_id: String,
+    #[serde(default)]
+    pub peer_id: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+impl Default for XunleiAccount {
+    fn default() -> Self {
+        Self {
+            access_token: String::new(),
+            refresh_token: String::new(),
+            token_type: "Bearer".into(),
+            expires_at: 0,
+            user_id: String::new(),
+            nick_name: String::new(),
+            device_id: String::new(),
+            peer_id: String::new(),
+            enabled: true,
+        }
+    }
+}
+
+impl XunleiAccount {
+    pub fn logged_in(&self) -> bool {
+        !self.refresh_token.trim().is_empty()
+    }
+}
+
+fn default_bearer() -> String {
+    "Bearer".into()
 }
 
 /// 片头片尾跳过记录（对齐上游 skip_segments.dart 的 SkipRecord）。
@@ -259,6 +312,9 @@ pub struct DownloadRecord {
 pub struct SyncSettings {
     #[serde(default)]
     pub device_name: String,
+    /// 局域网设备发现用的稳定 ID（对齐上游 SyncSettings.deviceId），重启后保持不变。
+    #[serde(default)]
+    pub device_id: String,
     #[serde(default)]
     pub lan_token: String,
     #[serde(default)]
@@ -274,6 +330,7 @@ impl Default for SyncSettings {
     fn default() -> Self {
         Self {
             device_name: String::new(),
+            device_id: String::new(),
             lan_token: String::new(),
             remote_path: "/MisaTV/sync.json".into(),
             last_sync_at: 0,
@@ -1015,6 +1072,7 @@ impl Default for AppState {
             window_size: None,
             skip_segments: std::collections::HashMap::new(),
             live_favorites: Vec::new(),
+            xunlei_account: XunleiAccount::default(),
         }
     }
 }

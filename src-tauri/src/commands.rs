@@ -2669,6 +2669,188 @@ pub fn update_history_progress(
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?).map(|_| ())
 }
 
+
+// ---------- 本地媒体库（对齐上游 LocalMediaService.scan） ----------
+
+#[tauri::command]
+pub fn local_media_scan(
+    store: State<'_, StateStore>,
+    limit: Option<usize>,
+) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
+    let dirs = store.snapshot().local_media_dirs.clone();
+    Ok(services::local_media::scan(dirs, limit.unwrap_or(800).clamp(1, 5000)))
+}
+
+// ---------- 局域网同步 / 设备流转（对齐上游 services/lan/*） ----------
+
+#[tauri::command]
+pub fn lan_start_server(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    lan: State<'_, services::lan_sync::LanState>,
+) -> Result<u16, String> {
+    services::lan_sync::start_server(app, (*store).clone(), &lan)
+}
+
+#[tauri::command]
+pub fn lan_stop_server(lan: State<'_, services::lan_sync::LanState>) -> Result<(), String> {
+    services::lan_sync::stop_server(&lan);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn lan_status(
+    lan: State<'_, services::lan_sync::LanState>,
+) -> Result<serde_json::Value, String> {
+    let (running, port) = match lan.inner.lock() {
+        Ok(g) => g
+            .as_ref()
+            .map(|rt| (!rt.stop.load(std::sync::atomic::Ordering::Relaxed), rt.port))
+            .unwrap_or((false, 0)),
+        Err(_) => (false, 0),
+    };
+    let devices = services::lan_sync::discovery_devices(&lan, false);
+    Ok(serde_json::json!({
+        "running": running,
+        "port": port,
+        "devices": devices,
+    }))
+}
+
+#[tauri::command]
+pub fn lan_addresses() -> Result<Vec<String>, String> {
+    Ok(services::lan_sync::lan_addresses())
+}
+
+#[tauri::command]
+pub async fn lan_ping(base_url: String) -> Result<services::lan_sync::LanPing, String> {
+    services::lan_sync::ping(base_url).await
+}
+
+#[tauri::command]
+pub async fn lan_sync(
+    store: State<'_, StateStore>,
+    base_url: String,
+    token: String,
+) -> Result<services::sync_bundle::SyncMergeReport, String> {
+    services::lan_sync::sync_via_lan((*store).clone(), base_url, token).await
+}
+
+#[tauri::command]
+pub fn lan_set_receive_enabled(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    lan: State<'_, services::lan_sync::LanState>,
+    enabled: bool,
+) -> Result<(), String> {
+    if enabled {
+        services::lan_sync::start_server(app, (*store).clone(), &lan)?;
+    } else {
+        services::lan_sync::stop_server(&lan);
+    }
+    let mut next = store.snapshot();
+    next.settings.flow_receive_enabled = enabled;
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn lan_flow_start(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    lan: State<'_, services::lan_sync::LanState>,
+) -> Result<Vec<services::lan_sync::LanDevice>, String> {
+    services::lan_sync::start_server(app.clone(), (*store).clone(), &lan)?;
+    services::lan_sync::start_discovery(app, (*store).clone(), &lan, true)?;
+    Ok(services::lan_sync::discovery_devices(&lan, true))
+}
+
+#[tauri::command]
+pub fn lan_flow_stop(
+    lan: State<'_, services::lan_sync::LanState>,
+) -> Result<Vec<services::lan_sync::LanDevice>, String> {
+    Ok(services::lan_sync::stop_discovery(&lan))
+}
+
+#[tauri::command]
+pub fn lan_flow_devices(
+    lan: State<'_, services::lan_sync::LanState>,
+) -> Result<Vec<services::lan_sync::LanDevice>, String> {
+    Ok(services::lan_sync::discovery_devices(&lan, false))
+}
+
+#[tauri::command]
+pub async fn lan_flow_push(
+    base_url: String,
+    payload: services::lan_sync::FlowPayload,
+) -> Result<services::lan_sync::FlowAck, String> {
+    services::lan_sync::flow_push(base_url, payload).await
+}
+
+#[tauri::command]
+pub async fn lan_flow_progress(
+    base_url: String,
+    progress: services::lan_sync::FlowProgress,
+) -> Result<(), String> {
+    services::lan_sync::flow_progress_push(base_url, progress).await
+}
+
+#[tauri::command]
+pub fn lan_flow_decision(id: String, accepted: bool) -> Result<bool, String> {
+    Ok(services::lan_sync::flow_decision(id, accepted))
+}
+
+// ---------- 迅雷云盘登录（对齐上游 XunleiCloudService） ----------
+
+#[tauri::command]
+pub async fn xunlei_login(
+    store: State<'_, StateStore>,
+    username: String,
+    password: String,
+) -> Result<services::xunlei::LoginStep, String> {
+    services::xunlei::login_password((*store).clone(), username, password).await
+}
+
+#[tauri::command]
+pub async fn xunlei_send_sms(
+    store: State<'_, StateStore>,
+    mobile: String,
+) -> Result<services::xunlei::LoginStep, String> {
+    services::xunlei::send_sms((*store).clone(), mobile).await
+}
+
+#[tauri::command]
+pub async fn xunlei_login_sms(
+    store: State<'_, StateStore>,
+    mobile: String,
+    code: String,
+    credit_key: String,
+    sms_token: String,
+) -> Result<crate::models::XunleiAccount, String> {
+    services::xunlei::login_sms((*store).clone(), mobile, code, credit_key, sms_token).await
+}
+
+#[tauri::command]
+pub async fn xunlei_login_refresh(
+    store: State<'_, StateStore>,
+    refresh_token: String,
+) -> Result<crate::models::XunleiAccount, String> {
+    services::xunlei::login_refresh((*store).clone(), refresh_token).await
+}
+
+#[tauri::command]
+pub fn xunlei_logout(store: State<'_, StateStore>) -> Result<crate::models::XunleiAccount, String> {
+    Ok(services::xunlei::logout(&store))
+}
+
+#[tauri::command]
+pub fn xunlei_set_enabled(
+    store: State<'_, StateStore>,
+    enabled: bool,
+) -> Result<crate::models::XunleiAccount, String> {
+    Ok(services::xunlei::set_enabled(&store, enabled))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

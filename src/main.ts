@@ -31,6 +31,26 @@ import {
   resolveLiveUrl,
   resolveLiveUa,
   saveSkipSegment,
+  updateHistoryProgress,
+  localMediaScan,
+  lanFlowStart,
+  lanFlowStop,
+  lanFlowDevices,
+  lanFlowPush,
+  lanFlowProgress,
+  lanFlowDecision,
+  lanSetReceiveEnabled,
+  lanStatus,
+  xunleiLogin,
+  xunleiSendSms,
+  xunleiLoginSms,
+  xunleiLoginRefresh,
+  xunleiLogout,
+  xunleiSetEnabled,
+  type LanDevice,
+  type LanFlowPayload,
+  type LanFlowProgress,
+  type XunleiAccount,
   driveHint,
   hasDriveAccount,
   promptDriveLogin,
@@ -1747,6 +1767,7 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
         onPlay: (url, title, headers) => { void enterPlayer(title, url, true, headers); },
+        onPlayLocal: (path, title) => { void enterLocalPlayer(path, title); },
       });
       break;
     case 'downloads':
@@ -1782,6 +1803,281 @@ function imShell(html: string, kind: 'search' | 'live' | 'library' | 'feature' |
 }
 
 /** 设置页功能入口 → 打开对应功能弹窗（网盘 / WebDAV / BT / 蜘蛛 / 一起看等）。 */
+
+/** 设备流转：构造当前播放载荷（只传地址与必要元数据，不传订阅/Cookie）。 */
+async function buildFlowPayload(): Promise<LanFlowPayload | null> {
+  const url = currentPlaySourceUrl || currentPlayUrl;
+  if (!url.trim()) return null;
+  let positionMs = 0;
+  try { positionMs = Math.max(0, Number(await mpv.getProperty('time-pos')) || 0) * 1000; } catch { /* 播放器未就绪 */ }
+  let replyPort = 0;
+  try { replyPort = (await lanStatus()).port || 0; } catch { /* 未开启接收端 */ }
+  const idx = currentEpisodes.findIndex((e) => e.url === url);
+  const safeIdx = idx >= 0 ? idx : 0;
+  return {
+    vodName: currentTitle,
+    episodeName: currentEpisodes[safeIdx]?.name || currentTitle,
+    episodeIndex: safeIdx,
+    url,
+    fromDevice: store.state?.syncSettings?.deviceName || 'MisaTV 桌面版',
+    flag: currentVod?.playFrom?.split('$$$')[0] || '',
+    positionMs,
+    headers: currentPlayHeaders || {},
+    pic: currentVod?.cover || '',
+    sourceName: currentVod?.source || '',
+    sourceKey: siteKeyOf(currentVod?.source),
+    vodId: currentVod?.id || '',
+    sentAtMs: Date.now(),
+    replyPort,
+  };
+}
+
+/** 接收方退出播放后把进度回传给推送方（对齐上游 FlowProgress）。 */
+async function sendFlowProgress() {
+  const origin = flowOrigin;
+  flowOrigin = null;
+  if (!origin) return;
+  try {
+    let positionMs = origin.progress.positionMs;
+    let durationMs = origin.progress.durationMs;
+    try {
+      positionMs = Math.max(0, Number(await mpv.getProperty('time-pos')) || 0) * 1000;
+      durationMs = Math.max(0, Number(await mpv.getProperty('duration')) || 0) * 1000;
+    } catch { /* 播放器已退出，沿用推送时进度 */ }
+    await Promise.race([
+      lanFlowProgress(origin.baseUrl, { ...origin.progress, positionMs, durationMs }),
+      new Promise((_, reject) => window.setTimeout(() => reject(new Error('timeout')), 1500)),
+    ]);
+  } catch { /* 进度回传失败不影响返回 */ }
+}
+
+/** 设备流转推送面板：发现同网段设备或手填地址，把当前这一集推过去。 */
+async function openFlowDialog() {
+  const payload = await buildFlowPayload();
+  if (!payload) { showToast('还没有正在播放的地址'); return; }
+  const known = await lanFlowStart().catch(() => [] as LanDevice[]);
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide">
+    <h2>设备流转 · 推送到另一台设备</h2>
+    <p class="sub-hint">只传当前播放地址与片名/集数，不传订阅或账号凭据。接收方会弹出确认，确认后直接开始播放。</p>
+    <div id="flow-devices" class="sub-list" style="max-height:36vh;overflow:auto"></div>
+    <div class="sub-field" style="margin-top:10px"><label>手动地址</label><input id="flow-manual" class="dialog-input" placeholder="http://192.168.1.8:9979" /></div>
+    <div id="flow-result" class="set-hint" style="min-height:18px"></div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-push>推送当前进度</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  const result = el.querySelector<HTMLElement>('#flow-result')!;
+  const paint = (devices: LanDevice[]) => {
+    const box = el.querySelector<HTMLElement>('#flow-devices');
+    if (!box) return;
+    box.innerHTML = devices.length
+      ? devices.map((d) => `<button class="sub-list-row" data-flow-target="${escapeHtml(`http://${d.host}:${d.port}`)}">
+          <span class="sub-list-row__icon">${icons.devices}</span>
+          <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(d.name)}</span><span class="sub-list-row__sub">${escapeHtml(d.platform)} · ${escapeHtml(d.host)}:${d.port}</span></span>
+        </button>`).join('')
+      : '<div class="set-mini-hint">还没有发现设备。请确认对方已开启「接收设备流转」，或直接在下方手填地址。</div>';
+    box.querySelectorAll<HTMLElement>('[data-flow-target]').forEach((row) =>
+      row.addEventListener('click', () => {
+        const input = el.querySelector<HTMLInputElement>('#flow-manual');
+        if (input) input.value = row.dataset.flowTarget || '';
+      }),
+    );
+  };
+  paint(known);
+  const timer = window.setInterval(() => {
+    void lanFlowDevices().then(paint).catch(() => {});
+  }, 2000);
+  const close = () => {
+    window.clearInterval(timer);
+    void lanFlowStop().catch(() => {});
+    el.remove();
+  };
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
+  el.querySelector('[data-push]')?.addEventListener('click', async () => {
+    const baseUrl = el.querySelector<HTMLInputElement>('#flow-manual')?.value.trim() ?? '';
+    if (!baseUrl) { result.textContent = '请选择设备或填写对方地址'; return; }
+    result.textContent = '正在推送，等待对方确认…';
+    try {
+      const ack = await lanFlowPush(baseUrl, payload);
+      result.textContent = ack.message || (ack.accepted ? '对方已接受' : '对方未接受');
+      if (ack.accepted) { showToast('已推送到对方设备'); window.setTimeout(close, 700); }
+    } catch (e) { result.textContent = `推送失败：${String(e)}`; }
+  });
+}
+
+/** 收到别的设备推来的流转：本机确认后直接进播放器。 */
+function showFlowConfirm(id: string, payload: LanFlowPayload, remoteHost: string) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog">
+    <h2>收到设备流转</h2>
+    <p class="sub-hint">来自 ${escapeHtml(payload.fromDevice || remoteHost)}，请求在本机播放：</p>
+    <p><b>${escapeHtml(payload.vodName)}</b> · ${escapeHtml(payload.episodeName || '第1集')}</p>
+    <p class="sub-hint">接受后将直接开始播放，不写入本机历史；退出时进度会回传对方。</p>
+    <div class="dialog__actions">
+      <button class="btn-ghost" data-reject>拒绝</button>
+      <button class="btn-primary" data-accept>接受并播放</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  const decide = async (accepted: boolean) => {
+    void lanFlowDecision(id, accepted).catch(() => {});
+    el.remove();
+    if (!accepted) return;
+    const replyPort = payload.replyPort || 0;
+    flowOrigin = replyPort
+      ? { baseUrl: `http://${remoteHost}:${replyPort}`, progress: {
+          vodName: payload.vodName, episodeName: payload.episodeName,
+          episodeIndex: payload.episodeIndex, positionMs: payload.positionMs || 0,
+          durationMs: 0, sourceKey: payload.sourceKey || '',
+          vodId: payload.vodId || '', fromDevice: payload.fromDevice,
+        } }
+      : null;
+    currentLive = null;
+    currentTitle = payload.vodName;
+    currentVod = null;
+    currentEpisodes = [];
+    currentPlayUrl = payload.url;
+    currentPlaySourceUrl = payload.url;
+    currentPlayHeaders = payload.headers || {};
+    pendingResumeAt = Math.max(0, (payload.positionMs || 0) / 1000);
+    if (overlay !== 'player') pushHistory();
+    overlay = 'player';
+    await renderTab();
+  };
+  el.querySelector('[data-reject]')?.addEventListener('click', () => void decide(false));
+  el.querySelector('[data-accept]')?.addEventListener('click', () => void decide(true));
+}
+
+
+/** 迅雷云盘登录（对齐上游 xunlei_login_dialog.dart）：账号密码 / 短信验证 / refresh_token。 */
+function xunleiLoginDialog() {
+  const acc = store.state?.xunleiAccount ?? {};
+  const logged = !!acc.refreshToken;
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide">
+    <h2>迅雷云盘登录</h2>
+    <p class="sub-hint">${logged
+      ? `已登录：${escapeHtml(acc.nickName || acc.userId || '迅雷用户')} · 只在本机保存令牌，不保存密码`
+      : '支持账号密码（含安全验证）或 refresh_token；只保存令牌，不保存账号密码。'}</p>
+    <div class="sub-seg" style="margin:4px 0 12px">
+      <button class="sub-seg__btn is-active" data-tab="password">账号密码</button>
+      <button class="sub-seg__btn" data-tab="refresh">刷新令牌</button>
+    </div>
+    <div data-panel="password">
+      <input id="xl-user" class="dialog-input" placeholder="手机号 / 邮箱 / 用户名" />
+      <input id="xl-pass" class="dialog-input" type="password" placeholder="密码" style="margin-top:8px" />
+      <div id="xl-sms" class="set-hint" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid var(--divider,rgba(127,127,127,.2))">
+        <div style="margin-bottom:6px">账号需要短信安全验证。先发送验证码，再填入验证码登录。</div>
+        <input id="xl-mobile" class="dialog-input" placeholder="手机号" />
+        <div style="display:flex;gap:8px;margin-top:8px">
+          <input id="xl-code" class="dialog-input" placeholder="短信验证码" style="flex:1" />
+          <button class="btn-ghost" data-send-sms>发送验证码</button>
+          <button class="btn-ghost" data-sms-login>验证码登录</button>
+        </div>
+      </div>
+      <div id="xl-status" class="set-hint" style="min-height:18px;margin-top:8px"></div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-login>登录</button></div>
+    </div>
+    <div data-panel="refresh" style="display:none">
+      <input id="xl-refresh" class="dialog-input" placeholder="refresh_token" />
+      <div id="xl-refresh-status" class="set-hint" style="min-height:18px;margin-top:8px"></div>
+      <div class="dialog__actions"><button class="btn-ghost" data-refresh-login>用刷新令牌登录</button></div>
+    </div>
+    <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--divider,rgba(127,127,127,.2))">
+      <label class="set-toggle"><span>磁力优先使用迅雷云盘</span><input type="checkbox" id="xl-enabled" ${acc.enabled !== false ? 'checked' : ''} /></label>
+      ${logged ? '<button class="btn-ghost" data-logout style="margin-top:8px">退出登录（保留设备指纹）</button>' : ''}
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  const status = el.querySelector<HTMLElement>('#xl-status')!;
+  const refreshStatus = el.querySelector<HTMLElement>('#xl-refresh-status')!;
+  let smsCreditKey = '';
+  let smsToken = '';
+  const close = () => el.remove();
+  const persist = async (next: XunleiAccount | undefined, message: string) => {
+    await store.patch({ xunleiAccount: next });
+    showToast(message);
+    el.remove();
+    await renderTab();
+  };
+  el.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      el.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      el.querySelectorAll<HTMLElement>('[data-panel]').forEach((p) => { p.style.display = p.dataset.panel === tab ? '' : 'none'; });
+    }),
+  );
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.addEventListener('click', (e) => { if (e.target === el) close(); });
+  el.querySelector('[data-login]')?.addEventListener('click', async () => {
+    const username = el.querySelector<HTMLInputElement>('#xl-user')?.value.trim() ?? '';
+    const password = el.querySelector<HTMLInputElement>('#xl-pass')?.value ?? '';
+    if (!username || !password) { status.textContent = '请填写账号和密码'; return; }
+    status.textContent = '正在登录…';
+    try {
+      const step = await xunleiLogin(username, password);
+      if (step.needSms) {
+        smsCreditKey = step.creditKey || '';
+        smsToken = step.smsToken || '';
+        const sms = el.querySelector<HTMLElement>('#xl-sms');
+        if (sms) {
+          sms.style.display = '';
+          const mobile = el.querySelector<HTMLInputElement>('#xl-mobile');
+          if (mobile && !mobile.value && /^\d{11}$/.test(username)) mobile.value = username;
+        }
+        status.textContent = step.message || '需要短信安全验证';
+      } else if (step.success) {
+        await persist(store.state?.xunleiAccount, `登录成功：${step.nickName || step.userId || '迅雷用户'}`);
+      } else {
+        status.textContent = step.message || '登录失败';
+      }
+    } catch (e) { status.textContent = `登录失败：${String(e)}`; }
+  });
+  el.querySelector('[data-send-sms]')?.addEventListener('click', async () => {
+    const mobile = el.querySelector<HTMLInputElement>('#xl-mobile')?.value.trim() ?? '';
+    if (!mobile) { status.textContent = '请填写手机号'; return; }
+    status.textContent = '正在发送验证码…';
+    try {
+      const step = await xunleiSendSms(mobile);
+      smsCreditKey = step.creditKey;
+      smsToken = step.smsToken;
+      status.textContent = step.message || '验证码已发送';
+    } catch (e) { status.textContent = `发送失败：${String(e)}`; }
+  });
+  el.querySelector('[data-sms-login]')?.addEventListener('click', async () => {
+    const mobile = el.querySelector<HTMLInputElement>('#xl-mobile')?.value.trim() ?? '';
+    const code = el.querySelector<HTMLInputElement>('#xl-code')?.value.trim() ?? '';
+    if (!mobile || !code) { status.textContent = '请填写手机号和验证码'; return; }
+    if (!smsCreditKey) { status.textContent = '请先发送验证码'; return; }
+    status.textContent = '正在验证…';
+    try {
+      const account = await xunleiLoginSms(mobile, code, smsCreditKey, smsToken);
+      await persist(account, `登录成功：${account.nickName || account.userId || '迅雷用户'}`);
+    } catch (e) { status.textContent = `验证失败：${String(e)}`; }
+  });
+  el.querySelector('[data-refresh-login]')?.addEventListener('click', async () => {
+    const token = el.querySelector<HTMLInputElement>('#xl-refresh')?.value.trim() ?? '';
+    if (!token) { refreshStatus.textContent = '请填写 refresh_token'; return; }
+    refreshStatus.textContent = '正在登录…';
+    try {
+      const account = await xunleiLoginRefresh(token);
+      await persist(account, `登录成功：${account.nickName || account.userId || '迅雷用户'}`);
+    } catch (e) { refreshStatus.textContent = `登录失败：${String(e)}`; }
+  });
+  el.querySelector('#xl-enabled')?.addEventListener('change', async (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    try { await persist(await xunleiSetEnabled(on), on ? '已启用迅雷云盘优先' : '已关闭迅雷云盘优先'); }
+    catch (err) { showToast(`设置失败：${String(err)}`); }
+  });
+  el.querySelector('[data-logout]')?.addEventListener('click', async () => {
+    await persist(await xunleiLogout(), '已退出迅雷云盘');
+  });
+}
+
 function openFeatureFromSettings(feature: string) {
   // 二级独立页入口（对齐上游设置页 Navigator.push）。
   if (feature.startsWith('page:')) {
@@ -1807,6 +2103,9 @@ function openFeatureFromSettings(feature: string) {
     return store.patch({ settings: { ...s, [key]: value } });
   };
   switch (feature) {
+    case 'xunlei-login':
+      xunleiLoginDialog();
+      return;
     case 'proxy':
       renderChoiceDialog('网络代理', '选择网络代理方式。', ['直连', '系统代理', '不使用代理', '自定义'],
         store.state?.settings?.networkProxy ?? '直连', (v) => { void patchSetting('networkProxy', v).then(() => void renderTab()); });
@@ -1946,6 +2245,11 @@ function openFeatureFromSettings(feature: string) {
   openFeatureDialog(feature, {
     settings: store.state?.settings,
     onSetting: async (key, value) => {
+      if (key === 'flowReceiveEnabled') {
+        await lanSetReceiveEnabled(Boolean(value));
+        showToast(value ? '设备流转接收已开启，本机可在局域网被发现' : '设备流转接收已关闭');
+        return;
+      }
       const s = store.state?.settings ?? ({} as AppSettings);
       await store.patch({ settings: { ...s, [key]: value } });
       // 字号倍率改后立即作用于沉浸界面（对齐上游 TextScaler 实时生效）。
@@ -2044,7 +2348,8 @@ async function renderTab() {
         const s = store.state?.settings ?? {} as AppSettings;
         void store.patch({ settings: { ...s, ...patch } });
       },
-      onBack: () => goBack(),
+      onBack: async () => { await sendFlowProgress(); goBack(); },
+      onFlow: () => { void openFlowDialog(); },
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
       onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
@@ -2327,6 +2632,11 @@ async function renderTab() {
         settings: store.state?.settings,
         onOpenUrl: (url, title) => openPlayer(title, url),
         onSetting: async (key, value) => {
+          if (key === 'flowReceiveEnabled') {
+            await lanSetReceiveEnabled(Boolean(value));
+            showToast(value ? '设备流转接收已开启，本机可在局域网被发现' : '设备流转接收已关闭');
+            return;
+          }
           const s = store.state?.settings ?? ({} as AppSettings);
           await store.patch({ settings: { ...s, [key]: value } });
         },
@@ -2437,6 +2747,11 @@ async function renderTab() {
         onTombstone: () => showToast('墓碑源管理：在订阅中维护'),
         onAbout: () => renderAboutDialog(),
         onSetting: async (key, value) => {
+          if (key === 'flowReceiveEnabled') {
+            await lanSetReceiveEnabled(Boolean(value));
+            showToast(value ? '设备流转接收已开启，本机可在局域网被发现' : '设备流转接收已关闭');
+            return;
+          }
           if (value === '') {
             // 值类型项：弹窗选择（历史保留条数）或循环切换
             if (key === 'historyLimit') {
@@ -2683,6 +2998,40 @@ function isDirectUrl(url: string): boolean {
  */
 /** 同一 url 的 enterPlayer 正在执行时不重复进入，避免两个 chunk 会话互相关闭。 */
 const enteringPlayer = new Set<string>();
+
+/** 设备流转：接收方退出播放后要回传进度的来源地址（对齐上游 FlowProgress）。 */
+let flowOrigin: { baseUrl: string; progress: LanFlowProgress } | null = null;
+
+/** 本地视频直接进播放器：不走蜘蛛解析（对齐上游 LocalMediaService 播放本地文件）。 */
+async function enterLocalPlayer(path: string, title: string) {
+  if (!path.trim()) return;
+  const settings = store.state?.settings ?? ({} as AppSettings);
+  if (settings.player && settings.player !== 'libmpv') {
+    const exe = (settings.thirdPartyPlayer ?? '').trim();
+    try {
+      if (exe) {
+        if (await launchExternalPlayer(exe, path, 0)) { showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`); return; }
+      } else {
+        await openExternal(path);
+        showToast('已在系统默认播放器中打开');
+        return;
+      }
+    } catch (e) {
+      showToast(`外部播放器启动失败，已回退内置播放器：${String(e)}`);
+    }
+  }
+  currentLive = null;
+  currentTitle = title || path.split(/[\\/]/).pop() || '本地视频';
+  currentVod = null;
+  currentEpisodes = [];
+  currentPlayUrl = path;
+  currentPlaySourceUrl = path;
+  currentPlayHeaders = {};
+  pendingResumeAt = 0;
+  if (overlay !== 'player') pushHistory();
+  overlay = 'player';
+  await renderTab();
+}
 
 async function enterPlayer(title: string, url: string, allowLogin = true, extraHeaders?: Record<string, string>) {
   if (enteringPlayer.has(url)) return;
@@ -3166,6 +3515,7 @@ try {
 void bindRuntimeDownloadProgress();
 void bindVideoDownloadProgress();
 void bindTvAssistActions();
+void bindLanFlowEvents();
 void bindSyncplayState();
 
 // 启动自动检查更新（对齐上游 UpdateGate）：默认开，延迟 3 秒不抢首屏带宽；
@@ -3300,6 +3650,34 @@ async function handleTvAssistAction(cmd: TvAssistAction) {
 
 async function bindTvAssistActions() {
   await listen<TvAssistAction>('tv-assist-action', (e) => { void handleTvAssistAction(e.payload); });
+}
+
+/** 设备流转事件：接收推送请求 + 接收对方回传的播放进度。 */
+async function bindLanFlowEvents() {
+  await listen<{ id: string; payload: LanFlowPayload; remoteHost: string }>(
+    'lan-flow-request',
+    (e) => { showFlowConfirm(e.payload.id, e.payload.payload, e.payload.remoteHost); },
+  );
+  await listen<LanFlowProgress>('lan-flow-progress', (e) => {
+    const p = e.payload;
+    const key = p.sourceKey ? `${p.sourceKey}|${p.vodId || ''}` : p.vodName;
+    const durationMs = p.durationMs || 0;
+    void updateHistoryProgress({
+      key,
+      title: p.vodName,
+      progress: durationMs > 0 ? p.positionMs / durationMs : 0,
+      sourceKey: p.sourceKey || '',
+      vodId: p.vodId || '',
+      episodeName: p.episodeName,
+      episodeIndex: p.episodeIndex,
+      positionMs: p.positionMs,
+      durationMs,
+    }).then(() => showToast('流转播放进度已同步到本机历史')).catch(() => {});
+  });
+  // 用户上次开启了「允许被找到」：启动时恢复接收端，不主动广播。
+  if (store.state?.settings?.flowReceiveEnabled) {
+    void lanSetReceiveEnabled(true).catch(() => {});
+  }
 }
 
 /* ============================================================

@@ -361,6 +361,8 @@ export interface AppState {
   skipSegments?: Record<string, SkipSegment>;
   /** 直播频道收藏（对齐上游 liveFavorites）：key = `源名|分组|频道名` */
   liveFavorites?: string[];
+  /** 迅雷云盘登录态（只含令牌与设备指纹，不含密码） */
+  xunleiAccount?: XunleiAccount;
 }
 
 /** 观看历史条目（对齐上游 HistoryItem，含单集续播元数据）。 */
@@ -1947,7 +1949,8 @@ export interface DownloadRecord {
   createdAt?: number;
 }
 export interface SyncSettings {
-  deviceName?: string; lanToken?: string; remotePath?: string; lastSyncAt?: number; davServerUrl?: string;
+  deviceName?: string; deviceId?: string; lanToken?: string;
+  remotePath?: string; lastSyncAt?: number; davServerUrl?: string;
 }
 
 /** WebDAV 双向同步报告（对齐上游 SyncMergeReport） */
@@ -2193,4 +2196,93 @@ export function decodePartyMedia(name: string): [string, string, string] | null 
     if (!obj.u || !obj.u.trim()) return null;
     return [obj.u, obj.t || '', obj.e || ''];
   } catch { return null; }
+}
+
+
+// ---------- 本地媒体库 / 局域网同步 / 设备流转 / 迅雷云盘 ----------
+
+export interface LocalMediaFile {
+  path: string; name: string; size: number; modifiedMs: number; subtitle: string;
+}
+
+export interface LanDevice {
+  id: string; name: string; host: string; port: number; platform: string; lastSeenAt: number;
+  baseUrl?: string;
+}
+
+export interface LanPing {
+  app: string; name: string; schemaVersion: number; flow: boolean; party: boolean; platform: string;
+}
+
+export interface LanStatus {
+  running: boolean; port: number; devices: LanDevice[];
+}
+
+export interface LanFlowPayload {
+  vodName: string; episodeName: string; episodeIndex: number; url: string;
+  fromDevice: string; flag?: string; positionMs?: number; headers?: Record<string, string>;
+  pic?: string; sourceName?: string; sourceKey?: string; vodId?: string;
+  sentAtMs?: number; replyPort?: number;
+}
+
+export interface LanFlowProgress {
+  vodName: string; episodeName: string; episodeIndex: number; positionMs: number;
+  durationMs?: number; sourceKey?: string; vodId?: string; fromDevice?: string;
+}
+
+export interface LanFlowAck { accepted: boolean; message: string; }
+
+export interface XunleiAccount {
+  accessToken?: string; refreshToken?: string; tokenType?: string; expiresAt?: number;
+  userId?: string; nickName?: string; deviceId?: string; peerId?: string; enabled?: boolean;
+}
+
+export interface XunleiLoginStep {
+  needSms: boolean; creditKey: string; smsToken: string; reviewUrl: string;
+  sessionId: string; nickName: string; userId: string; message: string; success: boolean;
+}
+
+export async function localMediaScan(limit = 800): Promise<LocalMediaFile[]> {
+  return invoke<LocalMediaFile[]>('local_media_scan', { limit });
+}
+
+export async function lanStartServer(): Promise<number> { return invoke<number>('lan_start_server'); }
+export async function lanStopServer(): Promise<void> { return invoke<void>('lan_stop_server'); }
+export async function lanStatus(): Promise<LanStatus> { return invoke<LanStatus>('lan_status'); }
+export async function lanAddresses(): Promise<string[]> { return invoke<string[]>('lan_addresses'); }
+export async function lanPing(baseUrl: string): Promise<LanPing> { return invoke<LanPing>('lan_ping', { baseUrl }); }
+export async function lanSync(baseUrl: string, token: string): Promise<SyncMergeReport> {
+  return invoke<SyncMergeReport>('lan_sync', { baseUrl, token });
+}
+export async function lanSetReceiveEnabled(enabled: boolean): Promise<void> {
+  return invoke<void>('lan_set_receive_enabled', { enabled });
+}
+export async function lanFlowStart(): Promise<LanDevice[]> { return invoke<LanDevice[]>('lan_flow_start'); }
+export async function lanFlowStop(): Promise<LanDevice[]> { return invoke<LanDevice[]>('lan_flow_stop'); }
+export async function lanFlowDevices(): Promise<LanDevice[]> { return invoke<LanDevice[]>('lan_flow_devices'); }
+export async function lanFlowPush(baseUrl: string, payload: LanFlowPayload): Promise<LanFlowAck> {
+  return invoke<LanFlowAck>('lan_flow_push', { baseUrl, payload });
+}
+export async function lanFlowProgress(baseUrl: string, progress: LanFlowProgress): Promise<void> {
+  return invoke<void>('lan_flow_progress', { baseUrl, progress });
+}
+export async function lanFlowDecision(id: string, accepted: boolean): Promise<boolean> {
+  return invoke<boolean>('lan_flow_decision', { id, accepted });
+}
+
+export async function xunleiLogin(username: string, password: string): Promise<XunleiLoginStep> {
+  return invoke<XunleiLoginStep>('xunlei_login', { username, password });
+}
+export async function xunleiSendSms(mobile: string): Promise<XunleiLoginStep> {
+  return invoke<XunleiLoginStep>('xunlei_send_sms', { mobile });
+}
+export async function xunleiLoginSms(mobile: string, code: string, creditKey: string, smsToken: string): Promise<XunleiAccount> {
+  return invoke<XunleiAccount>('xunlei_login_sms', { mobile, code, creditKey, smsToken });
+}
+export async function xunleiLoginRefresh(refreshToken: string): Promise<XunleiAccount> {
+  return invoke<XunleiAccount>('xunlei_login_refresh', { refreshToken });
+}
+export async function xunleiLogout(): Promise<XunleiAccount> { return invoke<XunleiAccount>('xunlei_logout'); }
+export async function xunleiSetEnabled(enabled: boolean): Promise<XunleiAccount> {
+  return invoke<XunleiAccount>('xunlei_set_enabled', { enabled });
 }

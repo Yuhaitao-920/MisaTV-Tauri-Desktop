@@ -11,7 +11,7 @@
  */
 import { icons } from '../components/icons';
 import {
-  webdavList, webdavSync, webdavUploadSubscriptions, webdavReadSubscriptions, importSubscription,
+  webdavList, webdavSync, webdavUploadSubscriptions, webdavReadSubscriptions, importSubscription, openExternal,
   type WebDavEntry,
   mediaTest, mediaLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
   mediaSignIn, mediaResolveEpisode,
@@ -22,6 +22,8 @@ import {
   type SyncRoom,
   tvAssistStart, tvAssistStop, tvAssistRefresh, tvAssistState, tvAssistPending,
   tvAssistApprove, tvAssistReject, type TvAssistState, type TvAssistPairRequest,
+  localMediaScan, lanAddresses, lanSync, lanStartServer, lanStopServer, lanStatus,
+  type LocalMediaFile, type LanDevice,
 } from '../api';
 import { escapeHtml } from './home';
 import { store } from '../store';
@@ -232,14 +234,17 @@ function renderLocalMedia(state: AppState | null): string {
               <button class="sub-list-row__trail" data-local-remove="${escapeHtml(d)}">${icons.back}</button>
             </div>`).join('')}</div>`
         : `<p class="sub-hint">还没有添加文件夹。点右上角「添加文件夹」选择目录。</p>`}
-      <button class="btn-primary" data-local-add style="margin-top:12px">${icons.plus} 添加文件夹</button>
-      ${subEmpty(icons.folder, '没有扫描到视频', '支持 mp4 / mkv / avi / ts / rmvb 等常见格式。')}
+      <div class="sub-actions" style="margin-top:12px">
+        <button class="btn-primary" data-local-add>${icons.plus} 添加文件夹</button>
+        <button class="btn-ghost" data-local-scan ${dirs.length ? '' : 'disabled'}>${icons.refresh} 扫描视频</button>
+      </div>
+      <div id="local-files" class="sub-hint" style="margin-top:12px">添加文件夹后点「扫描视频」列出可播放文件。</div>
     </div>`;
 }
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>) => void; onPlayLocal?: (path: string, title: string) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -382,6 +387,60 @@ export function bindMediaLibrary(
       bindMediaLibrary(root, handlers);
     }),
   );
+
+  // 真扫描：对齐上游 LocalMediaService.scan（递归 + 扩展名过滤 + 800 个上限）。
+  const paintLocalFiles = (files: LocalMediaFile[]) => {
+    const box = root.querySelector<HTMLElement>('#local-files');
+    if (!box) return;
+    if (!files.length) {
+      box.innerHTML = '<div class="sub-empty">没有扫描到视频。支持 mp4 / mkv / avi / ts / rmvb 等常见格式。</div>';
+      return;
+    }
+    box.innerHTML = `<div class="sub-hint">扫描到 ${files.length} 个视频（按修改时间排序）：</div>
+      <div class="sub-list">${files.map((f) => `
+        <button class="sub-list-row" data-local-play="${escapeHtml(f.path)}">
+          <span class="sub-list-row__icon">${icons.play}</span>
+          <span class="sub-list-row__body">
+            <span class="sub-list-row__title">${escapeHtml(f.name)}</span>
+            <span class="sub-list-row__sub">${escapeHtml(f.subtitle)} · ${(f.size / 1024 / 1024).toFixed(1)} MB</span>
+          </span>
+          <span class="sub-list-row__trail">${icons.chevron}</span>
+        </button>`).join('')}</div>`;
+    box.querySelectorAll<HTMLElement>('[data-local-play]').forEach((row) =>
+      row.addEventListener('click', () => {
+        const path = row.dataset.localPlay ?? '';
+        const name = path.split(/[\\/]/).pop() || path;
+        if (handlers.onPlayLocal) handlers.onPlayLocal(path, name);
+        else if (path) openExternal(path).catch(() => showToastDialog('无法打开该文件'));
+      }),
+    );
+  };
+  root.querySelector('[data-local-scan]')?.addEventListener('click', async () => {
+    const btn = root.querySelector<HTMLButtonElement>('[data-local-scan]');
+    const box = root.querySelector<HTMLElement>('#local-files');
+    if (btn) btn.disabled = true;
+    if (box) box.textContent = '正在扫描文件夹…';
+    try {
+      paintLocalFiles(await localMediaScan(800));
+    } catch (e) {
+      if (box) box.textContent = `扫描失败：${String(e)}`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
+  // 进入本地页时自动扫描一次，避免用户还要多点一次。
+  if (store.state?.localMediaDirs?.length) {
+    void localMediaScan(800).then(paintLocalFiles).catch(() => {});
+  }
+}
+
+/** 轻量提示（无 store 依赖，供本地文件打开失败时使用）。 */
+function showToastDialog(message: string) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><p>${escapeHtml(message)}</p><div class="dialog__actions"><button class="btn-primary" data-close>知道了</button></div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
 }
 
 function openMediaBrowser(
@@ -661,6 +720,19 @@ export function renderSync(state: AppState | null): string {
           <div class="sub-field"><label>局域网配对码</label><code>${escapeHtml(s.lanToken || '未生成')}</code></div>
         </div>
         <div class="sub-card">
+          <div class="sub-card__head">${icons.devices} 局域网同步</div>
+          <p class="sub-hint">同一 WiFi 下的两台 MisaTV 直接互相同步历史 / 收藏 / 片头片尾 / 订阅名，不需要 WebDAV。同步包必须带配对码，服务只监听局域网、不做公网映射。</p>
+          <div class="sub-field"><label>对方地址</label><input id="lan-peer" class="dialog-input" list="lan-peers" placeholder="http://192.168.1.8:9979" /><datalist id="lan-peers"></datalist></div>
+          <div class="sub-field"><label>配对码</label><input id="lan-token" class="dialog-input" value="${escapeHtml(s.lanToken || '')}" placeholder="与对方设备一致" /></div>
+          <div class="sub-hint" id="lan-status">正在读取本机服务状态…</div>
+          <div class="sub-actions">
+            <button class="btn-ghost" data-lan-start>${icons.play} 开启本机接收</button>
+            <button class="btn-ghost" data-lan-stop>${icons.power} 停止</button>
+            <button class="btn-primary" data-lan-sync>${icons.refresh} 立即同步</button>
+          </div>
+          <div class="sub-hint" id="lan-result" style="min-height:18px"></div>
+        </div>
+        <div class="sub-card">
           <div class="sub-card__head">${icons.cloud} WebDAV 同步</div>
           ${
             webdavs.length
@@ -830,6 +902,58 @@ export function bindSync(root: HTMLElement, onBack: () => void) {
   });
   const resultEl = root.querySelector<HTMLElement>('#sync-result')!;
   const setResult = (msg: string) => { if (resultEl) resultEl.textContent = msg; };
+
+  // 局域网同步（对齐上游 syncViaLan / LanServer）：本机服务状态 + 对端同步。
+  const lanResultEl = root.querySelector<HTMLElement>('#lan-result');
+  const setLanResult = (msg: string) => { if (lanResultEl) lanResultEl.textContent = msg; };
+  const paintLan = async () => {
+    const statusEl = root.querySelector<HTMLElement>('#lan-status');
+    if (!statusEl) return;
+    try {
+      const [st, ips] = await Promise.all([lanStatus(), lanAddresses()]);
+      const base = st.running ? `http://${ips[0] ?? '127.0.0.1'}:${st.port}` : '未启动';
+      statusEl.textContent = `本机接收服务：${st.running ? '已开启' : '未开启'} · 地址 ${base} · 已发现 ${st.devices.length} 台设备`;
+      const list = root.querySelector<HTMLDataListElement>('#lan-peers');
+      if (list) {
+        list.innerHTML = st.devices.map((d: LanDevice) =>
+          `<option value="${escapeHtml(d.baseUrl ?? `http://${d.host}:${d.port}`)}">${escapeHtml(d.name)}</option>`).join('');
+      }
+    } catch (e) {
+      statusEl.textContent = `读取局域网状态失败：${String(e)}`;
+    }
+  };
+  void paintLan();
+  root.querySelector('[data-lan-start]')?.addEventListener('click', async () => {
+    try {
+      const port = await lanStartServer();
+      setLanResult(`本机接收已开启，端口 ${port}`);
+      await paintLan();
+    } catch (e) { setLanResult(`开启失败：${String(e)}`); }
+  });
+  root.querySelector('[data-lan-stop]')?.addEventListener('click', async () => {
+    await lanStopServer().catch(() => {});
+    setLanResult('本机接收已停止');
+    await paintLan();
+  });
+  root.querySelector('[data-lan-sync]')?.addEventListener('click', async () => {
+    const baseUrl = root.querySelector<HTMLInputElement>('#lan-peer')?.value.trim() ?? '';
+    const token = root.querySelector<HTMLInputElement>('#lan-token')?.value.trim() ?? '';
+    if (!baseUrl || !token) { setLanResult('请填写对方地址和配对码'); return; }
+    await patch({ lanToken: token });
+    setLanResult('正在同步…');
+    try {
+      const report = await lanSync(baseUrl, token);
+      const detail = [
+        report.historyAccepted ? `历史 ${report.historyAccepted}` : '',
+        report.favoritesChanged ? `收藏 ${report.favoritesChanged}` : '',
+        report.skipsChanged ? `片头片尾 ${report.skipsChanged}` : '',
+        report.profileNamesChanged ? `订阅名 ${report.profileNamesChanged}` : '',
+      ].filter(Boolean).join('、');
+      setLanResult(detail ? `已合并 ${detail}，并写回对端` : '两端数据已一致，无需合并');
+      await paintLan();
+    } catch (e) { setLanResult(`同步失败：${String(e)}`); }
+  });
+
   // 选中的 WebDAV 服务器（对应设置页 webdavs 列表）。
   const chosenServer = () => {
     const sel = root.querySelector<HTMLSelectElement>('#sync-server');
