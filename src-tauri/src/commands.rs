@@ -423,13 +423,26 @@ pub fn toggle_favorite(store: State<'_, StateStore>, vod: Vod) -> Result<bool, S
             .retain(|f| !(f.id == vod.id && belongs_to_member(&f.member_id, &member)));
     } else {
         let now = now_millis();
+        // 对齐上游 FavoriteItem：记下 sourceKey / vodId / remarks，供「检查更新」回源拉详情比对指纹。
+        // 上游允许 vodId 与 key 不同（跨档案/换源），这里优先用站点返回的真实 id。
+        let source_key = vod.source.clone().unwrap_or_default();
+        let fav_id = vod.id.clone();
+        let vod_id = vod.id.clone();
         next.favorites.push(FavoriteItem {
-            id: vod.id,
+            id: fav_id,
             title: vod.name,
             cover: vod.cover,
             member_id: member,
             created_at: now,
             updated_at: now,
+            source_key,
+            vod_id,
+            remarks: vod.remarks.unwrap_or_default(),
+            display_title: String::new(),
+            note: String::new(),
+            update_signature: String::new(),
+            has_update: false,
+            update_note: String::new(),
         });
     }
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
@@ -2311,4 +2324,207 @@ pub fn syncplay_chat(message: String) -> Result<(), String> {
 #[tauri::command]
 pub fn syncplay_request_list() -> Result<(), String> {
     services::syncplay::request_list()
+}
+
+// ---------- 收藏更新检测 + 编辑（对齐上游 favorites_page.dart / app_state.checkFavoriteUpdates） ----------
+
+/// 计算收藏更新指纹：备注 + 每条线路的「线路名:集数:末集名」（对齐上游 favoriteSignature）。
+/// play_from 用 $$$ 分线路，play_url 每条线路用 # 分集、每集「名$地址」。
+fn favorite_signature(remarks: &str, play_from: Option<&String>, play_url: Option<&String>) -> String {
+    let mut parts: Vec<String> = vec![remarks.trim().to_string()];
+    let lines: Vec<&str> = play_from
+        .map(|s| s.split("$$$").collect())
+        .unwrap_or_default();
+    let url_lines: Vec<&str> = play_url
+        .map(|s| s.split("$$$").collect())
+        .unwrap_or_default();
+    // 上游 flags 为空时退回 episodes.keys；这里线路名缺失则用序号兜底。
+    let count = lines.len().max(url_lines.len());
+    for i in 0..count {
+        let flag = lines.get(i).copied().unwrap_or("").trim();
+        let episodes: Vec<&str> = url_lines
+            .get(i)
+            .map(|s| s.split('#').filter(|e| !e.trim().is_empty()).collect())
+            .unwrap_or_default();
+        let last_name = episodes
+            .last()
+            .map(|e| e.split('$').next().unwrap_or("").trim().to_string())
+            .unwrap_or_default();
+        parts.push(format!("{}:{}:{}", flag, episodes.len(), last_name));
+    }
+    parts.join("|")
+}
+
+/// 编辑收藏的显示标题与备注（对齐上游 updateFavorite）。
+#[tauri::command]
+pub fn update_favorite(
+    store: State<'_, StateStore>,
+    id: String,
+    title: String,
+    note: String,
+) -> Result<AppState, String> {
+    let mut next = store.snapshot();
+    let member = active_member(&next);
+    if let Some(f) = next.favorites.iter_mut().find(|f| {
+        f.id == id && belongs_to_member(&f.member_id, &member)
+    }) {
+        f.display_title = title.trim().to_string();
+        f.note = note.trim().to_string();
+        f.updated_at = now_millis();
+    }
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)
+}
+
+/// 标记收藏「已读」：清除 has_update 标记（对齐上游 markFavoriteSeen），不改 updatedAt。
+#[tauri::command]
+pub fn mark_favorite_seen(
+    store: State<'_, StateStore>,
+    id: String,
+) -> Result<AppState, String> {
+    let mut next = store.snapshot();
+    let member = active_member(&next);
+    if let Some(f) = next.favorites.iter_mut().find(|f| {
+        f.id == id && belongs_to_member(&f.member_id, &member)
+    }) {
+        f.has_update = false;
+        f.update_note = String::new();
+    }
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)
+}
+
+/// 删除单条历史（对齐上游 history_page 的 onDelete → removeHistory）。
+#[tauri::command]
+pub fn remove_history(store: State<'_, StateStore>, id: String) -> Result<AppState, String> {
+    let mut next = store.snapshot();
+    let member = active_member(&next);
+    next.history.retain(|h| !(h.id == id && belongs_to_member(&h.member_id, &member)));
+    // 写墓碑：防止另一台设备的旧快照把已删历史复活（对齐上游 historyTombstones）。
+    next.history_deleted_versions
+        .insert(id.clone(), format!("{:016}|del:{}", now_millis(), member));
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)
+}
+
+/// 收藏更新检测：对每条可回源的收藏拉详情，比对指纹，首次记基线、之后变化标记 hasUpdate。
+/// 返回本次发现更新的条数（对齐上游 checkFavoriteUpdates 返回 found）。
+#[tauri::command]
+pub async fn check_favorite_updates<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    force: bool,
+) -> Result<usize, String> {
+    let state = store.snapshot();
+    let member = active_member(&state);
+    let sites: HashMap<String, SiteConfig> = state
+        .site_configs
+        .iter()
+        .cloned()
+        .map(|s| (s.key.clone(), s))
+        .collect();
+    // 收集待检查任务：仅 spider 站点 + 有 sourceKey/vodId 且当前成员可见的收藏。
+    let mut tasks: Vec<(usize, String, String, String)> = Vec::new();
+    for (i, f) in state.favorites.iter().enumerate() {
+        if !belongs_to_member(&f.member_id, &member) || f.source_key.is_empty() {
+            continue;
+        }
+        let vid = if f.vod_id.trim().is_empty() { &f.id } else { &f.vod_id };
+        if vid.trim().is_empty() { continue; }
+        let site = match sites.get(&f.source_key) { Some(s) => s, None => continue };
+        if !is_spider(site) { continue; }
+        // 后台自动检查只碰 CMS/JS 源；force（手动）才覆盖加固壳 JAR 源，避免静默触发大下载。
+        if !force && site.api.trim_start().to_ascii_lowercase().starts_with("csp_") {
+            continue;
+        }
+        tasks.push((i, f.source_key.clone(), vid.clone(), f.remarks.clone()));
+    }
+    if tasks.is_empty() { return Ok(0); }
+
+    let spider_url = state.spider_url.clone();
+    if spider_url.is_empty() { return Ok(0); }
+
+    // 同步网盘凭据给壳（详情解析网盘分享链接需要），对齐 fetch_detail。
+    if let Ok(dir) = app.path().app_data_dir() {
+        let cache_dir = dir.join("spider_cache").to_string_lossy().into_owned();
+        let _ = services::spider_runtime::sync_drive_accounts(
+            &app, &state.netdisks, &HashMap::new(), &cache_dir,
+        );
+    }
+
+    // 并发回源拉详情，最多 3 路（对齐上游 workers=3）。
+    let results = stream::iter(tasks)
+        .map(|(idx, site_key, vid, old_remarks)| {
+            let app = app.clone();
+            let sites = &sites;
+            let spider_url = spider_url.clone();
+            async move {
+                let detail = match sites.get(&site_key) {
+                    Some(site) => services::spider_runtime::detail(&app, site, &spider_url, &vid).await,
+                    None => return None,
+                };
+                let vod = match detail {
+                    Ok(list) => list.list.into_iter().next(),
+                    Err(_) => return None,
+                }?;
+                let vod2 = vod.clone();
+                let signature = favorite_signature(
+                    &vod.remarks.clone().unwrap_or_default(),
+                    vod.play_from.as_ref(),
+                    vod.play_url.as_ref(),
+                );
+                let update_note = vod2.remarks.unwrap_or_default().trim().to_string();
+                Some((idx, signature, update_note))
+            }
+        })
+        .buffer_unordered(3)
+        .collect::<Vec<_>>()
+        .await;
+
+    // 写回：只更新仍在收藏里的条目的更新字段，保留期间的改名/备注/删除。
+    let mut next = store.snapshot();
+    let mut found = 0usize;
+    for (idx, signature, update_note) in results.into_iter().flatten() {
+        if idx >= next.favorites.len() { continue; }
+        let f = &mut next.favorites[idx];
+        if !belongs_to_member(&f.member_id, &member) { continue; }
+        let old_sig = f.update_signature.clone();
+        let changed = !old_sig.is_empty() && signature != old_sig;
+        if changed {
+            found += 1;
+            f.has_update = true;
+            f.update_note = if update_note.is_empty() { "剧集有更新".to_string() } else { update_note };
+        }
+        f.update_signature = signature;
+    }
+    if found > 0 || !next.favorites.is_empty() {
+        store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    }
+    Ok(found)
+}
+
+#[cfg(test)]
+mod favorite_tests {
+    use super::favorite_signature;
+
+    #[test]
+    fn signature_empty_detail() {
+        assert_eq!(favorite_signature("", None, None), "");
+    }
+
+    #[test]
+    fn signature_remarks_and_episodes() {
+        let from = "线路A$$$线路B".to_string();
+        let url = "第1集$a#第2集$b$$$第3集$c#第20集$d".to_string();
+        // 线路A: 2 集末集「第2集」；线路B: 2 集末集「第20集」
+        let sig = favorite_signature("更新至20集", Some(&from), Some(&url));
+        assert_eq!(sig, "更新至20集|线路A:2:第2集|线路B:2:第20集");
+    }
+
+    #[test]
+    fn signature_changes_when_episode_count_changes() {
+        let from = "线路A".to_string();
+        let url1 = "第1集$a#第2集$b".to_string();
+        let url2 = "第1集$a#第2集$b#第3集$c".to_string();
+        let s1 = favorite_signature("", Some(&from), Some(&url1));
+        let s2 = favorite_signature("", Some(&from), Some(&url2));
+        assert_ne!(s1, s2);
+    }
 }

@@ -288,6 +288,35 @@ export function normalizeHoldRate(v: number | undefined): number {
     : 1.5;
 }
 
+/** 收藏条目（对齐上游 FavoriteItem：含更新检测与编辑字段）。 */
+export interface FavoriteEntry {
+  id: string;
+  title: string;
+  cover?: string;
+  memberId?: string;
+  createdAt?: number;
+  updatedAt?: number;
+  sourceKey?: string;
+  vodId?: string;
+  remarks?: string;
+  /** 用户自定义显示标题；空=用 title（片名）。 */
+  displayTitle?: string;
+  /** 用户自定义备注/短评。 */
+  note?: string;
+  /** 上次检查到的更新指纹；空=未建基线。 */
+  updateSignature?: string;
+  /** 指纹变化后置 true，收藏卡片显示「有更新」。 */
+  hasUpdate?: boolean;
+  /** 更新提示文案（如「更新至 28 集」）。 */
+  updateNote?: string;
+}
+
+/** 收藏显示标题：用户自定义优先，否则片名（对齐上游 FavoriteItem.displayTitle）。 */
+export function favoriteDisplayName(f: FavoriteEntry): string {
+  const t = (f.displayTitle ?? '').trim();
+  return t || (f.title ?? '').split(' - ')[0].trim();
+}
+
 export interface AppState {
   eulaAccepted: boolean;
   theme: 'light' | 'dark' | 'system';
@@ -296,7 +325,7 @@ export interface AppState {
   siteConfigs?: SiteConfig[];
   liveChannels?: LiveChannel[];
   history: Array<{ id: string; title: string; cover?: string; progress: number; memberId?: string; updatedAt?: number }>;
-  favorites: Array<{ id: string; title: string; cover?: string; memberId?: string; createdAt?: number; updatedAt?: number }>;
+  favorites: FavoriteEntry[];
   /** 历史同步墓碑：key → 删除版本（对齐上游 historyTombstones） */
   historyDeletedVersions?: Record<string, string>;
   historyClearVersion?: string;
@@ -873,12 +902,32 @@ export async function toggleFavorite(vod: Vod): Promise<boolean> {
   return invoke<boolean>('toggle_favorite', { vod });
 }
 
+/** 编辑收藏的显示标题与备注（对齐上游 updateFavorite）。 */
+export async function updateFavorite(id: string, title: string, note: string): Promise<AppState> {
+  return invoke<AppState>('update_favorite', { id, title, note });
+}
+
+/** 标记收藏已读、清除「有更新」徽标（对齐上游 markFavoriteSeen）。 */
+export async function markFavoriteSeen(id: string): Promise<AppState> {
+  return invoke<AppState>('mark_favorite_seen', { id });
+}
+
+/** 检查收藏更新：返回本次发现更新的条数（对齐上游 checkFavoriteUpdates）。 */
+export async function checkFavoriteUpdates(force = false): Promise<number> {
+  return invoke<number>('check_favorite_updates', { force });
+}
+
 export async function recordHistory(vod: Vod, progress = 0): Promise<void> {
   await invoke('record_history', { vod, progress });
 }
 
 export async function clearHistory(): Promise<void> {
   await invoke('clear_history');
+}
+
+/** 删除单条历史（对齐上游 history_page onDelete → removeHistory）。 */
+export async function removeHistory(id: string): Promise<AppState> {
+  return invoke<AppState>('remove_history', { id });
 }
 
 export async function recordSearch(keyword: string): Promise<void> {

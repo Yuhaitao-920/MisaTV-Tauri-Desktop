@@ -896,6 +896,32 @@ pub struct FavoriteItem {
     /// 最近一次更新（毫秒），对齐上游 FavoriteItem.updatedAt，用于跨设备 LWW 同步。
     #[serde(default)]
     pub updated_at: i64,
+    /// 来源站点 key（对齐上游 FavoriteItem.sourceKey）。收藏更新检测据此回源拉详情。
+    #[serde(default)]
+    pub source_key: String,
+    /// 站点内的影片 ID（对齐上游 FavoriteItem.vodId）。多数情况下等于 id，
+    /// 但上游允许两者不同（跨档案/换源），单独存一份避免更新检测取错 ID。
+    #[serde(default)]
+    pub vod_id: String,
+    /// 订阅原始备注（对齐上游 FavoriteItem.remarks）。无更新提示时收藏卡片显示它。
+    #[serde(default)]
+    pub remarks: String,
+    /// 用户自定义显示标题（对齐上游 FavoriteItem.title）；空=用片名。
+    #[serde(default)]
+    pub display_title: String,
+    /// 用户自定义备注/短评（对齐上游 FavoriteItem.note）。
+    #[serde(default)]
+    pub note: String,
+    /// 上次检查到的「备注 + 各线路集数/末集名」指纹（对齐上游 updateSignature）。
+    /// 空 = 还没完成首次基线检查，第一次只记基线不报更新。
+    #[serde(default)]
+    pub update_signature: String,
+    /// 指纹变化后置 true（对齐上游 hasUpdate），收藏卡片显示「有更新」；打开详情后清除。
+    #[serde(default)]
+    pub has_update: bool,
+    /// 更新提示文案（对齐上游 updateNote，如「更新至 28 集」）。
+    #[serde(default)]
+    pub update_note: String,
 }
 
 impl Default for AppState {

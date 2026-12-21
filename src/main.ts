@@ -59,6 +59,10 @@ import {
   memberHistory,
   memberFavorites,
   toggleFavorite,
+  updateFavorite,
+  markFavoriteSeen,
+  checkFavoriteUpdates,
+  removeHistory,
   HOLD_RATE_CHOICES,
   holdRateLabel,
   normalizeHoldRate,
@@ -1539,8 +1543,11 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
 /** 沉浸式模式：把常规页内容套进上游 ImmersiveShell 的大屏外壳。 */
 /** 打开一个二级独立页（记录来源 Tab，返回时回到原页）。 */
 /** 追剧中心二级页：渲染 + 全部交互（对齐上游 1.7.0 follow center）。 */
+/** 收藏更新检查进行中（追剧中心按钮显示进度，对齐上游 favoriteChecking）。 */
+let favoriteChecking = false;
+
 function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>) {
-  host.innerHTML = renderFollow(store.state, state.view);
+  host.innerHTML = renderFollow(store.state, state.view, favoriteChecking);
   bindFollow(host, {
     onView: (view) => { state.view = view; renderFollowPage(host, state); },
     onPlay: (id, title) => {
@@ -1548,6 +1555,34 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       const w = works.find((x) => x.id === id);
       if (w) openDetail(id, title, null);
       else showToast('未找到该作品，请从收藏进入详情播放');
+    },
+    // 对齐上游：进详情前先清「有更新」标记（异步落盘，不阻塞导航）。
+    onOpenFavorite: (id, title) => {
+      // 异步落盘并刷新状态，不阻塞进详情（对齐上游 unawaited(markFavoriteSeen)）。
+      void markFavoriteSeen(id).then(() => store.init()).catch(() => {});
+      openDetail(id, title, null);
+    },
+    onCheckUpdates: () => {
+      if (favoriteChecking) return;
+      favoriteChecking = true;
+      renderFollowPage(host, state);
+      void checkFavoriteUpdates(true).then((found) => {
+        favoriteChecking = false;
+        return store.init().then(() => {
+          renderFollowPage(host, state);
+          showToast(found > 0 ? `发现 ${found} 部收藏有更新` : '已是最新，没有发现更新');
+        });
+      }).catch(() => {
+        favoriteChecking = false;
+        renderFollowPage(host, state);
+        showToast('检查更新失败，请稍后重试');
+      });
+    },
+    onEditFavorite: (id, title, note) => {
+      void updateFavorite(id, title, note).then(() => store.init()).then(() => {
+        renderFollowPage(host, state);
+        showToast('收藏已更新');
+      }).catch(() => showToast('保存失败'));
     },
     onToggleWatched: (workId, epId) => {
       const cur = store.state?.followWatched ?? {};
@@ -2259,6 +2294,17 @@ async function renderTab() {
         },
         onCleared: () => void renderTab(),
         onOpenFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
+        // 单条删除修复：历史走 removeHistory（带墓碑防复活），收藏走取消收藏；
+        // 此前「✕」错误地调用 clearHistory() 把整张历史表清空。
+        onDelete: async (id) => {
+          if (libraryTab === 'favorites') {
+            const fav = memberFavorites(store.state).find((f) => f.id === id);
+            if (fav) await toggleFavorite({ id: fav.id, name: fav.title, cover: fav.cover } as Vod);
+          } else {
+            await removeHistory(id);
+          }
+          showToast(libraryTab === 'favorites' ? '已取消收藏' : '已删除该条历史');
+        },
       });
       break;
     case 'features':

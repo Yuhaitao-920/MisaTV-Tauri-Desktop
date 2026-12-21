@@ -372,6 +372,14 @@ mod tests {
             member_id: String::new(),
             created_at: updated,
             updated_at: updated,
+            source_key: String::new(),
+            vod_id: String::new(),
+            remarks: String::new(),
+            display_title: String::new(),
+            note: String::new(),
+            update_signature: String::new(),
+            has_update: false,
+            update_note: String::new(),
         }
     }
 

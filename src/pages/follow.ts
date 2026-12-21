@@ -15,7 +15,7 @@ import { icons } from '../components/icons';
 import type {
   AppState, ViewerProfile, ViewingEvent, Bookmark,
 } from '../api';
-import { memberHistory, memberFavorites } from '../api';
+import { memberHistory, memberFavorites, favoriteDisplayName } from '../api';
 
 export type FollowView = 'works' | 'calendar' | 'members' | 'stats' | 'lines' | 'diagnosis' | 'bookmarks';
 
@@ -34,6 +34,14 @@ export interface FollowHandlers {
   onDeleteBookmark: (id: string) => void;
   onJumpBookmark: (b: Bookmark) => void;
   onRunDiagnosis: () => void;
+  /** 检查收藏更新（对齐上游 favorites_page 检查更新按钮）。 */
+  onCheckUpdates?: () => void;
+  /** 编辑收藏标题/备注（对齐上游 updateFavorite）。 */
+  onEditFavorite?: (id: string, title: string, note: string) => void;
+  /** 打开收藏：先清「有更新」标记再进详情（对齐上游 markFavoriteSeen）。 */
+  onOpenFavorite?: (id: string, title: string) => void;
+  /** 收藏检查中（显示进度）。 */
+  favoriteChecking?: boolean;
 }
 
 function esc(s: string): string {
@@ -56,6 +64,9 @@ export interface FollowWorkView {
   title: string;
   cover?: string;
   hasUpdate: boolean;
+  updateNote?: string;
+  note?: string;
+  sourceKey?: string;
   reminder: boolean;
   group: string;
   episodes: Array<{ id: string; label: string; watched: boolean; progress: number }>;
@@ -78,9 +89,12 @@ export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
       }));
     return {
       id: f.id,
-      title: f.title,
+      title: favoriteDisplayName(f),
       cover: f.cover,
-      hasUpdate: false,
+      hasUpdate: f.hasUpdate ?? false,
+      updateNote: f.updateNote,
+      note: f.note,
+      sourceKey: f.sourceKey,
       reminder: state?.followReminders?.[f.id] ?? false,
       group: state?.followGroups?.[f.id] ?? '',
       episodes: eps,
@@ -88,7 +102,7 @@ export function buildFollowWorks(state: AppState | null): FollowWorkView[] {
   });
 }
 
-export function renderFollow(state: AppState | null, view: FollowView): string {
+export function renderFollow(state: AppState | null, view: FollowView, checking = false): string {
   return `
     <div class="page follow-page" id="page-follow">
       <div class="follow-head">
@@ -97,13 +111,13 @@ export function renderFollow(state: AppState | null, view: FollowView): string {
           ${VIEWS.map((v) => `<button class="follow-tab ${view === v.key ? 'is-active' : ''}" data-follow-view="${v.key}">${icons[v.icon]}<span>${v.label}</span></button>`).join('')}
         </div>
       </div>
-      <div class="follow-body">${renderView(state, view)}</div>
+      <div class="follow-body">${renderView(state, view, checking)}</div>
     </div>`;
 }
 
-function renderView(state: AppState | null, view: FollowView): string {
+function renderView(state: AppState | null, view: FollowView, checking: boolean): string {
   switch (view) {
-    case 'works': return renderWorks(state);
+    case 'works': return renderWorks(state, checking);
     case 'calendar': return renderCalendar(state);
     case 'bookmarks': return renderBookmarks(state);
     case 'lines': return renderLines(state);
@@ -113,10 +127,15 @@ function renderView(state: AppState | null, view: FollowView): string {
   }
 }
 
-function renderWorks(state: AppState | null): string {
+function renderWorks(state: AppState | null, checking: boolean): string {
   const works = buildFollowWorks(state);
+  const updateCount = works.filter((w) => w.hasUpdate).length;
+  const head = `<div class="follow-works-head">
+    <div class="follow-works-summary">${works.length} 部${updateCount > 0 ? ` · <b>${updateCount} 部有更新</b>` : ''}</div>
+    <button class="follow-btn" data-fav-check ${checking ? 'disabled' : ''}>${icons.refresh} ${checking ? '检查中…' : '检查更新'}</button>
+  </div>`;
   if (!works.length) {
-    return `<div class="sub-empty"><div class="sub-empty__icon">${icons.library}</div>
+    return head + `<div class="sub-empty"><div class="sub-empty__icon">${icons.library}</div>
       <div class="sub-empty__title">还没有追剧</div>
       <div class="sub-empty__msg">在详情页点收藏，作品会自动进入追剧中心</div></div>`;
   }
@@ -127,22 +146,26 @@ function renderWorks(state: AppState | null): string {
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g)!.push(w);
   }
-  return `<div class="follow-works">${[...groups.entries()].map(([g, list]) => `
+  return head + `<div class="follow-works">${[...groups.entries()].map(([g, list]) => `
     <div class="follow-group">
       <div class="follow-group__title">${esc(g)}<small>${list.length} 部</small></div>
       <div class="follow-grid">${list.map((w) => {
         const done = w.episodes.filter((e) => e.watched).length;
         const all = w.episodes.length;
+        const badge = w.hasUpdate ? `<span class="follow-card__badge">有更新</span>` : '';
+        // 对齐上游：有更新时备注显示更新提示，否则显示用户备注/原始备注。
+        const note = w.hasUpdate && w.updateNote ? w.updateNote : (w.note ?? '');
         return `<div class="follow-card" data-follow-work="${esc(w.id)}">
-          <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}</div>
+          <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}${badge}</div>
           <div class="follow-card__body">
             <div class="follow-card__title">${esc(w.title)}</div>
-            <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}</div>
+            <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}${note ? ` · ${esc(note)}` : ''}</div>
             <div class="follow-card__eps">${w.episodes.slice(0, 12).map((e) => `
               <button class="ep-chip ${e.watched ? 'is-watched' : ''}" data-toggle-watched="${esc(w.id)}|${esc(e.id)}" title="${esc(e.label)}">${esc(e.label)}</button>`).join('')}</div>
             <div class="follow-card__actions">
               <button class="follow-btn ${w.reminder ? 'is-on' : ''}" data-toggle-reminder="${esc(w.id)}">${icons.timer} ${w.reminder ? '已提醒' : '提醒'}</button>
               <button class="follow-btn" data-set-group="${esc(w.id)}">${icons.folder} 分组</button>
+              <button class="follow-btn" data-edit-fav="${esc(w.id)}" data-edit-title="${esc(w.title)}" data-edit-note="${esc(w.note ?? '')}" title="编辑标题/备注">${icons.tune} 编辑</button>
               <button class="follow-btn follow-btn--play" data-follow-play="${esc(w.id)}">${icons.play} 播放</button>
             </div>
           </div>
@@ -331,7 +354,18 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
     el.addEventListener('click', () => {
       const id = el.dataset.followPlay ?? '';
       const title = el.closest('.follow-card')?.querySelector('.follow-card__title')?.textContent ?? id;
-      h.onPlay(id, title);
+      // 对齐上游：进详情前先清「有更新」标记（markFavoriteSeen），再打开。
+      if (h.onOpenFavorite) h.onOpenFavorite(id, title); else h.onPlay(id, title);
+    }));
+  root.querySelector<HTMLElement>('[data-fav-check]')?.addEventListener('click', () => h.onCheckUpdates?.());
+  root.querySelectorAll<HTMLElement>('[data-edit-fav]').forEach((el) =>
+    el.addEventListener('click', () => {
+      const id = el.dataset.editFav ?? '';
+      const title = window.prompt('显示标题（留空使用片名）', el.dataset.editTitle ?? '');
+      if (title === null) return;
+      const note = window.prompt('备注 / 短评', el.dataset.editNote ?? '');
+      if (note === null) return;
+      h.onEditFavorite?.(id, title.trim(), note.trim());
     }));
   root.querySelectorAll<HTMLElement>('[data-switch-member]').forEach((el) =>
     el.addEventListener('click', (e) => {

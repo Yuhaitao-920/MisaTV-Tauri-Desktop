@@ -137,6 +137,8 @@ export function bindLibrary(
     onOpen: (id: string, title: string) => void;
     onCleared: () => void;
     onOpenFollow?: () => void;
+    /** 删除单条（历史=removeHistory，收藏=取消收藏）；返回 Promise。 */
+    onDelete?: (id: string) => Promise<void>;
   },
 ) {
   root.querySelectorAll<HTMLButtonElement>('[data-lib]').forEach((btn) => {
@@ -224,8 +226,14 @@ export function bindLibrary(
   root.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      btn.closest<HTMLElement>('.lib-row')?.remove();
-      void clearHistory().then(() => store.init()).then(() => handlers.onCleared());
+      const id = btn.dataset.del ?? '';
+      if (handlers.onDelete) {
+        // 单条删除：历史走 removeHistory（带墓碑），收藏走取消收藏；不再误清空整张表。
+        void handlers.onDelete(id).then(() => store.init()).then(() => handlers.onCleared());
+      } else {
+        // 兜底保留旧行为（理论上 main.ts 总会传 onDelete）。
+        void clearHistory().then(() => store.init()).then(() => handlers.onCleared());
+      }
     });
   });
 
