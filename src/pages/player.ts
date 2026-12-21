@@ -2071,18 +2071,36 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     showControls();
     void tick();
   } catch (e) {
-    // 展示真实错误，避免用“预览环境”掩盖原生播放器故障；同时提供系统播放器降级。
+    // 展示真实错误，避免用“预览环境”掩盖原生播放器故障。
+    // 直播专属：失败只允许在应用内重试 / 换线路，绝不提供「使用系统播放器打开」。
     const detail = e instanceof Error ? e.message : String(e);
     const placeholder = surface.querySelector<HTMLElement>('.player-surface__placeholder')!;
+    const liveInfo = ctx.live;
+    const nextLine = liveInfo && liveInfo.lines.length > 1
+      ? liveInfo.lines[(liveInfo.lineIndex + 1) % liveInfo.lines.length]
+      : null;
+    const fallbackActions = liveInfo
+      ? `${liveInfo.onRefresh ? '<button class="btn-primary" id="btn-fallback-live-retry" style="pointer-events:auto">重试内置播放</button>' : ''}
+         ${nextLine ? '<button class="btn-ghost" id="btn-fallback-next-line" style="pointer-events:auto">切换下一条线路</button>' : ''}
+         <div style="font-size:12px;opacity:.6">直播只在应用内播放，不会打开第三方播放器</div>`
+      : (ctx.url
+        ? '<button class="btn-primary" id="btn-fallback-external" style="pointer-events:auto">使用系统播放器打开</button>'
+        : '<div style="font-size:12px;opacity:.6">暂无可用播放地址</div>');
     placeholder.innerHTML = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;max-width:420px;text-align:center">
-        <div style="font-size:15px;font-weight:700">播放器初始化失败</div>
+        <div style="font-size:15px;font-weight:700">${liveInfo ? '直播线路无法在应用内打开' : '播放器初始化失败'}</div>
         <div style="font-size:12px;opacity:.72;line-height:1.6;word-break:break-all">${esc(detail || '未知错误')}</div>
-        ${ctx.url
-          ? '<button class="btn-primary" id="btn-fallback-external" style="pointer-events:auto">使用系统播放器打开</button>'
-          : '<div style="font-size:12px;opacity:.6">暂无可用播放地址</div>'}
+        ${fallbackActions}
       </div>`;
     placeholder.style.pointerEvents = 'auto';
+    root.querySelector('#btn-fallback-live-retry')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      liveInfo?.onRefresh?.();
+    });
+    root.querySelector('#btn-fallback-next-line')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (nextLine) liveInfo?.onSwitchLine?.(nextLine);
+    });
     root.querySelector('#btn-fallback-external')?.addEventListener('click', (ev) => {
       ev.stopPropagation();
       void openExternal(ctx.url);

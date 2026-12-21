@@ -3583,7 +3583,10 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true, extr
     // 但"还没有配置 Cookie / 请先登录"这类是蜘蛛明确报凭据不可用——即使前端
     // 存过旧 Cookie 也必须弹框（存过≠能用），否则用户只看到 toast、登录框永远不出。
     // 只有分享失效（HTTP 404 / 链接取消）才尊重 hasDriveAccount，避免反复要求扫码。
-    const hint = driveHint(`${flag} ${play.message} ${resolveError}`);
+    // 用户点的是哪条线路（flag）就以哪条为准：错误文案里常同时出现多家网盘名，
+    // 之前把 flag+message 混在一起按「夸克优先」识别，点百度线路也会弹出夸克扫码框。
+    const flagHint = driveHint(flag);
+    const hint = flagHint || driveHint(`${flag} ${play.message} ${resolveError}`);
     const combined = `${resolveError} ${play.message ?? ''}`;
     const credentialsMissing = /没有配置|未配置|请先(去)?(配置中心)?登录|需要登录|cookie.*(失效|过期|无效)|未登录/i.test(combined);
     const shareDead = /(404|失效|已取消|不存在|removed)/i.test(combined) && !credentialsMissing;
@@ -3663,9 +3666,31 @@ async function doEnterPlayer(title: string, url: string, allowLogin = true, extr
   }
 }
 
+/** 直播专用：把远程 m3u8 经本机 127.0.0.1:9978 中继交给 mpv。
+ *  本机中继用 reqwest 带频道 UA / Referer 取清单并递归改写分片，且容忍证书问题；
+ *  直连时 mpv 的 curl 可能报 HTTP 660（SSL 证书）或防盗链失败，界面只剩
+ *  「使用系统播放器打开」——直播必须留在应用内，所以这里统一走内置中继。 */
+function liveRelayUrl(raw: string, ua: string, referer: string): string {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return raw;
+    if (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1') return raw;
+    if (!u.pathname.toLowerCase().endsWith('.m3u8')) return raw;
+    const q = new URLSearchParams();
+    q.set('url', raw);
+    q.set('m3u8', '1');
+    if (ua.trim()) q.set('ua', ua.trim());
+    if (referer.trim()) q.set('referer', referer.trim());
+    return `http://127.0.0.1:9978/?${q.toString()}`;
+  } catch {
+    return raw;
+  }
+}
+
 /** 直播频道专用播放入口（对齐上游 live_player_page._open）。
  *  关键点：聚合源（live.php 等）必须用频道 UA 跟随 302 取真实 m3u8，
- *  并把 UA 传给 mpv。绝不能走 enterPlayer 的蜘蛛 resolve（直播没有站点 key）。 */
+ *  并把 UA 传给 mpv。绝不能走 enterPlayer 的蜘蛛 resolve（直播没有站点 key）。
+ *  也绝不按「默认播放器」设置跳第三方 exe：直播只能用内置播放器。 */
 async function enterLivePlayer(
   title: string,
   url: string,
@@ -3694,6 +3719,14 @@ async function enterLivePlayer(
       if (resolved) playUrl = resolved;
     } catch (e) {
       console.warn('[Live] 解析最终地址失败，回退原地址', e);
+    }
+    // 直播 m3u8 经本机中继：mpv 直连容易被证书/防盗链挡住（日志 HTTP 660），
+    // 失败后界面只剩「使用系统播放器打开」。中继用请求头取清单并改写分片，
+    // 保证直播始终在应用内播放器里播放。非 m3u8 流保持直连，不影响实时性。
+    const relayed = liveRelayUrl(playUrl, effectiveUa, referer);
+    if (relayed !== playUrl) {
+      console.info('[Live] 内置中继播放 m3u8', { original: playUrl.slice(0, 120), relay: relayed.slice(0, 120) });
+      playUrl = relayed;
     }
     const headers: Record<string, string> = {};
     if (effectiveUa.trim()) headers['User-Agent'] = effectiveUa.trim();
