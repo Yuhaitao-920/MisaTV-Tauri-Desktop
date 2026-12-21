@@ -274,7 +274,43 @@ pub async fn fetch_home<R: Runtime>(
         vec!["true".to_string()]
     };
     let data = call(app, &key, &site.ext, method, args).await?;
-    parse_vod_list(&data, &site.name, page)
+    let mut list = parse_vod_list(&data, &site.name, page)?;
+
+    // 对齐上游 js_spider 94086a31a9：首页推荐为空时按分类回退。
+    // 豆瓣站把个人收藏置顶，优先公开分类（hot_gaia/tv_hot），再保留原首项；
+    // 不改动菜单顺序，也不向未声明这些分类的站点发额外请求。
+    if type_id.is_none() || type_id == Some("") {
+        if list.list.is_empty() && !list.categories.is_empty() {
+            let is_douban = super::config_rules::is_douban_site(
+                &site.key,
+                &site.api,
+                site.site_type,
+            );
+            let ids: Vec<String> = list.categories.iter().map(|c| c.id.clone()).collect();
+            for fallback_id in super::config_rules::js_home_fallback_ids(is_douban, &ids) {
+                let cat_args = vec![fallback_id.clone(), "1".to_string(), String::new()];
+                match call(app, &key, &site.ext, "categoryContent", cat_args).await {
+                    Ok(cat_data) => {
+                        if let Ok(cat_list) = parse_vod_list(&cat_data, &site.name, 1) {
+                            if !cat_list.list.is_empty() {
+                                list.list = cat_list.list;
+                                list.page_count = cat_list.page_count.max(1);
+                                log::info!(
+                                    "首页推荐为空，分类 {} 回退到 {} 条（站点 {}）",
+                                    fallback_id,
+                                    list.list.len(),
+                                    site.name
+                                );
+                                break;
+                            }
+                        }
+                    }
+                    Err(e) => log::debug!("分类 {} 回退失败: {e}", fallback_id),
+                }
+            }
+        }
+    }
+    Ok(list)
 }
 
 /// 通过蜘蛛搜索。

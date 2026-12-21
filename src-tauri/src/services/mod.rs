@@ -4,6 +4,7 @@ pub mod bt;
 pub mod chunk_proxy;
 pub mod chunk_stream;
 pub mod cms;
+pub mod config_rules;
 pub mod download;
 pub mod drive_rules;
 pub mod epg;

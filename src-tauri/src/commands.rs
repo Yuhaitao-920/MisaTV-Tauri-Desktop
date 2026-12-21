@@ -347,7 +347,9 @@ pub async fn import_subscription(
         raw_body
     };
 
-    let sites = cms::parse_subscription(&body)?;
+    // 从 URL 导入时带 baseUrl，支持订阅里的相对路径（./jar/x.jar、./a.js 等）。
+    let base_url = if is_url { url_copy.as_str() } else { "" };
+    let sites = cms::parse_subscription_with_base(&body, base_url)?;
     let mut next = store.snapshot();
     for site in &sites {
         if let Some(existing) = next.site_configs.iter_mut().find(|s| s.key == site.key) {

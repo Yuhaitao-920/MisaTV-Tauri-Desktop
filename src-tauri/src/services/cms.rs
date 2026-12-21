@@ -2,6 +2,8 @@ use serde_json::Value;
 
 use crate::models::{ParseConfig, SiteConfig, Vod, VodCategory, VodList};
 
+use super::config_rules;
+
 fn as_string(value: Option<&Value>) -> Option<String> {
     match value {
         Some(Value::String(s)) => Some(s.clone()),
@@ -23,11 +25,34 @@ fn as_bool(value: Option<&Value>) -> bool {
 ///   1. `{ "urls": [ {name, api, ...}, ... ] }` —— 精简订阅
 ///   2. `{ "sites": [ {key, name, type, api, ext, ...}, ... ] }` —— 完整 TVBox 配置（可含 spider 加固壳）
 /// api 中多地址用 + 分隔时取第一个；type=3 的 csp_xxxGuard 为蜘蛛类名，原样保留。
-pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
-    let root: Value =
-        serde_json::from_str(text.trim()).map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
+/// 配置正文预处理：先解 base64 包裹/图片内嵌订阅，再做宽松 JSON 清洗。
+/// 对齐上游 ConfigParser.parse / decodeBase64Payload / decodeEmbeddedBase64Payload。
+pub fn normalize_config_text(text: &str) -> String {
+    let trimmed = text.trim();
+    let decoded = if config_rules::looks_like_json_body(trimmed) {
+        trimmed.to_string()
+    } else {
+        config_rules::decode_base64_payload(trimmed)
+            .or_else(|| config_rules::decode_embedded_base64_payload(trimmed))
+            .unwrap_or_else(|| trimmed.to_string())
+    };
+    let sanitized = config_rules::sanitize_json(&decoded);
+    config_rules::escape_raw_newlines_in_strings(&sanitized)
+}
 
-    // 兼容 urls / sites 两种数组键；也允许根节点直接是数组
+pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
+    parse_subscription_with_base(text, "")
+}
+
+/// 带 baseUrl 的解析：相对路径（./xxx、../xxx）按订阅地址解析成绝对地址。
+pub fn parse_subscription_with_base(text: &str, base_url: &str) -> Result<Vec<SiteConfig>, String> {
+    let normalized = normalize_config_text(text);
+    let root: Value =
+        serde_json::from_str(normalized.trim()).map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
+
+    // 兼容 urls / sites 两种数组键；也允许根节点直接是数组。
+    // 上游还接受只有 `live` 别名的纯直播配置（没有 sites 也能导入）。
+    let empty: Vec<Value> = Vec::new();
     let items: &[Value] = if let Some(arr) = root.as_array() {
         arr
     } else if let Some(arr) = root
@@ -37,7 +62,7 @@ pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
     {
         arr
     } else {
-        return Err("订阅中没有 urls / sites 数组".to_string());
+        &empty
     };
 
     let mut sites = Vec::new();
@@ -45,44 +70,93 @@ pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
     for item in items {
         let name = as_string(item.get("name")).unwrap_or_default();
         let raw_api = as_string(item.get("api")).unwrap_or_default();
+        let key_raw = as_string(item.get("key")).unwrap_or_default();
+
+        // 分组标题（如 `--- 1 ---`）不是站点：上游标记为 SKIP/SEPARATOR，这里跳过。
+        let is_separator = name.trim().starts_with("---") && raw_api.is_empty();
+        if is_separator {
+            continue;
+        }
         if name.is_empty() || raw_api.is_empty() {
             continue;
         }
-        // 多 API 用 + 分隔取第一个；csp_ 蜘蛛类名不含 +，原样保留
-        let api = raw_api
-            .split('+')
-            .next()
-            .unwrap_or(&raw_api)
-            .trim()
-            .to_string();
+        // 多 API 用 + 分隔取第一个；csp_ 蜘蛛类名不含 +，原样保留。
+        let api_first = raw_api.split('+').next().unwrap_or(&raw_api).trim();
+        let api = if base_url.is_empty() {
+            api_first.to_string()
+        } else {
+            config_rules::resolve_relative(base_url, api_first)
+        };
         if api.is_empty() {
             continue;
         }
-        let key = as_string(item.get("key")).unwrap_or_else(|| name.clone());
+        let key = if key_raw.is_empty() { name.clone() } else { key_raw };
         if !seen.insert(key.clone()) {
             continue; // 去重：同一 key 只保留首个
         }
         let site_type = item.get("type").and_then(Value::as_i64).unwrap_or(0) as i32;
         // indexs 可能是数字（1）或布尔
         let indexs = as_bool(item.get("indexs"));
+        // py_ 前缀蜘蛛强制 filterable=1（对齐上游 ConfigParser）。
+        let filterable = key.starts_with("py_") || as_bool(item.get("filterable"));
+        // ext 里的相对路径（./lib/token.json、$$$ 多段、单引号 JSON）按 baseUrl 解析。
+        let ext_raw = as_string(item.get("ext")).unwrap_or_default();
+        let ext = if base_url.is_empty() {
+            ext_raw
+        } else {
+            resolve_ext_paths(&ext_raw, base_url)
+        };
         sites.push(SiteConfig {
             key,
             name,
             api,
             searchable: as_bool(item.get("searchable")),
             enabled: true,
-            filterable: as_bool(item.get("filterable")),
+            filterable,
             site_type,
-            ext: as_string(item.get("ext")).unwrap_or_default(),
+            ext,
             indexs,
             click: as_string(item.get("click")).unwrap_or_default(),
             play_url: as_string(item.get("playUrl")).unwrap_or_default(),
         });
     }
-    if sites.is_empty() {
+    // 只有 live 别名的纯直播配置也接受（sites 为空但不报错，由调用方看 lives）。
+    if sites.is_empty() && root.get("live").is_none() && root.get("lives").is_none() {
         return Err("订阅中没有可用的站点（urls / sites 均为空）".to_string());
     }
     Ok(sites)
+}
+
+/// ext 里的相对路径解析：支持 `$$$` 多段、单引号 JSON 包着的相对路径。
+fn resolve_ext_paths(ext: &str, base_url: &str) -> String {
+    if ext.is_empty() {
+        return String::new();
+    }
+    // `$$$` 多段：逐段解析相对路径。
+    if ext.contains("$$$") {
+        return ext
+            .split("$$$")
+            .map(|seg| config_rules::resolve_relative(base_url, seg))
+            .collect::<Vec<_>>()
+            .join("$$$");
+    }
+    // 单引号 JSON 串：把其中 `"key": "./path"` 的相对值解析掉。
+    if ext.trim_start().starts_with('{') || ext.trim_start().starts_with('\'') {
+        let unquoted = ext.trim().trim_matches('\'');
+        if let Ok(mut v) = serde_json::from_str::<Value>(unquoted) {
+            if let Some(obj) = v.as_object_mut() {
+                for (_, val) in obj.iter_mut() {
+                    if let Some(s) = val.as_str() {
+                        if s.starts_with("./") || s.starts_with("../") {
+                            *val = Value::String(config_rules::resolve_relative(base_url, s));
+                        }
+                    }
+                }
+            }
+            return serde_json::to_string(&v).unwrap_or_else(|_| ext.to_string());
+        }
+    }
+    config_rules::resolve_relative(base_url, ext)
 }
 
 /// 苹果 CMS 采集接口直接返回影片页（对齐上游 ConfigParser.decodeUrlSubscription）：

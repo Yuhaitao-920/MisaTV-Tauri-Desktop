@@ -608,9 +608,29 @@ export function parsePushInput(input: string): { link: string | null; error: str
     const uri = new URL(normalized);
     if (!uri.hostname || uri.username || uri.password) return { link: null, error: '链接地址无效（不能带账号信息）' };
   } catch { return { link: null, error: '链接地址无效' }; }
-  if (looksLikeShareLink(raw) || providerHint) return { link: raw, error: null };
+  if (looksLikeShareLink(raw) || providerHint) {
+    // 对齐上游 parsePushInput：分享文案常把四位提取码放在链接下一行，
+    // 补进链接的 pwd 参数；链接自带 pwd/password/passcode 时不覆盖。
+    return { link: applySharePasscode(text, raw), error: null };
+  }
   if (isLikelyVideoPage(raw)) return { link: null, error: '这是网页播放页，请使用「网盘免登录直链」或直接粘贴 m3u8/mp4 直链' };
   return { link: raw, error: null };
+}
+
+/**
+ * 从整段分享文案里提取"提取码/访问码/密码 xxxx"，补到链接的 pwd 参数（对齐上游 parsePushInput）。
+ * 只取四位字母数字，且链接已带 pwd 参数时不覆盖；忽略链接本身里的文字避免误取。
+ */
+export function applySharePasscode(fullText: string, link: string): string {
+  if (/[?&](?:pwd|password|passcode)=/i.test(link)) return link;
+  // 去掉链接片段后再找提取码，避免把 URL 里的参数当提取码。
+  const withoutLink = fullText.split(link).join(' ');
+  const m = /(?:提取码|访问码|密码)\s*[:：]?\s*([a-zA-Z0-9]{4})(?![a-zA-Z0-9])/.exec(withoutLink);
+  if (!m) return link;
+  const hash = link.indexOf('#');
+  const end = hash < 0 ? link.length : hash;
+  const sep = link.includes('?') ? '&' : '?';
+  return link.slice(0, end) + `${sep}pwd=${m[1]}` + link.slice(end);
 }
 
 export function pushPlayDialog(handlers: FeatureHandlers) {

@@ -119,6 +119,7 @@ import {
   bindImmersive, renderImmersiveHome,
   wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
 } from './pages/immersive';
+import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
 import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
@@ -3870,6 +3871,16 @@ function renderBackButton() {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' || e.key === 'Backspace') {
     if (overlay !== 'none') goBack();
+  }
+  // 沉浸模式（对齐上游 eebce46198）：焦点丢失到 body/容器时，方向键先把焦点
+  // 恢复到活动卡片，避免浏览器几何遍历把方向键送到别的区域。
+  if (shouldRestoreFocus(e.key, document.activeElement, overlay !== 'none', viewMode === 'immersive')) {
+    const host = document.getElementById('view-root') ?? document.getElementById('app');
+    const target = host && pickRestoreTarget(host);
+    if (target) {
+      target.focus();
+      e.preventDefault();
+    }
   }
 });
 
