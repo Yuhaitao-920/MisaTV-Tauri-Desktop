@@ -1180,6 +1180,19 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.73-portable.zip` 12,767,674 B，SHA256 `9b2180a7b50ae3bbcfe2cd58205b1e14ed908dbf468e34753bcdd3ebdba75dce`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 
+### 交付校验（v2.74，2026-12-21，第三十轮审计：对齐上游三个 Windows 修复提交的纯规则层）
+
+- **同步**：`git fetch origin main && git reset --hard origin/main` 对齐 v2.73（`6c824c4`），`HEAD...origin/main = 0 0`；已读「接续开发须知」。上游新增三个提交：`1c9a8a38ee`（切集预加载交接）、`e72caf619b`（JAR 校验和文件名规范化）、`ed18dd751e`（夸克公开分享免登录浏览选集）。
+- **补齐 4 项**（详见版本脉络行 v2.74）：JAR 缓存规格（方向标记清洗/md5 缓存键/legacy 复用/下载校验，接入 ensure_jar）；网盘描述符解析与自然排序（接入分享列表/选集/推送输入）；夸克分享引用提取（四形态）；切集交接判定纯函数。
+- **本地校验**：`npm run build` 通过（35 模块，tsc 无错）；Rust 纯规则单测 16/16（独立 crate 跑通，绕开本机缺 dlltool 的 Tauri 链接限制）；前端规则自检 7/7；tsc 全量类型检查通过。
+- **代码提交**：`5365890`（11 文件 737 行）；git push 本次通道正常，`HEAD...origin/main = 0 0`。
+- **CI**：run `50800034223` Desktop success（head sha `5365890`）。Android APK failure 为既有无关问题。
+- **Release**：v2.74（id `491197051`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.74
+- 全内置 MSI `MisaTV-Tauri-v2.74-full.msi` 182,190,241 B，SHA256 `0b2286e08d5177981b012b947129d681ea5a9e64069b1376de324acb7ea8e311`
+- 瘦包 MSI `MisaTV-Tauri-v2.74-thin.msi` 7,778,304 B，SHA256 `f90bd8fb04256f3c3c79b490a5c5422b644a013af4a855d067e1ef14f0d0617c`
+- 便携 ZIP `MisaTV-Tauri-v2.74-portable.zip` 12,780,219 B，SHA256 `90d6b0666ee3508d4ba202274808a95415b9629c4f938cc3e913e6adcbe2f034`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；便携包内含 `2.74.0` 安装文件。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
