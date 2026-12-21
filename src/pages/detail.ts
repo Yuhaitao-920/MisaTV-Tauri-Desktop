@@ -2,7 +2,7 @@ import { icons } from '../components/icons';
 import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
 import { canonicalEpisodeTokenForName } from '../matching-rules';
-import { compareDriveNames } from '../drive-rules';
+import { compareEpisodeNames } from '../drive-rules';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -84,11 +84,12 @@ export function parseLines(vod: Vod | null): Array<{ name: string; episodes: Epi
       episodes,
     };
   }).filter((l) => l.episodes.length).map((line) => {
-    // 网盘长文件名选集按自然序（第2集排第10集前，对齐上游 compareDriveNames）。
+    // 网盘长文件名选集按集号排序（E20/E06 乱序修复）：优先 E 集号/第N集，
+    // 忽略体积前缀 [2.4GB]，对齐上游 compareDriveNames 的自然序语义。
     // 仅当该线路所有集名都非「第N集」兜底名时才排序，避免打乱上游已给定的顺序。
     const named = line.episodes.filter((e) => !/^第\d+集$/.test(e.name));
     if (named.length === line.episodes.length && line.episodes.length > 1) {
-      line.episodes.sort((a, b) => compareDriveNames(a.name, b.name));
+      line.episodes.sort((a, b) => compareEpisodeNames(a.name, b.name));
     }
     return line;
   });

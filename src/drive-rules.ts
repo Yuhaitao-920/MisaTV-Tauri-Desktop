@@ -46,6 +46,63 @@ export function sortByDriveName<T extends { name: string }>(items: T[]): T[] {
 }
 
 /**
+ * 选集名排序：优先按 E 集号 / 第N集 / 纯数字集号，忽略体积前缀 `[2.4GB]`。
+ *
+ * 网盘文件名常带体积前缀（如 `[2.4GB]E20.mp4`），纯自然排序会先比体积数字
+ * 导致集号全乱（截图里 E20/E06/E11 乱序）。上游界面把体积单独显示、文件名
+ * 本身不带体积，所以上游 compareDriveNames 无需处理；桌面端把体积拼进了名字，
+ * 这里补一个"集号优先"的排序键，保持上游自然序语义的同时修正体积累加干扰。
+ */
+export function episodeSortKey(name: string): { hasEp: boolean; ep: number; rest: string } {
+  // 集号候选：E20 / EP20 / 第20集 / S01E20（取最后一个 E 段）/ 裸 20。
+  let ep: number | null = null;
+  const eMatch = /(?:^|[^A-Za-z])[Ee](\d{1,4})(?![0-9])/g;
+  let m: RegExpExecArray | null;
+  let last: number | null = null;
+  while ((m = eMatch.exec(name)) !== null) last = Number(m[1]);
+  if (last !== null) ep = last;
+  if (ep === null) {
+    const cn = /(?:第|EP\.?|episode\s*)(\d{1,4})\s*(?:集|话)?/i.exec(name);
+    if (cn) ep = Number(cn[1]);
+  }
+  // 去掉体积标记、方括号备注和文件扩展名，避免把 2.4GB / .mp4 里的数字当集号。
+  const withoutSize = name
+    .replace(/\.[A-Za-z0-9]{1,5}$/, '') // 扩展名 .mp4/.mkv/.ts
+    .replace(/\[?\d+(?:\.\d+)?\s*(?:GB|MB|TB|KB)\]?/gi, ' ')
+    .replace(/\[[^\]]*\]/g, ' ');
+  if (ep === null) {
+    // 裸数字仅在"独立成段"（前后是非数字或边界）时取，且排除小数（体积残留）。
+    const bare = /(?:^|[\s_\-.])(\d{1,4})(?=[\s_\-.]|$)/.exec(withoutSize);
+    if (bare) ep = Number(bare[1]);
+  }
+  // 剩余文本用于同集号的稳定比较（去掉体积和集号）。
+  const rest = withoutSize
+    .replace(/(?:^|[^A-Za-z])[Ee]\d{1,4}(?![0-9])/g, '')
+    .replace(/(?:第|EP\.?|episode\s*)\d{1,4}\s*(?:集|话)?/gi, '')
+    .trim();
+  return { hasEp: ep !== null, ep: ep ?? 0, rest };
+}
+
+/** 选集名排序比较函数：集号升序，同集号按剩余文本自然序，无集号回退自然排序。 */
+export function compareEpisodeNames(a: string, b: string): number {
+  const ka = episodeSortKey(a);
+  const kb = episodeSortKey(b);
+  if (ka.hasEp && kb.hasEp) {
+    if (ka.ep !== kb.ep) return ka.ep - kb.ep;
+    return compareDriveNames(ka.rest, kb.rest);
+  }
+  // 一边有集号一边没有：有集号的排前（网盘目录/正片优先）。
+  if (ka.hasEp !== kb.hasEp) return ka.hasEp ? -1 : 1;
+  return compareDriveNames(a, b);
+}
+
+/** 对选集数组按集号排序（原地）。 */
+export function sortByEpisodeName<T extends { name: string }>(items: T[]): T[] {
+  items.sort((a, b) => compareEpisodeNames(a.name, b.name));
+  return items;
+}
+
+/**
  * 文本匹配候选 = 原文 + 逐层 percent-decode（≤3 轮，非法 % 序列停止）。
  * jar 常把分享链接塞进 `do=pan` 代理地址的 query 并 percent-encode，
  * 裸正则匹配不到；对齐上游 shareTextCandidates。

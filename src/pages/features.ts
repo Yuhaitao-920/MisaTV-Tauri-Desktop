@@ -1,5 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
-import { sortByDriveName, shareTextCandidates } from '../drive-rules';
+import { sortByEpisodeName, shareTextCandidates } from '../drive-rules';
 import {
   netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin, saveNetdisk,
   ucTvCreate, ucTvPoll, ucTvExchange,
@@ -504,7 +504,7 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
     if (!cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
     result.textContent = '解析中…';
     try {
-      const files: ShareFile[] = sortByDriveName(await netdiskResolve(provider, url, cookie));
+      const files: ShareFile[] = sortByEpisodeName(await netdiskResolve(provider, url, cookie));
       result.innerHTML = files.length
         ? files.map((f) => `
             <div class="list-row" data-stream="${esc(f.downloadUrl)}" data-name="${esc(f.name)}">
