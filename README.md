@@ -1115,6 +1115,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.68-portable.zip` 12,274,312 B，SHA256 `04ca33b434ac8139f648b81ba85085021fd7c0ba3516535273de338dc975bf8c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304`）均通过。
 
+### 交付校验（v2.69，2026-12-21，第二十五轮审计：一次补齐 4 个空头承诺）
+
+- **同步**：本地影子提交与远端分叉 9/9 但 tree 完全一致，`reset --hard origin/main` 归零后 `HEAD...origin/main = 0 0`；上游 HEAD 仍 `0f0691be0a`（仅 CI 镜像修复，功能面无新增）。
+- **补齐 4 项**（详见版本脉络表 v2.69 行）：本地媒体库真扫描+直接播放、局域网同步（HTTP 9979 `/sync` + 配对码 + LWW/墓碑合并）、设备流转真功能（UDP 9981 发现 + `/flow` 推送/确认/播放 + `/flow-progress` 回传）、迅雷云盘登录（账号密码/短信/refresh_token，只存令牌）。
+- **本地校验**：`npm run build`、`cargo check --offline` 通过；84 项 Rust 单测全绿（新增局域网路由/URL 归一/令牌比较/报文解析、SHA1/设备签名/验证码签名/短信挑战、本地媒体扩展名过滤共 7 项）。
+- **CI**：run `50748226356` success（head sha `69250d2dcd`）；影子提交远端 commit `69250d2dcd`、tree `2b4035c2e1`（与本地 HEAD tree 完全一致）。旧 run `50747943943` 已取消，避免重复发布。
+- **Release**：v2.69（id `490846129`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.69
+- 全内置 MSI `MisaTV-Tauri-v2.69-full.msi` 182,194,337 B，SHA256 `599e10eca2b804d4eb2a2d338f648c3f4570d007d8ab85a5d5fc66d438cdf9b7`
+- 瘦包 MSI `MisaTV-Tauri-v2.69-thin.msi` 7,757,824 B，SHA256 `7566950703364094b62fe283a43c400309fe5cb3365539fc625d500f34b81cfa`
+- 便携 ZIP `MisaTV-Tauri-v2.69-portable.zip` 12,715,518 B，SHA256 `8d2d547112a405abd0b91839261b814d904056b1cc3ffe072970248b7bb4b4b0`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
