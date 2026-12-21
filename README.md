@@ -1089,6 +1089,18 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.66-portable.zip` 12,125,465 B，SHA256 `78a5fec3a2996a2ab731337733412d4f40f01bfa7c371119a33add3f75efa3bc`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 
+### 交付校验（v2.67，2026-12-21，第二十三轮审计：收藏功能闭环 + 单条历史删除 bug 修复）
+
+- **同步**：git fetch 502，API 核对本地 HEAD tree `ae7f207f49` 与远端 main 一致（基线 v2.66）。上游 HEAD `0f0691be0a`（12-21 仅 CI 镜像修复，功能面无新增），全量下载上游 556 个 dart 文件审计。
+- **补齐 5 项**（详见版本脉络表 v2.67 行）：①收藏更新检测（`FavoriteItem` 加 8 字段 + `check_favorite_updates` 并发回源比对指纹，首次建基线、之后变化标「有更新」）；②编辑收藏标题/备注（`update_favorite` + 追剧卡片编辑按钮）；③标记已读（`mark_favorite_seen`，进详情前异步清标记 + 真实片名/sourceKey 构造 Vod 补选集）；④追剧中心 UI（检查更新按钮 + N 部有更新摘要 + 红色徽标 + 更新提示）；⑤单条历史删除（真 bug：此前「✕」一律 `clearHistory()` 清空整表，现改走 `remove_history` 带墓碑 + 收藏走取消收藏）。
+- **本地校验**：`npm run build`、`cargo check --offline` 通过；74 项 Rust 单测全绿（新增 `favorite_signature` 4 项：空详情/备注+线路集数/集数变化/裸地址用集号不写 URL）。
+- **CI**：run `50732307316` success（head sha `02a37188a3`）；影子提交远端 commit `02a37188a3`、tree `c87a6f0764`（与本地 HEAD tree 完全一致）。
+- **Release**：v2.67（id `490741216`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.67
+- 全内置 MSI `MisaTV-Tauri-v2.67-full.msi` 181,862,561 B，SHA256 `ac10083d53d3b9f28c7041cd0f600e7959d5ad44ba63e1fd11ef91f0bfd0d3cf`
+- 瘦包 MSI `MisaTV-Tauri-v2.67-thin.msi` 7,454,720 B，SHA256 `ad1a948d51305a56bd2bcab3be22610d3d39151391e991e52bcc0b34a506f460`
+- 便携 ZIP `MisaTV-Tauri-v2.67-portable.zip` 12,211,558 B，SHA256 `2c0836b2695fbc049c851baf008faaa4b1db38b52bf9ee5f0700c0a10b49a497`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304`）均通过。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
