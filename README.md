@@ -1194,6 +1194,20 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.74-portable.zip` 12,780,219 B，SHA256 `90d6b0666ee3508d4ba202274808a95415b9629c4f938cc3e913e6adcbe2f034`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；便携包内含 `2.74.0` 安装文件。
 
+### 交付校验（v2.75，2026-12-21，第三十一轮审计：一次补齐 4 处上游缺口 + 用户真机反馈 2 项）
+
+- **同步**：`git fetch origin main && git reset --hard origin/main` 对齐 v2.74（`4e20948`），`HEAD...origin/main = 0 0`；已读「接续开发须知」。上游最新提交仍是 `ed18dd751e`（v2.74 已对齐），故回查更早只做纯规则/未接真功能的提交。
+- **补齐 4 项**（详见版本脉络行 v2.75）：订阅配置解析容错（config_rules.rs）、豆瓣首页分类回退、分享文案提取码补 pwd、沉浸模式方向键焦点恢复。
+- **同版追加用户真机反馈 2 项**：百度登录框强制弹出（Rust 明确报凭据缺失时不再被 hasDriveAccount 跳过）、选集按 E 集号排序（compareEpisodeNames 忽略体积前缀，修复截图 E20/E06/E11 乱序）。
+- **本地校验**：Rust 纯规则单测 10/10（独立 crate 跑通，绕开本机缺 dlltool）、前端规则自检 22/22（沉浸 8 + 提取码 6 + 集号排序 8）、tsc 全量类型检查通过、`npm run build` 通过（36 模块）、4 个改动 Rust 文件语法解析通过。
+- **代码提交**：`6f83cd4`（4 项，13 文件）+ `d29b7ec`（用户反馈 2 项，5 文件）；git push 通道正常，`HEAD...origin/main = 0 0`。
+- **CI**：首轮 `50805543761` success（head `6f83cd4`），用户反馈修复后复编 `50809447656` success（head `d29b7ec`）。Android APK failure 为既有无关问题。
+- **Release**：v2.75（id `491267728`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.75
+- 全内置 MSI `MisaTV-Tauri-v2.75-full.msi` 182,182,049 B，SHA256 `4ddcfa75292e6a93cb0bbe20ab44771cfa07439764f79758c48b8560e33d526c`
+- 瘦包 MSI `MisaTV-Tauri-v2.75-thin.msi` 7,794,688 B，SHA256 `2805566957d40ea3d4e881ff294e23c62bfc35e46edd443d9c471e44f3fc0572`
+- 便携 ZIP `MisaTV-Tauri-v2.75-portable.zip` 12,783,420 B，SHA256 `c9e785d95e0c3972609ecd9ddd3b1cc63d21b11f6b734ba55f1d76b5549557f1`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；便携包内含 `2.75.0` 安装文件。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
