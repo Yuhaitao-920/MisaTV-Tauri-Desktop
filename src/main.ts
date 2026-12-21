@@ -123,6 +123,8 @@ import {
   wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
 } from './pages/immersive';
 import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
+import { ctrlDigitTabIndex, isFindShortcut, isPlainEscape } from './shortcuts';
+import { resolveLoginProvider } from './drive-provider';
 import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
@@ -3639,11 +3641,13 @@ async function doEnterPlayer(
     // 但"还没有配置 Cookie / 请先登录"这类是蜘蛛明确报凭据不可用——即使前端
     // 存过旧 Cookie 也必须弹框（存过≠能用），否则用户只看到 toast、登录框永远不出。
     // 只有分享失效（HTTP 404 / 链接取消）才尊重 hasDriveAccount，避免反复要求扫码。
-    // 用户点的是哪条线路（flag）就以哪条为准：错误文案里常同时出现多家网盘名，
-    // 之前把 flag+message 混在一起按「夸克优先」识别，点百度线路也会弹出夸克扫码框。
-    const flagHint = driveHint(flag);
-    const hint = flagHint || driveHint(`${flag} ${play.message} ${resolveError}`);
+    // 网盘识别（修复点百度线路却弹夸克）：聚合站所有线路 flag 常统一叫「夸克原画」，
+    // 不能按 flag 优先。按可信度：蜘蛛错误前缀 [baidu](auth) > 播放 id 描述符 a 字段
+    // > flag 线路名；最后才退回文案模糊匹配。日志佐证：id=base64({"a":"baidu"})、
+    // message=[baidu](auth)，旧逻辑 flagHint=quark 直接误判。
     const combined = `${resolveError} ${play.message ?? ''}`;
+    const hint = resolveLoginProvider({ message: combined, descriptor: url, flag })
+      ?? driveHint(`${flag} ${play.message} ${resolveError}`);
     const credentialsMissing = /没有配置|未配置|请先(去)?(配置中心)?登录|需要登录|cookie.*(失效|过期|无效)|未登录/i.test(combined);
     const shareDead = /(404|失效|已取消|不存在|removed)/i.test(combined) && !credentialsMissing;
     const needLogin = hint && (credentialsMissing || !(await hasDriveAccount(hint))) && !shareDead;
@@ -3984,9 +3988,49 @@ function renderBackButton() {
   slot.querySelector('#back-fab')?.addEventListener('click', () => goBack());
 }
 
+/** 对齐上游 DiscoveryNavigation：Ctrl+F 从任意页面跳到搜索页并聚焦输入框（不自动搜索）。 */
+function focusSearchInput() {
+  overlay = 'none';
+  currentTab = 'search';
+  void renderTab().then(() => {
+    const input = app.querySelector<HTMLElement>('#page-host')?.querySelector<HTMLInputElement>('#search-input');
+    input?.focus();
+  });
+}
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' || e.key === 'Backspace') {
+  // 输入框内的按键交给输入框本身，不触发全局导航/搜索快捷键。
+  const active = document.activeElement;
+  const inInput = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || (active instanceof HTMLElement && active.isContentEditable);
+
+  // 对齐上游 app_shell.dart：Ctrl+1..6 按导航顺序切页（仅桌面无覆盖层、非输入态）。
+  // 覆盖层（详情/播放器/弹窗）打开时不响应，避免误退出播放器或详情。
+  if (!inInput && overlay === 'none') {
+    const tabIdx = ctrlDigitTabIndex(e as KeyboardEvent, tabs.length);
+    if (tabIdx !== null) {
+      e.preventDefault();
+      overlay = 'none';
+      currentTab = tabs[tabIdx].key as TabKey;
+      void renderTab();
+      return;
+    }
+    // 对齐上游 DiscoveryNavigation：Ctrl+F 站内搜索。
+    if (isFindShortcut(e as KeyboardEvent)) {
+      e.preventDefault();
+      focusSearchInput();
+      return;
+    }
+  }
+
+  if (isPlainEscape(e as KeyboardEvent)) {
+    // Esc 先收起搜索输入/焦点态，再处理覆盖层返回（对齐上游 Esc 收起 + 返回）。
+    if (inInput && currentTab === 'search' && overlay === 'none') {
+      (active as HTMLElement).blur();
+      return;
+    }
     if (overlay !== 'none') goBack();
+  } else if (e.key === 'Backspace' && overlay !== 'none') {
+    goBack();
   }
   // 沉浸模式（对齐上游 eebce46198）：焦点丢失到 body/容器时，方向键先把焦点
   // 恢复到活动卡片，避免浏览器几何遍历把方向键送到别的区域。

@@ -7,6 +7,7 @@ import {
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
+import { copyableText } from '../shortcuts';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -1155,6 +1156,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       .join('');
     sheet.innerHTML = `
       <div class="player-sheet__head">播放设置 <button data-sheet-close>✕</button></div>
+      <div class="panel__title">播放链接<small>对齐上游「更多 → 复制播放直链」</small></div>
+      <div class="setting-item" data-copy-link title="复制当前播放直链"><span class="setting-item__label">复制播放直链</span><span class="setting-item__value">${icons.link} 复制</span></div>
       <div class="panel__title">画面比例</div>
       <div class="setting-chips">${aspectRow}</div>
       <div class="panel__title">音轨</div>
@@ -1217,6 +1220,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         mpv.setProperty('time-pos', String(pos)).catch(() => {});
         sheet.style.display = 'none'; toast(`已跳转到 ${fmt(pos)}`);
       }));
+    // 对齐上游「更多 → 复制播放直链」：只复制当前播放 URL，不携带请求头/Cookie。
+    sheet.querySelector<HTMLElement>('[data-copy-link]')?.addEventListener('click', () => {
+      const link = copyableText(ctx.url);
+      if (!link) { toast('暂无可复制的播放地址'); return; }
+      void navigator.clipboard.writeText(link).then(
+        () => toast('播放直链已复制'),
+        () => toast('复制失败，请检查剪贴板权限'),
+      );
+    });
   };
 
   // 截图

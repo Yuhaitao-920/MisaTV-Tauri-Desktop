@@ -3,6 +3,7 @@ import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
 import { canonicalEpisodeTokenForName } from '../matching-rules';
 import { compareEpisodeNames } from '../drive-rules';
+import { copyableText } from '../shortcuts';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -127,6 +128,7 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
           <button class="icon-btn detail-back" data-detail-back title="返回">${icons.back}</button>
           <span class="detail-topbar__title" data-tauri-drag-region>${escapeHtml(title)}</span>
           <span class="detail-topbar__actions">
+            <button class="icon-btn" data-copy-title title="复制名称">${icons.link}</button>
             <button class="icon-btn" data-share title="分享">${icons.share}</button>
             <button class="icon-btn" data-fav title="收藏">${icons.heart}</button>
             <button class="icon-btn" data-win-min title="最小化">${icons.minimize}</button>
@@ -266,6 +268,17 @@ export function bindDetail(
   // 顶部「继续播放」：播放当前选中集（默认第 1 集）。
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
+  // 对齐上游详情页「复制名称」：复制纯片名，成功时按钮短暂反馈。
+  root.querySelector<HTMLButtonElement>('[data-copy-title]')?.addEventListener('click', (ev) => {
+    const name = copyableText(vod?.name);
+    if (!name) return;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    void navigator.clipboard.writeText(name).then(() => {
+      const old = btn.title;
+      btn.title = '已复制名称';
+      window.setTimeout(() => { btn.title = old; }, 1500);
+    }, () => { /* 剪贴板不可用时静默 */ });
+  });
   root.querySelectorAll<HTMLButtonElement>('[data-fav]').forEach((b) => b.addEventListener('click', onFavorite));
   // 分享：把当前影片标题 + 当前选中集的播放地址交给上层复制到剪贴板。
   root.querySelectorAll<HTMLButtonElement>('[data-share]').forEach((b) => b.addEventListener('click', () => {
