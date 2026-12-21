@@ -1822,3 +1822,12 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .sp-feed { max-height: 180px; overflow-y: auto; font-size: 12px; line-height: 1.7; padding: 8px 10px; border-radius: 10px; background: var(--surface-2, rgba(127,127,127,.08)); }
 .sp-feed > div { padding: 1px 0; word-break: break-word; }
 .sp-feed b { color: var(--accent); font-weight: 600; }
+
+/* 检查更新（对齐上游 UpdateService 弹窗） */
+.update-check { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--divider); border-radius: 12px; background: var(--card-2, rgba(127,127,127,.06)); }
+.update-check__row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--text-dim); }
+.update-check__row b { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+.update-check__status { margin-top: 10px; font-size: 13px; color: var(--text); line-height: 1.6; }
+.update-check__status b { color: var(--accent); }
+.update-check__notes { margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; line-height: 1.7; color: var(--text-dim); padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); }
+.update-check__notes[hidden] { display: none; }

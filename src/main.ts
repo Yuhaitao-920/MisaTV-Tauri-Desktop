@@ -68,6 +68,7 @@ import {
   type VodCategory,
   type VodList,
 } from './api';
+import { checkUpdate } from './update';
 import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
@@ -85,7 +86,7 @@ import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
-import { bindSettings, renderSettings, type SettingsPageKey } from './pages/settings';
+import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
 import { bindPlayer, renderPlayer, setSyncplayActive, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
@@ -900,18 +901,61 @@ function renderLogDialog() {
   void load();
 }
 
-function renderAboutDialog() {
+function renderAboutDialog(version = APP_VERSION) {
   const el = document.createElement('div');
   el.className = 'overlay';
   el.innerHTML = `
-    <div class="dialog">
-      <h2>关于 MisaTV-Rust</h2>
-      <p>Rust + Tauri 2 + libmpv 实现的通用播放外壳，GPL-3.0 开源，标注上游 yagami-hue/MisaTV。</p>
+    <div class="dialog dialog--wide">
+      <h2>关于 MisaTV 桌面版</h2>
+      <p>Rust + Tauri 2 + 内置 mpv 实现的 Windows 桌面端，GPL-3.0 开源，标注上游 yagami-hue/MisaTV。</p>
       <p>本项目不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅由使用者自行提供，其合法性与后果由使用者自行承担。</p>
-      <div class="dialog__actions"><button class="btn-primary" data-close>知道了</button></div>
+      <div class="update-check" id="update-check">
+        <div class="update-check__row"><span>当前版本</span><b>${escapeHtml(version)}</b></div>
+        <div class="update-check__status" id="update-status">正在检查更新…</div>
+        <div class="update-check__notes" id="update-notes" hidden></div>
+      </div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-open-releases hidden id="update-releases">前往发布页</button>
+        <button class="btn-ghost" data-open-download hidden id="update-download">下载安装包</button>
+        <button class="btn-primary" data-close>关闭</button>
+      </div>
     </div>`;
   document.body.appendChild(el);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+
+  // 真检查更新（对齐上游 UpdateService）：latest → releases 列表 → tags 三级回退。
+  const status = el.querySelector<HTMLElement>('#update-status')!;
+  const notes = el.querySelector<HTMLElement>('#update-notes')!;
+  const btnReleases = el.querySelector<HTMLElement>('#update-releases')!;
+  const btnDownload = el.querySelector<HTMLElement>('#update-download')!;
+  let htmlUrl = '';
+  let downloadUrl = '';
+  btnReleases.addEventListener('click', () => { if (htmlUrl) void openExternal(htmlUrl).catch(() => showToast('无法打开浏览器')); });
+  btnDownload.addEventListener('click', () => { if (downloadUrl) void openExternal(downloadUrl).catch(() => showToast('无法打开浏览器')); });
+
+  void checkUpdate(version).then(({ release, hasUpdate }) => {
+    if (!release) {
+      status.textContent = '暂时无法获取版本信息（网络不可用或仓库暂无发布）。';
+      return;
+    }
+    htmlUrl = release.htmlUrl;
+    downloadUrl = release.downloadUrl;
+    if (hasUpdate) {
+      status.innerHTML = `发现新版本 <b>${escapeHtml(release.tag)}</b>`;
+      if (release.notes) {
+        notes.textContent = release.notes.length > 1200 ? release.notes.slice(0, 1200) + '…' : release.notes;
+        notes.hidden = false;
+      }
+      btnReleases.hidden = false;
+      if (downloadUrl) btnDownload.hidden = false;
+    } else {
+      status.textContent = '已是最新版本。';
+    }
+  }).catch(() => {
+    status.textContent = '检查更新失败，请稍后重试或前往发布页查看。';
+    htmlUrl = `https://github.com/${'Yuhaitao-920/MisaTV-Tauri-Desktop'}/releases`;
+    btnReleases.hidden = false;
+  });
 }
 
 function escapeHtml(s: string) {
