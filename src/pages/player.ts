@@ -6,6 +6,7 @@ import {
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
+import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -14,6 +15,14 @@ export function setSyncplayActive(active: boolean) { syncplayActive = active; }
 
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
 const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
+
+/** 轨道展示名：复用上游 track_language.dart 把 chi/eng/jpn 等转成中文。 */
+const trackLabel = (t: TrackInfo, fallback: string): string => {
+  const title = (t.title || '').trim();
+  const lang = trackLanguageLabel(t.lang || '');
+  if (title && lang && !title.toLowerCase().includes(lang)) return `${title} · ${lang}`;
+  return title || lang || `${fallback} ${t.id}`;
+};
 
 export interface PlayerContext {
   title: string;
@@ -555,6 +564,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let overlayRate = s.defaultRate;
   let overlayBufferSec = 0;
   let overlayKbps = 0;
+  // v2.72：对齐上游 NetworkSpeedSmoother —— 中位滤尖峰 + 不对称指数平滑。
+  const netSmoother = new NetworkSpeedSmoother();
 
   const applyOverlayStyle = () => {
     overlayRoot.style.display = overlayVisible ? 'block' : 'none';
@@ -1114,9 +1125,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       <div class="panel__title">画面比例</div>
       <div class="setting-chips">${aspectRow}</div>
       <div class="panel__title">音轨</div>
-      ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '音轨 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
+      ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '音轨'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
       <div class="panel__title">字幕</div>
-      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(t.title || t.lang || '字幕 ' + t.id)}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无字幕轨，可在设置中加载外挂字幕</div>'}
+      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无字幕轨，可在设置中加载外挂字幕</div>'}
       <div class="panel__title">字幕时间偏移<small>对齐上游 subtitle_shift</small></div>
       <div class="setting-chips">
         <button class="setting-chip" data-subshift="-5">-5s</button>
@@ -1669,7 +1680,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           overlayVolume = n(vol) || 100;
           overlayRate = n(spd) || s.defaultRate;
           overlayBufferSec = n(buf);
-          overlayKbps = n(cs) / 1000; // bytes/s -> kb/s
+          // cache-speed 是 bytes/s；上游播放器按 bit/s 平滑，展示时再换回 kb/s。
+          overlayKbps = netSmoother.add(n(cs) * 8) / 1000;
           renderOverlay();
         }).catch(() => { renderOverlay(); });
       }

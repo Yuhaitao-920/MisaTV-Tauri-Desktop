@@ -29,7 +29,10 @@ export type FollowView = 'works' | 'calendar' | 'members' | 'stats' | 'lines' | 
 export interface FollowHandlers {
   onView: (view: FollowView) => void;
   /** 播放/续播。extra 存在时直达指定集并从 startSec 续播（对齐上游 continueTarget）。 */
-  onPlay: (id: string, title: string, extra?: { episodeKey: string; episodeIndex: number; startSec: number }) => void;
+  onPlay: (id: string, title: string, extra?: {
+    episodeKey: string; episodeIndex: number; startSec: number;
+    episodeName?: string; episodeNumber?: number;
+  }) => void;
   onToggleWatched: (workId: string, epId: string) => void;
   onToggleReminder: (workId: string) => void;
   onSetGroup: (workId: string, group: string) => void;
@@ -52,6 +55,8 @@ export interface FollowHandlers {
   favoriteChecking?: boolean;
   /** 追剧提醒设置（静默时段 / 检查间隔 / 通知权限，对齐上游 FollowReminderScopeSettings）。 */
   onReminderSettings?: () => void;
+  /** 家长许可集合管理（对齐上游 FamilyAllowanceBook）。 */
+  onFamilyAllowances?: () => void;
   /** 切换追剧状态（想看/在看/已看完，对齐上游 FollowStatus）。 */
   onSetStatus?: (workId: string, status: FollowStatus) => void;
   /** 标记作品已完结/未完结（对齐上游 FollowWork.ended）。 */
@@ -200,7 +205,7 @@ function renderWorks(state: AppState | null, checking: boolean): string {
         const stLabel = st === 'completed' ? '已看完' : st === 'watching' ? '在看' : '想看';
         // 续播目标：可打开时把目标集 key 与起点随按钮带上，供 main.ts 直达续播。
         const playData = t.canOpen
-          ? `data-follow-play="${esc(w.id)}" data-play-ep="${esc(t.episodeKey ?? '')}" data-play-idx="${t.episodeIndex ?? -1}" data-play-start="${Math.round(t.startMs / 1000)}"`
+          ? `data-follow-play="${esc(w.id)}" data-play-ep="${esc(t.episodeKey ?? '')}" data-play-idx="${t.episodeIndex ?? -1}" data-play-start="${Math.round(t.startMs / 1000)}" data-play-name="${esc(t.episodeName ?? '')}" data-play-num="${t.episodeNumber ?? -1}"`
           : `data-follow-play="${esc(w.id)}"`;
         return `<div class="follow-card" data-follow-work="${esc(w.id)}">
           <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}${badge}<span class="follow-card__status follow-card__status--${st}">${stLabel}</span></div>
@@ -323,10 +328,13 @@ function renderMembers(state: AppState | null): string {
       <div class="member-card ${m.id === active ? 'is-active' : ''}" data-switch-member="${esc(m.id)}">
         <div class="member-avatar">${avatarGlyph(m)}</div>
         <div class="member-name">${esc(m.name)} ${m.child ? '<span class="member-badge">儿童</span>' : ''}</div>
-        <div class="member-meta">${m.isDefault ? '默认档案' : `分级 ${m.maxRating}+`}</div>
+        <div class="member-meta">${m.isDefault ? '默认档案' : `分级 ${m.maxRating}+`} · ${m.allowSearch ? '可搜索' : '禁搜索'} · ${m.allowDownloads ? '可下载' : '禁下载'}</div>
         <button class="follow-btn" data-edit-member="${esc(m.id)}">${icons.tune} 编辑</button>
       </div>`).join('')}</div>
-    <button class="btn-tonal" data-add-member>${icons.plus} 添加成员</button>
+    <div class="follow-members__actions">
+      <button class="btn-tonal" data-add-member>${icons.plus} 添加成员</button>
+      <button class="btn-ghost" data-family-allowances>${icons.tune} 家长许可</button>
+    </div>
   </div>`;
 }
 
@@ -411,7 +419,13 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
       const title = el.closest('.follow-card')?.querySelector('.follow-card__title')?.textContent ?? id;
       const epKey = el.dataset.playEp ?? '';
       const extra = epKey
-        ? { episodeKey: epKey, episodeIndex: Number(el.dataset.playIdx ?? -1), startSec: Number(el.dataset.playStart ?? 0) }
+        ? {
+          episodeKey: epKey,
+          episodeIndex: Number(el.dataset.playIdx ?? -1),
+          startSec: Number(el.dataset.playStart ?? 0),
+          episodeName: el.dataset.playName || undefined,
+          episodeNumber: Number(el.dataset.playNum ?? -1) >= 0 ? Number(el.dataset.playNum) : undefined,
+        }
         : undefined;
       // 对齐上游：进详情前先清「有更新」标记（markFavoriteSeen），再打开。
       if (extra) h.onPlay(id, title, extra);
@@ -450,6 +464,7 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
   root.querySelectorAll<HTMLElement>('[data-edit-member]').forEach((el) =>
     el.addEventListener('click', () => h.onEditMember(el.dataset.editMember ?? '')));
   root.querySelector<HTMLElement>('[data-add-member]')?.addEventListener('click', () => h.onAddMember());
+  root.querySelector<HTMLElement>('[data-family-allowances]')?.addEventListener('click', () => h.onFamilyAllowances?.());
   root.querySelectorAll<HTMLElement>('[data-block-source]').forEach((el) =>
     el.addEventListener('click', () => h.onToggleBlockSource(el.dataset.blockSource ?? '')));
   root.querySelectorAll<HTMLElement>('[data-block-line]').forEach((el) =>

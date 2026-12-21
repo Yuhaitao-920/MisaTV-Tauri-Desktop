@@ -121,6 +121,10 @@ import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
 import { shouldAutoArchive } from './follow-rules';
+import { resolveEpisodeIndexForTarget, canonicalEpisodeTokenForName } from './matching-rules';
+import {
+  FamilyAllowanceBook, familyContentVerdict, type FamilyAllowance,
+} from './family-rules';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
@@ -203,7 +207,7 @@ let currentPlaySourceUrl = '';
  *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
 let pendingResumeAt = 0;
 /** 追剧续播目标集（对齐上游 FollowContinueTarget.canOpen）：详情选集就绪后自动定位起播。 */
-let pendingFollowEpisode: { key: string; index: number } | null = null;
+let pendingFollowEpisode: { key: string; index: number; name?: string; number?: number } | null = null;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 沉浸页当前焦点作品（自动匹配标题字体用；对齐上游 hero 卡片的地区/题材）。 */
 let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: string[]; countries?: string[] } | null = null;
@@ -1644,7 +1648,12 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       // 续播目标：待详情异步补齐选集后，定位到目标集并从保存位置起播（对齐上游 continueTarget.canOpen）。
       if (extra && extra.episodeIndex >= 0) {
         pendingResumeAt = Math.max(0, extra.startSec || 0);
-        pendingFollowEpisode = { key: extra.episodeKey, index: extra.episodeIndex };
+        pendingFollowEpisode = {
+          key: extra.episodeKey,
+          index: extra.episodeIndex,
+          name: extra.episodeName,
+          number: extra.episodeNumber,
+        };
       } else {
         pendingResumeAt = 0;
         pendingFollowEpisode = null;
@@ -1680,6 +1689,10 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       });
     },
     onReminderSettings: () => openReminderSettingsDialog(() => renderFollowPage(host, state)),
+    onFamilyAllowances: () => {
+      openFamilyAllowancesDialog(host, state);
+      showToast('家长许可已打开');
+    },
     onSetStatus: (workId, status) => {
       const cur = store.state?.followStatus ?? {};
       void store.patch({ followStatus: { ...cur, [workId]: status } })
@@ -1764,6 +1777,79 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
   });
 }
 
+/** 家庭门禁：设备侧取最宽松，成员侧逐项取更严（对齐上游 FamilyLimits）。 */
+const FAMILY_DEVICE_LIMITS = { maxRating: 18, allowSearch: true, allowDownloads: true };
+function activeFamilyMember() {
+  const profiles = store.state?.viewerProfiles ?? [];
+  const id = store.state?.activeViewerId || 'viewer-default';
+  return profiles.find((m) => m.id === id)
+    ?? profiles.find((m) => m.isDefault)
+    ?? { id, name: '默认成员', child: false, maxRating: 18, allowSearch: true, allowDownloads: true };
+}
+function familyVerdict(surface: string) {
+  return familyContentVerdict({
+    member: activeFamilyMember(),
+    device: FAMILY_DEVICE_LIMITS,
+    surface,
+    blockedByFilter: false,
+  });
+}
+
+const FAMILY_ALLOWANCES_KEY = 'misatv.familyAllowances.v1';
+function loadFamilyAllowances(): FamilyAllowanceBook {
+  try {
+    const raw = localStorage.getItem(FAMILY_ALLOWANCES_KEY);
+    if (!raw) return FamilyAllowanceBook.empty();
+    return FamilyAllowanceBook.fromJson(JSON.parse(raw)) ?? FamilyAllowanceBook.empty();
+  } catch { return FamilyAllowanceBook.empty(); }
+}
+function saveFamilyAllowances(book: FamilyAllowanceBook) {
+  try { localStorage.setItem(FAMILY_ALLOWANCES_KEY, JSON.stringify(book.toJson())); } catch { /* 隐私模式忽略 */ }
+}
+
+/** 家长许可管理弹窗（对齐上游 FamilyAllowanceBook：三元组 + 时间，不含标题/地址）。 */
+function openFamilyAllowancesDialog(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>) {
+  const box = document.createElement('div');
+  box.className = 'dlg-mask';
+  const members = store.state?.viewerProfiles ?? [];
+  const render = () => {
+    const book = loadFamilyAllowances();
+    box.innerHTML = `<div class="dlg-card">
+      <div class="dlg-title">家长许可</div>
+      <div class="sub-hint" style="margin:4px 0 12px">许可只覆盖未知分级内容，按成员 + 订阅 + 作品三元组生效；不会越过搜索/下载禁用。</div>
+      <div class="dlg-field"><label>成员</label><select id="fa-member">${members.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}${m.child ? '（儿童）' : ''}</option>`).join('')}</select></div>
+      <div class="dlg-field"><label>订阅 / 档案 ID</label><input id="fa-profile" type="text" value="${escapeHtml(activeFamilyMember().id)}" placeholder="默认填当前档案"></div>
+      <div class="dlg-field"><label>作品 ID</label><input id="fa-work" type="text" placeholder="sourceKey|vodId 或稳定作品 id"></div>
+      <div class="sub-list" style="max-height:180px;overflow:auto">${book.toJson().entries.length
+        ? book.toJson().entries.map((e, i) => `<div class="sub-list-row"><span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(e.workId)}</span><span class="sub-list-row__sub">${escapeHtml(e.memberId)} · ${escapeHtml(e.profileId)}</span></span><button class="btn-ghost" data-fa-revoke="${i}">撤销</button></div>`).join('')
+        : '<div class="empty">还没有家长许可</div>'}</div>
+      <div class="dlg-actions"><button class="btn-ghost" data-fa-cancel>关闭</button><button class="btn-primary" data-fa-add>添加许可</button></div>
+    </div>`;
+    box.querySelector('[data-fa-cancel]')?.addEventListener('click', () => box.remove());
+    box.querySelectorAll<HTMLElement>('[data-fa-revoke]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const entries = loadFamilyAllowances().toJson().entries;
+        const e = entries[Number(btn.dataset.faRevoke)];
+        if (!e) return;
+        saveFamilyAllowances(loadFamilyAllowances().revoke(e.memberId, e.profileId, e.workId));
+        render();
+      }));
+    box.querySelector('[data-fa-add]')?.addEventListener('click', () => {
+      const memberId = (box.querySelector('#fa-member') as HTMLSelectElement | null)?.value ?? '';
+      const profileId = (box.querySelector('#fa-profile') as HTMLInputElement | null)?.value.trim() ?? '';
+      const workId = (box.querySelector('#fa-work') as HTMLInputElement | null)?.value.trim() ?? '';
+      if (!memberId || !profileId || !workId) { showToast('请填全成员、档案与作品 ID'); return; }
+      saveFamilyAllowances(loadFamilyAllowances().grant({
+        memberId, profileId, workId, grantedAtMs: Date.now(),
+      } satisfies FamilyAllowance));
+      render();
+    });
+  };
+  render();
+  document.body.appendChild(box);
+  void state;
+}
+
 /** 成员档案新增/编辑弹窗（对齐上游 family_profiles）。 */
 function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { kind: 'follow' }>, edit: any) {
   const box = document.createElement('div');
@@ -1776,6 +1862,10 @@ function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { ki
     <div class="dlg-field"><label>头像</label><div class="mf-avatars">${avatarKeys.map((k) => `<button class="mf-avatar ${(edit?.avatarKey ?? avatarKeys[0]) === k ? 'is-active' : ''}" data-avatar="${k}">${glyph[k]}</button>`).join('')}</div></div>
     <div class="dlg-field"><label>类型</label><select id="mf-kind"><option value="standard" ${!edit?.child ? 'selected' : ''}>普通</option><option value="child" ${edit?.child ? 'selected' : ''}>儿童档案</option></select></div>
     <div class="dlg-field"><label>分级上限</label><select id="mf-rating">${[0, 6, 12, 16, 18].map((r) => `<option value="${r}" ${(edit?.maxRating ?? 18) === r ? 'selected' : ''}>${r === 18 ? '不限 (18)' : `${r}+`}</option>`).join('')}</select></div>
+    <div class="dlg-field"><label>权限</label><div class="mf-perms">
+      <label><input id="mf-search" type="checkbox" ${edit?.allowSearch !== false ? 'checked' : ''}> 允许搜索</label>
+      <label><input id="mf-download" type="checkbox" ${edit?.allowDownloads !== false ? 'checked' : ''}> 允许下载</label>
+    </div></div>
     <div class="dlg-actions"><button class="btn-tonal" data-mf-cancel>取消</button><button class="btn-primary" data-mf-save>保存</button></div>
   </div>`;
   document.body.appendChild(box);
@@ -1791,14 +1881,17 @@ function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { ki
     if (!name) { showToast('请输入成员名称'); return; }
     const child = (box.querySelector('#mf-kind') as HTMLSelectElement).value === 'child';
     const maxRating = Number((box.querySelector('#mf-rating') as HTMLSelectElement).value);
+    // 对齐上游 family_profile_rules：权限逐项取更严，并落到成员档案持久化。
+    const allowSearch = (box.querySelector('#mf-search') as HTMLInputElement).checked;
+    const allowDownloads = (box.querySelector('#mf-download') as HTMLInputElement).checked;
     const members = [...(store.state?.viewerProfiles ?? [])];
     if (edit) {
       const i = members.findIndex((m) => m.id === edit.id);
-      if (i >= 0) members[i] = { ...members[i], name, avatarKey: picked, child, maxRating };
+      if (i >= 0) members[i] = { ...members[i], name, avatarKey: picked, child, maxRating, allowSearch, allowDownloads };
     } else {
       members.push({
         id: `viewer-${Date.now().toString(16)}`, name, avatarKey: picked, child,
-        isDefault: false, maxRating, allowSearch: true, allowDownloads: !child,
+        isDefault: false, maxRating, allowSearch, allowDownloads,
       });
     }
     void store.patch({ viewerProfiles: members }).then(() => { box.remove(); renderFollowPage(host, state); });
@@ -1840,6 +1933,11 @@ async function runDiagnosis(host: HTMLElement) {
 }
 
 function openSecondary(state: SecondaryState) {
+  // v2.72：家庭门禁 —— 下载入口按当前成员 allowDownloads 判定（对齐上游 FamilySurface.download）。
+  if (state.kind === 'downloads' && familyVerdict('download') === 'downloadDisabled') {
+    showToast('当前家庭成员禁用了下载');
+    return;
+  }
   if (overlay !== 'secondary') pushHistory();
   secondary = state;
   overlay = 'secondary';
@@ -2824,6 +2922,16 @@ async function renderTab() {
       break;
     }
     case 'search':
+      // v2.72：家庭门禁 —— 当前成员禁用搜索时不展示搜索入口（对齐上游 FamilySurface.search）。
+      if (familyVerdict('search') === 'searchDisabled') {
+        host.innerHTML = imShell(`<div class="page" id="page-search"><div class="search-head">
+          <div class="search-head__title">搜索</div><div class="search-head__hint">当前家庭成员未开启搜索</div></div>
+          <div class="empty empty--guide"><div class="empty__icon">${icons.search}</div>
+            <div class="empty__title">搜索已被家长限制</div>
+            <div class="empty__msg">请切换到允许搜索的家庭成员，或在「追剧中心 → 成员」中开启搜索权限</div></div>
+        </div>`, 'search');
+        break;
+      }
       // 本地联想源：观看历史 + 收藏（对齐上游 search_page.dart _localSuggestions）
       const localSources = [
         ...memberHistory(store.state).map((h) => ({ title: h.title, kind: 'history' as const })),
@@ -3269,9 +3377,22 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
     const target = pendingFollowEpisode;
     if (!target) return;
     pendingFollowEpisode = null;
-    // 优先按集序号定位，其次按 url/key 精确匹配。
-    let idx = target.index >= 0 && target.index < currentEpisodes.length ? target.index : -1;
-    if (idx < 0 && target.key) idx = currentEpisodes.findIndex((e) => e.url === target.key);
+    // v2.72：对齐上游 episode_target —— 先按精确名称/可信季+集号定位，
+    // 再按稳定集 token / url 精确匹配；数组下标仅作旧存档兜底，不再优先。
+    let idx = resolveEpisodeIndexForTarget({
+      episodes: currentEpisodes,
+      name: target.name,
+      number: target.number,
+    }) ?? -1;
+    if (idx < 0 && target.key) {
+      const wantedToken = canonicalEpisodeTokenForName(target.name ?? target.key);
+      idx = currentEpisodes.findIndex((e) =>
+        e.url === target.key
+        || (!!wantedToken && canonicalEpisodeTokenForName(e.name) === wantedToken));
+    }
+    if (idx < 0 && !target.key && !target.name && target.index >= 0 && target.index < currentEpisodes.length) {
+      idx = target.index;
+    }
     if (idx >= 0) {
       const ep = currentEpisodes[idx];
       pendingResumeAt = Math.max(0, pendingResumeAt);

@@ -1,6 +1,10 @@
 import { icons } from '../components/icons';
 import { searchVods, type Vod } from '../api';
 import { coverHtml, escapeHtml } from './home';
+import {
+  rankSearchResults, applyClarityFilter, clarityOfItem, CLARITY_LABELS,
+  type ClarityFilter,
+} from '../matching-rules';
 
 export interface SearchSuggestionSource {
   title: string;
@@ -56,13 +60,16 @@ export interface SearchHandlers {
 }
 
 /** 结果封面卡（对齐上游 PosterCard：封面 + 角标 + 来源 + 同名多源变体标记）。 */
-function resultCard(v: Vod, variantsCount = 1): string {
+function resultCard(v: Vod, variantsCount = 1, clarity: ClarityFilter = 'all'): string {
   const meta = [v.year, v.area].filter(Boolean).map((x) => escapeHtml(String(x))).join(' · ');
+  const clarityBadge = clarity !== 'all' && clarity !== 'unknown'
+    ? `<span class="poster__clarity">${CLARITY_LABELS[clarity]}</span>` : '';
   return `
     <button class="poster" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}" data-name="${escapeHtml(v.name)}" style="text-align:left">
       <div class="poster__cover">
         ${coverHtml(v.cover, v.name)}
         <span class="poster__badge">${escapeHtml(v.source ?? (v.remarks || '源'))}</span>
+        ${clarityBadge}
         ${variantsCount > 1 ? `<span class="poster__variants">${variantsCount} 源</span>` : ''}
       </div>
       <div class="poster__title">${escapeHtml(v.name)}</div>
@@ -131,71 +138,87 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
       if (list.length) {
         // 内容过滤：命中屏蔽词的结果不展示（对齐上游 search_page.dart）。
         if (handlers.filterVods) list = handlers.filterVods(list);
+        // v2.72：对齐上游 title_matching —— 标题相似度排序 + 跨源去重，
+        // 季数/续作数字冲突的候选不会串到同一作品下。
+        list = rankSearchResults(keyword, list);
       }
-      if (list.length) {
+      if (!list.length) {
+        results.innerHTML = '<div class="empty empty--guide"><div class="empty__title">没有找到相关内容</div><div class="empty__msg">试试更短的关键词，或检查站点是否可用</div></div>';
+        return;
+      }
+
+      let clarity: ClarityFilter = 'all';
+      const renderList = () => {
+        const visible = applyClarityFilter(list, clarity);
         const grouped = new Map<string, Vod[]>();
-        for (const v of list) {
+        for (const v of visible) {
           const key = v.source || '未知来源';
           grouped.set(key, [...(grouped.get(key) ?? []), v]);
         }
-        // 同名变体计数（对齐上游 _variantsFor：同名多源聚合展示）
         const nameCount = new Map<string, number>();
-        for (const v of list) nameCount.set(v.name, (nameCount.get(v.name) ?? 0) + 1);
-        const filters = `
+        for (const v of visible) nameCount.set(v.name, (nameCount.get(v.name) ?? 0) + 1);
+        const clarityChips = (['uhd4k', 'fhd1080', 'hd720', 'smooth', 'unknown'] as ClarityFilter[])
+          .map((f) => {
+            const count = f === 'all' ? visible.length : visible.filter((v) => clarityOfItem(v) === f).length;
+            return `<button class="chip ${clarity === f ? 'is-active' : ''}" data-search-clarity="${f}">${CLARITY_LABELS[f]} ${count}</button>`;
+          }).join('');
+        const sourceChips = Array.from(grouped.entries())
+          .map(([name, items]) => `<button class="chip" data-search-source="${escapeHtml(name)}">${escapeHtml(name)} ${items.length}</button>`)
+          .join('');
+        results.innerHTML = `<div class="section-title">找到 ${visible.length} 个结果${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}</div>
           <div class="search-source-filters">
-            <button class="chip is-active" data-search-source="">全部 ${list.length}</button>
-            ${Array.from(grouped.entries())
-              .map(
-                ([name, items]) =>
-                  `<button class="chip" data-search-source="${escapeHtml(name)}">${escapeHtml(name)} ${items.length}</button>`,
-              )
-              .join('')}
-          </div>`;
-        results.innerHTML = `<div class="section-title">找到 ${list.length} 个结果</div>${filters}<div class="poster-grid" id="search-grid">${list.map((v) => resultCard(v, nameCount.get(v.name) ?? 1)).join('')}</div>`;
+            <button class="chip ${clarity === 'all' ? 'is-active' : ''}" data-search-clarity="all">全部 ${visible.length}</button>${clarityChips}
+          </div>
+          <div class="search-source-filters">
+            <button class="chip is-active" data-search-source="">全部来源 ${visible.length}</button>${sourceChips}
+          </div>
+          <div class="poster-grid" id="search-grid">${visible.map((v) => resultCard(v, nameCount.get(v.name) ?? 1, clarityOfItem(v))).join('')}</div>`;
+
+        results.querySelectorAll<HTMLButtonElement>('[data-search-clarity]').forEach((btn) => {
+          btn.addEventListener('click', () => { clarity = btn.dataset.searchClarity as ClarityFilter; renderList(); });
+        });
         results.querySelectorAll<HTMLButtonElement>('[data-search-source]').forEach((btn) => {
           btn.addEventListener('click', () => {
             const source = btn.dataset.searchSource ?? '';
             results.querySelectorAll('[data-search-source]').forEach((b) => b.classList.remove('is-active'));
             btn.classList.add('is-active');
             results.querySelectorAll<HTMLElement>('#search-grid > .poster').forEach((card) => {
-              const v = list.find((item) => item.id === card.dataset.id);
+              const v = visible.find((item) => item.id === card.dataset.id);
               card.style.display = !source || (v?.source || '未知来源') === source ? '' : 'none';
             });
           });
         });
-      } else {
-        results.innerHTML = '<div class="empty empty--guide"><div class="empty__title">没有找到相关内容</div><div class="empty__msg">试试更短的关键词，或检查站点是否可用</div></div>';
-      }
 
-      results.querySelectorAll<HTMLButtonElement>('[data-title]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const vod = list.find((v) => v.id === btn.dataset.id);
-          if (!vod) return;
-          // 同名多源：弹出变体列表（对齐上游 _showVariants），单源直接进详情
-          const variants = list.filter((v) => v.name === vod.name);
-          if (variants.length <= 1) { handlers.openDetail(vod); return; }
-          const el = document.createElement('div');
-          el.className = 'overlay';
-          el.innerHTML = `<div class="dialog"><h2>${escapeHtml(vod.name)} <small>${variants.length} 个来源</small></h2>
-            <div class="sub-list">${variants.map((v) => `
-              <button class="sub-list-row" data-vid="${escapeHtml(v.id)}">
-                <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(v.source || '未知来源')}</span>
-                <span class="sub-list-row__sub">${escapeHtml([v.year, v.area].filter(Boolean).join(' · ') || v.remarks || '')}</span></span>
-              </button>`).join('')}</div>
-            <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
-          </div>`;
-          document.body.appendChild(el);
-          el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
-          el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
-          el.querySelectorAll<HTMLElement>('[data-vid]').forEach((row) =>
-            row.addEventListener('click', () => {
-              const picked = list.find((v) => v.id === row.dataset.vid);
-              el.remove();
-              if (picked) handlers.openDetail(picked);
-            }),
-          );
+        results.querySelectorAll<HTMLButtonElement>('[data-title]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const vod = visible.find((v) => v.id === btn.dataset.id);
+            if (!vod) return;
+            const variants = visible.filter((v) => v.name === vod.name);
+            if (variants.length <= 1) { handlers.openDetail(vod); return; }
+            const el = document.createElement('div');
+            el.className = 'overlay';
+            el.innerHTML = `<div class="dialog"><h2>${escapeHtml(vod.name)} <small>${variants.length} 个来源</small></h2>
+              <div class="sub-list">${variants.map((v) => `
+                <button class="sub-list-row" data-vid="${escapeHtml(v.id)}">
+                  <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(v.source || '未知来源')}</span>
+                  <span class="sub-list-row__sub">${escapeHtml([v.year, v.area].filter(Boolean).join(' · ') || v.remarks || '')}</span></span>
+                </button>`).join('')}</div>
+              <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+            </div>`;
+            document.body.appendChild(el);
+            el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+            el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+            el.querySelectorAll<HTMLElement>('[data-vid]').forEach((row) =>
+              row.addEventListener('click', () => {
+                const picked = visible.find((v) => v.id === row.dataset.vid);
+                el.remove();
+                if (picked) handlers.openDetail(picked);
+              }),
+            );
+          });
         });
-      });
+      };
+      renderList();
     } catch (err) {
       results.innerHTML = `<div class="empty">搜索失败：${escapeHtml(String(err))}</div>`;
     }

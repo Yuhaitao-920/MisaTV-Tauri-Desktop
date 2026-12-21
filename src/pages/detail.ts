@@ -1,6 +1,7 @@
 import { icons } from '../components/icons';
 import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
+import { canonicalEpisodeTokenForName } from '../matching-rules';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -9,6 +10,8 @@ export function escapeHtml(s: string) {
 export interface Episode {
   name: string;
   url: string;
+  /** 可信集身份（上游 canonicalEpisodeTokenForName）；不可信时为空串。 */
+  token?: string;
 }
 
 /** 单页最多显示的集数（对齐上游 _EpisodeGrid._pageSize = 50）。 */
@@ -66,13 +69,14 @@ export function parseLines(vod: Vod | null): Array<{ name: string; episodes: Epi
       if (!text) continue;
       const dollar = text.indexOf('$');
       if (dollar < 0) {
-        episodes.push({ name: `第${episodes.length + 1}集`, url: text });
+        const name = `第${episodes.length + 1}集`;
+        episodes.push({ name, url: text, token: canonicalEpisodeTokenForName(name) });
         continue;
       }
-      const name = text.slice(0, dollar).trim();
+      const name = text.slice(0, dollar).trim() || `第${episodes.length + 1}集`;
       const url = text.slice(dollar + 1).trim();
       if (!url) continue;
-      episodes.push({ name: name || `第${episodes.length + 1}集`, url });
+      episodes.push({ name, url, token: canonicalEpisodeTokenForName(name) });
     }
     return {
       name: (fromParts[i] || (urlParts.length > 1 ? `线路${i + 1}` : '默认')).trim(),

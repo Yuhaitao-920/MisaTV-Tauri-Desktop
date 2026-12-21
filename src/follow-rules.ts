@@ -10,6 +10,8 @@
  * 本模块只做纯计算，不读写状态、不访问 DOM，便于独立自检。
  */
 
+import { normalizeEpisodeInfo } from './matching-rules';
+
 /** 主「继续观看」动作类型（对齐上游 FollowContinueKind）。 */
 export type ContinueKind =
   | 'resume'         // 续播未看完的剧集到 positionMs
@@ -63,6 +65,10 @@ export interface ContinueTarget {
   episodeKey?: string;
   /** 目标集序号。 */
   episodeIndex?: number;
+  /** 目标集展示名（上游 episode_target：可按名精确定位）。 */
+  episodeName?: string;
+  /** 目标集可信集号（由剧集名归一化得出）。 */
+  episodeNumber?: number;
   /** 续播起点毫秒（仅 resume 时 > 0）。 */
   startMs: number;
   /** 面向用户的短文案。 */
@@ -215,6 +221,8 @@ export function decideContinueTarget(
           reason: 'none',
           episodeKey: chosen.key,
           episodeIndex: chosen.order,
+          episodeName: chosen.label,
+          episodeNumber: normalizeEpisodeInfo(chosen.label).episode ?? chosen.order,
           startMs,
           message: `继续观看 ${chosen.label}`,
           canOpen: true,
@@ -239,6 +247,8 @@ export function decideContinueTarget(
         reason: 'none',
         episodeKey: next.key,
         episodeIndex: next.order,
+        episodeName: next.label,
+        episodeNumber: normalizeEpisodeInfo(next.label).episode ?? next.order,
         startMs: 0,
         message: `继续观看 ${next.label}`,
         canOpen: true,
