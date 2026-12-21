@@ -1560,7 +1560,13 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
     onOpenFavorite: (id, title) => {
       // 异步落盘并刷新状态，不阻塞进详情（对齐上游 unawaited(markFavoriteSeen)）。
       void markFavoriteSeen(id).then(() => store.init()).catch(() => {});
-      openDetail(id, title, null);
+      // 用收藏项的真实片名 + sourceKey 构造 Vod，进详情后能按站点补选集
+      // （对齐上游 favorites_page 用 VodItem(sourceKey: item.sourceKey) 打开详情）。
+      const fav = memberFavorites(store.state).find((f) => f.id === id);
+      const vod: Vod | null = fav
+        ? { id: (fav.vodId || fav.id), name: fav.title, cover: fav.cover, source: fav.sourceKey || undefined } as Vod
+        : null;
+      openDetail(fav?.vodId || id, fav?.title || title, vod);
     },
     onCheckUpdates: () => {
       if (favoriteChecking) return;
