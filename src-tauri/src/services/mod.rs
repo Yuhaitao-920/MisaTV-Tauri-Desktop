@@ -5,6 +5,7 @@ pub mod chunk_proxy;
 pub mod chunk_stream;
 pub mod cms;
 pub mod download;
+pub mod drive_rules;
 pub mod epg;
 pub mod hhplayer;
 pub mod home_cache;

@@ -25,20 +25,16 @@ fn jars_dir<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, String> {
 }
 
 /// 从 URL 下载蜘蛛 JAR 到本地缓存，返回本地路径。
-/// URL 可能形如 `http://.../xxx.jpg;md5;HASH`，取 `;` 前的真实地址。
+/// 对齐上游 `JarCacheSpec`：`url;md5;HASH` 声明的摘要清洗掉方向标记后作为缓存键，
+/// 旧文件名带标记时复用已验证的 legacy 缓存，避免 Windows Java 启动器把标记转成问号。
 async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<PathBuf, String> {
-    let real_url = url.split(';').next().unwrap_or(url).trim();
-    if real_url.is_empty() {
+    let spec = super::drive_rules::JarCacheSpec::parse(url);
+    if spec.url.is_empty() {
         return Err("蜘蛛 JAR 地址为空".to_string());
     }
     let dir = jars_dir(app)?;
-    // 用 URL 的稳定哈希做文件名，避免重复下载
-    let mut seed: u64 = 0xcbf29ce484222325;
-    for b in real_url.bytes() {
-        seed ^= b as u64;
-        seed = seed.wrapping_mul(0x100000001b3);
-    }
-    let path = dir.join(format!("spider_{seed:016x}.jar"));
+    let key = spec.key();
+    let path = dir.join(format!("spider_{key}.jar"));
     if path.exists()
         && std::fs::metadata(&path)
             .map(|m| m.len() > 1024)
@@ -46,13 +42,28 @@ async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<Path
     {
         return Ok(path);
     }
+    // 复用旧缓存：非法文件名（含方向标记）但内容摘要与声明一致时，复制到规范名。
+    if spec.can_reuse_legacy() {
+        let legacy = dir.join(format!("{}.jar", spec.legacy_key));
+        if let Ok(content) = std::fs::read(&legacy) {
+            if content.len() > 1024
+                && !spec.md5.is_empty()
+                && format!("{:x}", md5::compute(&content)) == spec.md5
+            {
+                let _ = std::fs::write(&path, &content);
+                if path.exists() {
+                    return Ok(path);
+                }
+            }
+        }
+    }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(60))
         .danger_accept_invalid_certs(true)
         .build()
         .map_err(|e| e.to_string())?;
     let bytes = client
-        .get(real_url)
+        .get(&spec.url)
         .header("User-Agent", "Mozilla/5.0")
         .send()
         .await
@@ -62,6 +73,10 @@ async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<Path
         .map_err(|e| e.to_string())?;
     if bytes.len() < 1024 {
         return Err("蜘蛛 JAR 文件过小，可能下载失败".to_string());
+    }
+    // 声明合法 md5 时校验内容，防止缓存错配（对齐上游 reuseLegacyFile 的摘要口径）。
+    if !spec.md5.is_empty() && format!("{:x}", md5::compute(&bytes)) != spec.md5 {
+        return Err("蜘蛛 JAR 内容与声明 md5 不符".to_string());
     }
     std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
     Ok(path)

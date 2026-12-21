@@ -1,4 +1,5 @@
 import { listen } from '@tauri-apps/api/event';
+import { sortByDriveName, shareTextCandidates } from '../drive-rules';
 import {
   netdiskProviders, netdiskResolve, deleteNetdisk, promptDriveLogin, saveNetdisk,
   ucTvCreate, ucTvPoll, ucTvExchange,
@@ -503,7 +504,7 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
     if (!cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
     result.textContent = '解析中…';
     try {
-      const files: ShareFile[] = await netdiskResolve(provider, url, cookie);
+      const files: ShareFile[] = sortByDriveName(await netdiskResolve(provider, url, cookie));
       result.innerHTML = files.length
         ? files.map((f) => `
             <div class="list-row" data-stream="${esc(f.downloadUrl)}" data-name="${esc(f.name)}">
@@ -580,23 +581,34 @@ export function parsePushInput(input: string): { link: string | null; error: str
   const direct = directPushUrl(text);
   if (direct) return { link: direct, error: null };
 
-  const links = Array.from(
-    text.matchAll(/https?:\/\/[^\s<>"'“”【】]+/gi),
-  ).slice(0, 2).map((m) => m[0]);
-  if (links.length > 1) return { link: null, error: '检测到多个链接，请只保留一条视频直链或网盘分享链接' };
-  if (!links.length) {
+  // 对齐上游 shareTextCandidates：jar 常把分享链接 percent-encode 塞进 do=pan
+  // 代理地址的 query，裸正则匹配不到；逐层解码后再找，取第一个命中候选。
+  const candidates = shareTextCandidates(text);
+  let raw = '';
+  let providerHint = providerOf(text);
+  for (const candidate of candidates) {
+    const links = Array.from(
+      candidate.matchAll(/https?:\/\/[^\s<>"'“”【】]+/gi),
+    ).slice(0, 2).map((m) => m[0]);
+    if (links.length > 1) return { link: null, error: '检测到多个链接，请只保留一条视频直链或网盘分享链接' };
+    if (!links.length) continue;
+    const found = links[0].replace(/[。；，！、]+$/, '');
+    raw = found;
+    providerHint = providerHint || providerOf(candidate);
+    break;
+  }
+  if (!raw) {
     // 兼容无协议分享、已有的网盘描述符。
-    return providerOf(text)
+    return providerHint
       ? { link: text, error: null }
       : { link: null, error: '请提供一条 HTTP(S) 视频直链或支持的网盘分享链接' };
   }
-  const raw = links[0].replace(/[。；，！、]+$/, '');
   const normalized = normalizeHostUrl(raw);
   try {
     const uri = new URL(normalized);
     if (!uri.hostname || uri.username || uri.password) return { link: null, error: '链接地址无效（不能带账号信息）' };
   } catch { return { link: null, error: '链接地址无效' }; }
-  if (looksLikeShareLink(raw) || providerOf(text)) return { link: raw, error: null };
+  if (looksLikeShareLink(raw) || providerHint) return { link: raw, error: null };
   if (isLikelyVideoPage(raw)) return { link: null, error: '这是网页播放页，请使用「网盘免登录直链」或直接粘贴 m3u8/mp4 直链' };
   return { link: raw, error: null };
 }

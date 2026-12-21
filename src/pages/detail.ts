@@ -2,6 +2,7 @@ import { icons } from '../components/icons';
 import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
 import { canonicalEpisodeTokenForName } from '../matching-rules';
+import { compareDriveNames } from '../drive-rules';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -82,7 +83,15 @@ export function parseLines(vod: Vod | null): Array<{ name: string; episodes: Epi
       name: (fromParts[i] || (urlParts.length > 1 ? `线路${i + 1}` : '默认')).trim(),
       episodes,
     };
-  }).filter((l) => l.episodes.length);
+  }).filter((l) => l.episodes.length).map((line) => {
+    // 网盘长文件名选集按自然序（第2集排第10集前，对齐上游 compareDriveNames）。
+    // 仅当该线路所有集名都非「第N集」兜底名时才排序，避免打乱上游已给定的顺序。
+    const named = line.episodes.filter((e) => !/^第\d+集$/.test(e.name));
+    if (named.length === line.episodes.length && line.episodes.length > 1) {
+      line.episodes.sort((a, b) => compareDriveNames(a.name, b.name));
+    }
+    return line;
+  });
 }
 
 /** 兼容旧调用：返回第一条线路的选集。 */
