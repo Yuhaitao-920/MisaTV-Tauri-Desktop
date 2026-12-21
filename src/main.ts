@@ -54,6 +54,8 @@ import {
   downloadLocalIp,
   downloadOpenDir,
   probeSites,
+  circuitSnapshot,
+  circuitReset,
   memberHistory,
   memberFavorites,
   toggleFavorite,
@@ -960,6 +962,44 @@ function renderAboutDialog(version = APP_VERSION) {
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+/** 源健康：异步填充真实熔断状态（对齐上游 SourceCircuitBreaker 的设置页展示）。 */
+async function paintCircuit(host: HTMLElement) {
+  const list = host.querySelector<HTMLElement>('#circuit-list');
+  if (!list) return;
+  try {
+    const snap = await circuitSnapshot();
+    // 更新分组标题的冷却计数（同步渲染时用的是旧值）。
+    const section = list.closest('.set-section');
+    const trail = section?.querySelector<HTMLElement>('.set-section__trail');
+    const summary = section?.querySelector<HTMLElement>('.set-section__summary');
+    const label = snap.coolingCount ? `${snap.coolingCount} 个冷却中` : '当前没有冷却中的源';
+    if (trail) trail.textContent = label;
+    if (summary) summary.textContent = label;
+    if (!snap.records.length) {
+      list.innerHTML = `<div class="set-mini-hint">当前没有冷却中的源。搜索失败会自动记账并按阶梯熔断，成功一次即恢复。</div>`;
+      return;
+    }
+    list.innerHTML = snap.records.map((r) => {
+      const mins = Math.max(1, Math.ceil(r.remainingSecs / 60));
+      return `<div class="circuit-row">
+        <div class="circuit-row__top"><b>${escapeHtml(r.key)}</b><span>失败 ${r.failureCount} 次 · 冷却剩余 ${mins} 分钟</span></div>
+        <div class="circuit-row__err">${escapeHtml(r.lastError || '无错误信息')}</div>
+        <button class="btn-ghost btn-ghost--sm" data-circuit-reset="${escapeHtml(r.key)}">重置该源</button>
+      </div>`;
+    }).join('');
+    // 单源重置按钮
+    list.querySelectorAll<HTMLElement>('[data-circuit-reset]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.dataset.circuitReset ?? '';
+        void circuitReset(key).then(() => paintCircuit(host)).catch(() => showToast('重置失败'));
+      });
+    });
+  } catch {
+    list.innerHTML = `<div class="set-mini-hint">熔断状态读取失败，请稍后重试。</div>`;
+  }
 }
 
 /** 主题色五档（对齐上游 accentPalette），覆盖 CSS 的 --accent 系列变量。 */
@@ -2482,7 +2522,15 @@ async function renderTab() {
             });
         },
         onDownloadMpvExt: () => showToast('Yaozhi MPV 扩展：内置播放器已支持 HLS / MP4 / MKV，蓝光盘 / HEVC / HDR 整合包请在官网下载'),
+        onCircuitReset: () => {
+          void circuitReset().then(() => {
+            showToast('熔断记录已全部重置');
+            void renderTab();
+          }).catch(() => showToast('重置失败'));
+        },
       });
+      // 源健康：异步填充真实熔断状态（设置页同步渲染后局部更新）。
+      void paintCircuit(host);
       break;
     }
   }

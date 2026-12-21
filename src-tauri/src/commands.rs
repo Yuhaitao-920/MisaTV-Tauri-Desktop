@@ -6,7 +6,7 @@ use tauri_plugin_sniff::SniffExt;
 
 use crate::{
     models::{AppState, FavoriteItem, HistoryItem, MediaServer, SiteConfig, SkipSegment, Vod, VodList},
-    services::{self, cms},
+    services::{self, cms, source_circuit::CircuitState},
     state::StateStore,
 };
 
@@ -1224,6 +1224,7 @@ pub fn fetch_home_cached<R: tauri::Runtime>(
 pub async fn search_vods<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     store: State<'_, StateStore>,
+    circuit: State<'_, CircuitState>,
     keyword: String,
 ) -> Result<Vec<Vod>, String> {
     let keyword = keyword.trim().to_string();
@@ -1238,23 +1239,52 @@ pub async fn search_vods<R: tauri::Runtime>(
         .filter(|s| s.enabled && s.searchable)
         .collect();
 
+    // 阶梯熔断（对齐上游 SourceCircuitBreaker）：请求前剔除冷却中的源，
+    // 长期零结果的源每 N 轮放行一次探测。锁只在同步段持有，绝不跨 await。
+    let (active_sites, skipped_cooling, skipped_empty) = {
+        let mut c = circuit.inner.lock().expect("circuit lock poisoned");
+        let mut kept = Vec::new();
+        let mut cooling = 0usize;
+        let mut empty = 0usize;
+        for s in sites {
+            if !c.is_available(&s.key) {
+                cooling += 1;
+                continue;
+            }
+            if c.should_skip_as_empty(&s.key) {
+                empty += 1;
+                continue;
+            }
+            kept.push(s);
+        }
+        circuit.persist(&c);
+        (kept, cooling, empty)
+    };
+
     // 有界并发：搜索同样并行下发，避免长尾站点拖慢整体响应。
-    let site_count = sites.len();
-    let parts = stream::iter(sites.into_iter().map(|site| {
+    let site_count = active_sites.len();
+    let parts = stream::iter(active_sites.into_iter().map(|site| {
         let app = app.clone();
         let spider = spider_url.clone();
         let kw = keyword.clone();
         async move {
+            let key = site.key.clone();
             let name = site.name.clone();
             let part = if site.site_type == 3 || site.api.starts_with("csp_") {
                 if spider.is_empty() {
-                    return None;
+                    return (key, name, None);
                 }
                 with_timeout(services::spider_runtime::search(&app, &site, &spider, &kw)).await
             } else {
                 with_timeout(cms::search(&site, &kw)).await
             };
-            part.map(|p| (name, p))
+            // None = 超时（视为失败记账）；Some(Err) = 请求失败；Some(Ok) = 成功。
+            let result = match part {
+                Some(Ok(p)) => Some(Ok(p)),
+                Some(Err(e)) => Some(Err(e.to_string())),
+                None => Some(Err("请求超时".to_string())),
+            };
+            (key, name, result)
         }
     }))
     .buffer_unordered(FETCH_CONCURRENCY)
@@ -1262,17 +1292,40 @@ pub async fn search_vods<R: tauri::Runtime>(
     .await;
 
     let mut all = Vec::new();
-    for item in parts.into_iter().flatten() {
-        let (name, part) = item;
-        match part {
-            Ok(part) => all.extend(part.list),
-            Err(e) => log::warn!("搜索站点 {} 失败: {}", name, e),
+    {
+        let mut c = circuit.inner.lock().expect("circuit lock poisoned");
+        let mut changed = false;
+        for (key, name, result) in parts {
+            match result {
+                None => {} // 未配置蜘蛛，非站点故障，不记账
+                Some(Ok(part)) => {
+                    if part.list.is_empty() {
+                        c.record_empty(&key);
+                    } else {
+                        c.record_success(&key);
+                        c.record_hit(&key);
+                        all.extend(part.list);
+                    }
+                    changed = true;
+                }
+                Some(Err(e)) => {
+                    let cooldown = c.record_failure(&key, &e);
+                    log::warn!("搜索站点 {} 失败: {}{}", name, e,
+                        if cooldown.as_secs() > 0 { format!("（冷却 {} 秒）", cooldown.as_secs()) } else { String::new() });
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            circuit.persist(&c);
         }
     }
     log::info!(
-        "搜索 \"{}\" 完成: {} 个站点, {} 条结果",
+        "搜索 \"{}\" 完成: {} 个站点（熔断跳过 {} 冷却 / {} 空结果）, {} 条结果",
         keyword,
         site_count,
+        skipped_cooling,
+        skipped_empty,
         all.len()
     );
 
@@ -1282,6 +1335,27 @@ pub async fn search_vods<R: tauri::Runtime>(
         seen.insert(key)
     });
     Ok(all)
+}
+
+// ---------- 源阶梯熔断（对齐上游 SourceCircuitBreaker）----------
+
+/// 当前冷却中的源与失败计数（设置页「源健康」展示真实数据）。
+#[tauri::command]
+pub fn circuit_snapshot(circuit: State<'_, CircuitState>) -> services::source_circuit::CircuitSnapshot {
+    circuit.inner.lock().expect("circuit lock poisoned").snapshot()
+}
+
+/// 手动重置熔断记录：key 为空清空全部，否则只重置指定源。
+#[tauri::command]
+pub fn circuit_reset(circuit: State<'_, CircuitState>, key: String) -> services::source_circuit::CircuitSnapshot {
+    let mut c = circuit.inner.lock().expect("circuit lock poisoned");
+    if key.is_empty() {
+        c.reset("");
+    } else {
+        c.reset(&key);
+    }
+    circuit.persist(&c);
+    c.snapshot()
 }
 
 // ---------- 阶段5：网盘 / WebDAV / BT ----------

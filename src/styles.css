@@ -1831,3 +1831,12 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .update-check__status b { color: var(--accent); }
 .update-check__notes { margin-top: 8px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; line-height: 1.7; color: var(--text-dim); padding: 8px 10px; border-radius: 8px; background: var(--surface-2, rgba(127,127,127,.08)); }
 .update-check__notes[hidden] { display: none; }
+
+/* 源健康：阶梯熔断记录（对齐上游 SourceCircuitBreaker 设置页展示） */
+.circuit-list { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.circuit-row { padding: 10px 12px; border: 1px solid var(--divider); border-radius: 10px; background: var(--card-2, rgba(127,127,127,.06)); }
+.circuit-row__top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.circuit-row__top b { font-size: 12px; color: var(--text); word-break: break-all; }
+.circuit-row__top span { font-size: 11px; color: #e08a5a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.circuit-row__err { margin-top: 5px; font-size: 11px; line-height: 1.6; color: var(--text-faint); word-break: break-word; }
+.circuit-row .btn-ghost--sm { margin-top: 8px; }

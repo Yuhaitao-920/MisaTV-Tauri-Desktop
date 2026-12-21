@@ -549,6 +549,32 @@ export async function probeSites(): Promise<SourceHealth[]> {
   return invoke<SourceHealth[]>('probe_sites');
 }
 
+/** 熔断记录（对齐上游 SourceCircuitRecord）。 */
+export interface CircuitRecord {
+  key: string;
+  failureCount: number;
+  cooldownUntil: number;
+  remainingSecs: number;
+  lastError: string;
+}
+
+/** 熔断状态快照（设置页「源健康」展示真实数据）。 */
+export interface CircuitSnapshot {
+  coolingCount: number;
+  records: CircuitRecord[];
+  emptyStreaks: Record<string, number>;
+}
+
+/** 当前冷却中的源与失败计数。 */
+export async function circuitSnapshot(): Promise<CircuitSnapshot> {
+  return invoke<CircuitSnapshot>('circuit_snapshot');
+}
+
+/** 手动重置熔断记录：key 为空清空全部，否则只重置指定源。 */
+export async function circuitReset(key = ''): Promise<CircuitSnapshot> {
+  return invoke<CircuitSnapshot>('circuit_reset', { key });
+}
+
 export async function listSites(): Promise<SiteConfig[]> {
   return invoke<SiteConfig[]>('list_sites');
 }

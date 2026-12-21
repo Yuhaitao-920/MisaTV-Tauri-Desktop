@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.63';
+export const APP_VERSION = 'v2.64';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -79,6 +79,7 @@ export interface SettingsHandlers {
   onDeleteLive?: (url: string) => void;
   onEditLive?: (url: string) => void;
   onAudit?: () => void;
+  onCircuitReset?: () => void;
   onRememberWindowSize?: () => void;
   windowSizeLabel?: string;
   onClearCache?: () => void;
@@ -363,7 +364,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         </div>
       `, false, '批量访问每个源的主页，检查条目 / 分类 / 耗时；结果可复制或导出')}
       ${section('源健康', 'shield', `${handlers.coolingCount ?? 0} 个冷却中`, `
-        <div class="set-mini-hint">${handlers.coolingCount ? `${handlers.coolingCount} 个源处于冷却中` : '当前没有冷却中的源'}</div>
+        <div class="set-mini-hint">搜索按上游阶梯熔断：第 1 次失败记账、第 2 次冷却 15 分钟、第 3 次 2 小时、第 4 次起 24 小时；成功一次立即恢复。长期零结果的源会跳过、每 5 轮探测一次。</div>
+        <div id="circuit-list" class="circuit-list"><div class="set-mini-hint">加载熔断状态…</div></div>
+        <div class="set-actions"><button class="btn-ghost" data-action="circuit-reset">重置全部熔断记录</button></div>
       `, false, handlers.coolingCount ? `${handlers.coolingCount} 个冷却中` : '当前没有冷却中的源')}
     `;
   } else if (page === 'play') {
@@ -531,6 +534,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('log-view', handlers.onLogView);
   action('log-export', handlers.onLogExport);
   action('about', handlers.onAbout);
+  action('circuit-reset', handlers.onCircuitReset);
   action('official-site', () => void openExternal('https://www.misatv.app').catch(() => {}));
   action('official-group', () => void openExternal('https://t.me/misatv').catch(() => {}));
 
@@ -538,7 +542,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   root.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
     const a = el.dataset.action ?? '';
     if (['import', 'import-live', 'site-check', 'tombstone', 'theme', 'view-mode', 'backup-export',
-      'backup-import', 'log-view', 'log-export', 'about', 'official-site', 'official-group'].includes(a)) return;
+      'backup-import', 'log-view', 'log-export', 'about', 'circuit-reset', 'official-site', 'official-group'].includes(a)) return;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       if (a.startsWith('feature:')) { handlers.onFeature?.(a.slice('feature:'.length)); return; }

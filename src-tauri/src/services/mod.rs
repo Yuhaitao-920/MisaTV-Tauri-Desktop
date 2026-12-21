@@ -16,6 +16,7 @@ pub mod netdisk;
 pub mod parse_service;
 pub mod relay;
 pub mod site_health;
+pub mod source_circuit;
 pub mod spider;
 pub mod spider_runtime;
 pub mod sync;

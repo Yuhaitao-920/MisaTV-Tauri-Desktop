@@ -64,6 +64,10 @@ pub fn run() {
             app.manage(saved_state);
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
+            // 源阶梯熔断状态：跨启动保留冷却记录（对齐上游 SourceCircuitBreaker 单独偏好）。
+            app.manage(services::source_circuit::CircuitState::load(
+                dir.join("circuit_breaker.json"),
+            ));
             // 老板键需要在窗口与消息循环就绪后初始化；失败只记日志，不影响启动。
             let boss_key = app
                 .state::<state::StateStore>()
@@ -105,6 +109,8 @@ pub fn run() {
             commands::resolve_play,
             commands::resolve_parse,
             commands::search_vods,
+            commands::circuit_snapshot,
+            commands::circuit_reset,
             commands::toggle_favorite,
             commands::record_history,
             commands::clear_history,
