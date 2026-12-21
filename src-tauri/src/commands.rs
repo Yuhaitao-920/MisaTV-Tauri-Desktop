@@ -2341,15 +2341,24 @@ fn favorite_signature(remarks: &str, play_from: Option<&String>, play_url: Optio
     // 上游 flags 为空时退回 episodes.keys；这里线路名缺失则用序号兜底。
     let count = lines.len().max(url_lines.len());
     for i in 0..count {
-        let flag = lines.get(i).copied().unwrap_or("").trim();
+        // 线路名缺失时用「线路N」兜底（对齐前端 parseLines），避免空 flag 让不同线路撞指纹。
+        let flag = match lines.get(i).copied().map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            Some(s) => s.to_string(),
+            None if url_lines.len() > 1 => format!("线路{}", i + 1),
+            None => String::new(),
+        };
         let episodes: Vec<&str> = url_lines
             .get(i)
             .map(|s| s.split('#').filter(|e| !e.trim().is_empty()).collect())
             .unwrap_or_default();
-        let last_name = episodes
-            .last()
-            .map(|e| e.split('$').next().unwrap_or("").trim().to_string())
-            .unwrap_or_default();
+        // 末集名：有「名$地址」取名；裸地址（无 $）用「第N集」，避免把易变的
+        // 签名/时间戳 URL 写进指纹造成误报更新（对齐前端 parseLines 的兜底）。
+        let last_name = episodes.last().map(|e| {
+            match e.find('$') {
+                Some(pos) => e[..pos].trim().to_string(),
+                None => format!("第{}集", episodes.len()),
+            }
+        }).unwrap_or_default();
         parts.push(format!("{}:{}:{}", flag, episodes.len(), last_name));
     }
     parts.join("|")
@@ -2526,5 +2535,13 @@ mod favorite_tests {
         let s1 = favorite_signature("", Some(&from), Some(&url1));
         let s2 = favorite_signature("", Some(&from), Some(&url2));
         assert_ne!(s1, s2);
+    }
+
+    #[test]
+    fn signature_bare_url_uses_episode_number_not_url() {
+        // 裸地址（无 $）末集名用「第N集」，不把易变 URL 写进指纹。
+        let url = "https://cdn.example.com/a.m3u8?t=123#https://cdn.example.com/b.m3u8?t=456".to_string();
+        let sig = favorite_signature("", None, Some(&url));
+        assert_eq!(sig, "|:2:第2集");
     }
 }
