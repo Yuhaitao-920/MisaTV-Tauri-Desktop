@@ -42,6 +42,8 @@ export interface FollowHandlers {
   onOpenFavorite?: (id: string, title: string) => void;
   /** 收藏检查中（显示进度）。 */
   favoriteChecking?: boolean;
+  /** 追剧提醒设置（静默时段 / 检查间隔 / 通知权限，对齐上游 FollowReminderScopeSettings）。 */
+  onReminderSettings?: () => void;
 }
 
 function esc(s: string): string {
@@ -192,7 +194,9 @@ function renderCalendar(state: AppState | null): string {
     return d;
   });
   return `<div class="follow-calendar">
-    <div class="follow-section-title">更新日历<small>未来 14 天 · 已开启提醒的追剧</small></div>
+    <div class="follow-section-title">更新日历<small>未来 14 天 · 已开启提醒的追剧</small>
+      <button class="follow-btn" data-reminder-settings style="float:right">${icons.timer} 提醒设置</button>
+    </div>
     <div class="cal-grid">${days.map((d) => {
       const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
       const today = d.toDateString() === now.toDateString();
@@ -343,6 +347,7 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
     }));
   root.querySelectorAll<HTMLElement>('[data-toggle-reminder]').forEach((el) =>
     el.addEventListener('click', () => h.onToggleReminder(el.dataset.toggleReminder ?? '')));
+  root.querySelector<HTMLElement>('[data-reminder-settings]')?.addEventListener('click', () => h.onReminderSettings?.());
   root.querySelectorAll<HTMLElement>('[data-set-group]').forEach((el) =>
     el.addEventListener('click', () => {
       const id = el.dataset.setGroup ?? '';

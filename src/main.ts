@@ -96,6 +96,14 @@ import {
   type VodList,
 } from './api';
 import { checkUpdate, checkUpdateOnStartup } from './update';
+import {
+  startReminderScheduler, runReminderCheck, requestNotificationPermission,
+  loadReminderConfig, saveReminderConfig, type ReminderDeps,
+} from './reminder';
+import {
+  heroFontPacks, installedHeroFonts, restoreInstalledFonts, downloadHeroFont,
+  importHeroFont, removeHeroFont, resolveHeroFontFamily,
+} from './hero-fonts';
 import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
@@ -190,6 +198,8 @@ let currentPlaySourceUrl = '';
  *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
 let pendingResumeAt = 0;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
+/** 沉浸页当前焦点作品（自动匹配标题字体用；对齐上游 hero 卡片的地区/题材）。 */
+let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: string[]; countries?: string[] } | null = null;
 /** 当前直播播放器上下文（对齐上游 LivePlayerPage）：仅直播时非空，切回点播时清空。 */
 let currentLive: LivePlayerInfo | null = null;
 /** 直播订阅源名称（顶栏副标题「线路 · 订阅源」的订阅源部分）。 */
@@ -1149,6 +1159,18 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
     host.innerHTML = renderImmersiveHome(
       displayList, activeSiteName ?? '全部站点', activeCategoryId, categories, loading,
     );
+    // 自动匹配标题字体：按 hero 焦点作品的地区/题材选字体（对齐上游 buildHeroTitlePlan）。
+    if (store.state?.settings?.immersiveFont === '__auto__') {
+      const hero = (displayList.list ?? []).find((v) => v.cover);
+      if (hero) {
+        currentImmersiveFocus = {
+          title: hero.name,
+          genres: hero.typeName ? hero.typeName.split(/[,，/、]/).map((x) => x.trim()).filter(Boolean) : [],
+          countries: hero.area ? [hero.area] : [],
+        };
+        applyUiSettings();
+      }
+    }
     bindImmersive(host, {
       openDetail: (id, title) => {
         const vod = listCache.find((v) => v.id === id) ?? { id, name: title };
@@ -1325,13 +1347,34 @@ function applyUiSettings(): void {
   // 沉浸模式字号倍率（对齐上游 immersiveFontScale / TextScaler.linear）：作用于整个沉浸界面。
   const imScale = [1, 1.1, 1.2].includes(s.immersiveFontScale ?? 1) ? (s.immersiveFontScale ?? 1) : 1;
   root.style.setProperty('--im-font-scale', String(imScale));
-  if (s.immersiveFont) {
+  const imFont = (s.immersiveFont ?? '').trim();
+  if (imFont.startsWith('hero:')) {
+    // 指定某个已安装的字体包（对齐上游 HeroFontRole）。
+    const role = imFont.slice(5);
     root.dataset.immersiveFont = '1';
-    root.style.setProperty('--immersive-font', JSON.stringify(s.immersiveFont));
+    root.style.setProperty('--immersive-font', `"MisatvHero-${role}", sans-serif`);
+  } else if (imFont === '__auto__') {
+    // 自动匹配：按当前沉浸焦点作品的地区/题材选字体（进入沉浸页/切焦点时更新）。
+    root.dataset.immersiveFont = '1';
+    const auto = autoHeroFontForFocus();
+    root.style.setProperty('--immersive-font', auto || 'inherit');
+  } else if (imFont) {
+    root.dataset.immersiveFont = '1';
+    root.style.setProperty('--immersive-font', JSON.stringify(imFont));
   } else {
     delete root.dataset.immersiveFont;
     root.style.removeProperty('--immersive-font');
   }
+}
+
+/** 自动匹配模式：按沉浸页当前焦点作品（第一个 hero 卡）的地区/题材选字体。 */
+function autoHeroFontForFocus(): string | null {
+  return resolveHeroFontFamily({
+    title: currentImmersiveFocus?.title || '',
+    originalTitle: currentImmersiveFocus?.originalTitle,
+    genres: currentImmersiveFocus?.genres,
+    countries: currentImmersiveFocus?.countries,
+  });
 }
 
 const SUB_HISTORY_KEY = 'misatv.subHistory';
@@ -1605,6 +1648,7 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
         showToast('检查更新失败，请稍后重试');
       });
     },
+    onReminderSettings: () => openReminderSettingsDialog(() => renderFollowPage(host, state)),
     onEditFavorite: (id, title, note) => {
       void updateFavorite(id, title, note).then(() => store.init()).then(() => {
         renderFollowPage(host, state);
@@ -1618,7 +1662,11 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
     },
     onToggleReminder: (workId) => {
       const cur = store.state?.followReminders ?? {};
-      void store.patch({ followReminders: { ...cur, [workId]: !(cur[workId] ?? false) } })
+      const next = !(cur[workId] ?? false);
+      if (next && store.state?.settings?.followReminderEnabled !== false) {
+        void requestNotificationPermission(); // 打开提醒时申请系统通知权限（对齐上游 permission 提示）
+      }
+      void store.patch({ followReminders: { ...cur, [workId]: next } })
         .then(() => renderFollowPage(host, state));
     },
     onSetGroup: (workId, group) => {
@@ -2078,6 +2126,152 @@ function xunleiLoginDialog() {
   });
 }
 
+/** 追剧提醒设置对话框（对齐上游 FollowReminderScopeSettings / FollowQuietHours）。 */
+function openReminderSettingsDialog(onChanged?: () => void) {
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  let perm = 'unsupported';
+  try { perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'; } catch { /* 忽略 */ }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  const render = () => {
+    const c = loadReminderConfig();
+    el.innerHTML = `<div class="dialog">
+      <h2>追剧提醒设置 <small>对齐上游 FollowQuietHours</small></h2>
+      <p class="sub-hint">只对追剧中心里点过「提醒」的作品生效。检查会回源比对更新指纹，命中后发系统通知；无权限时仅在应用内提示。</p>
+      <div class="set-row"><span>系统通知权限</span><b>${perm === 'granted' ? '已开启' : perm === 'denied' ? '已拒绝（需在浏览器设置里恢复）' : '未开启'}</b></div>
+      ${perm !== 'granted' ? '<button class="btn-ghost" data-perm style="margin:8px 0">申请通知权限</button>' : ''}
+      <label class="set-toggle"><span>静默时段（不弹提醒）</span><input type="checkbox" id="rm-quiet" ${c.quietEnabled ? 'checked' : ''} /></label>
+      <div class="set-row" style="gap:8px">
+        <span>从</span><input type="time" id="rm-start" class="dialog-input" style="width:auto" value="${hhmm(c.quietStartMinute)}" />
+        <span>到</span><input type="time" id="rm-end" class="dialog-input" style="width:auto" value="${hhmm(c.quietEndMinute)}" />
+      </div>
+      <label class="set-row" style="gap:10px"><span>检查间隔（分钟）</span><input type="number" id="rm-interval" class="dialog-input" style="width:90px" min="5" max="240" value="${c.intervalMinutes}" /></label>
+      <p class="sub-hint" style="margin-top:8px">静默时段支持跨午夜（如 23:00–07:00）。检查间隔改动在下次重启应用后生效于定时器。</p>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-check>立即检查一次</button>
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存</button>
+      </div>
+    </div>`;
+    const close = () => { el.remove(); onChanged?.(); };
+    el.querySelector('[data-close]')?.addEventListener('click', close);
+    el.addEventListener('click', (e) => { if (e.target === el) close(); });
+    el.querySelector('[data-perm]')?.addEventListener('click', async () => {
+      perm = await requestNotificationPermission();
+      render();
+    });
+    el.querySelector('[data-save]')?.addEventListener('click', () => {
+      const parse = (v: string, d: number) => {
+        const [h, m] = v.split(':').map(Number);
+        return Number.isFinite(h) && Number.isFinite(m) ? Math.max(0, Math.min(1439, h * 60 + m)) : d;
+      };
+      const next = {
+        quietEnabled: !!el.querySelector<HTMLInputElement>('#rm-quiet')?.checked,
+        quietStartMinute: parse(el.querySelector<HTMLInputElement>('#rm-start')?.value ?? '', c.quietStartMinute),
+        quietEndMinute: parse(el.querySelector<HTMLInputElement>('#rm-end')?.value ?? '', c.quietEndMinute),
+        intervalMinutes: Math.max(5, Math.min(240, Number(el.querySelector<HTMLInputElement>('#rm-interval')?.value) || c.intervalMinutes)),
+      };
+      saveReminderConfig(next);
+      showToast('提醒设置已保存'); close();
+    });
+    el.querySelector('[data-check]')?.addEventListener('click', async () => {
+      showToast('正在检查收藏更新…');
+      const r = await runReminderCheck(reminderDeps);
+      showToast(r.candidates.length ? `发现 ${r.candidates.length} 部有更新${r.delivered.length ? `，已提醒 ${r.delivered.length} 部` : ''}` : '没有发现新更新');
+    });
+  };
+  document.body.appendChild(el);
+  render();
+}
+
+/** 沉浸标题字体管理对话框（对齐上游 hero_fonts.dart / settings 字体下载面板）。 */
+function openHeroFontDialog() {
+  const groups: Array<{ key: string; label: string }> = [
+    { key: '中文', label: '中文' }, { key: '日本語', label: '日本語' },
+    { key: '한국어', label: '한국어' }, { key: 'Latin', label: 'Latin' },
+  ];
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  const render = () => {
+    const installed = installedHeroFonts();
+    const custom = store.state?.settings?.immersiveFont ?? '';
+    const auto = store.state?.settings?.immersiveFont === '__auto__';
+    el.innerHTML = `<div class="dialog dialog--wide hero-font-dialog">
+      <h2>沉浸标题字体 <small>已缓存 ${installed.length}/${heroFontPacks.length} 个体字体 · 按地区与类型自动匹配</small></h2>
+      <p class="sub-hint">字体不随包内置，按需从 OFL 字体源下载或导入本地 TTF/OTF；点击「选用」设为沉浸标题字体，或开启自动匹配按作品地区/题材选字体。</p>
+      <div class="hero-font-top">
+        <button class="btn-ghost" data-auto ${auto ? 'data-on="1"' : ''}>${auto ? '✓ ' : ''}自动匹配（按地区/题材）</button>
+        <input id="hero-font-custom" class="dialog-input" placeholder="或填 CSS 字体名，如 微软雅黑 / Noto Sans SC" value="${auto ? '' : escapeHtml(custom)}" />
+        <button class="btn-ghost" data-save-custom>应用字体名</button>
+      </div>
+      <div class="hero-font-list">${groups.map((g) => `
+        <div class="hero-font-group">
+          <div class="hero-font-group__title">${g.label}</div>
+          <div class="hero-font-grid">${heroFontPacks.filter((p) => p.group === g.key).map((p) => {
+            const on = installed.includes(p.role);
+            const active = auto ? false : custom === `hero:${p.role}`;
+            return `<div class="hero-font-card ${active ? 'is-active' : ''}">
+              <div class="hero-font-card__name" style="${on ? `font-family:'MisatvHero-${p.role}',sans-serif` : ''}">${escapeHtml(p.title)}</div>
+              <div class="hero-font-card__tag">${escapeHtml(p.tagline)}</div>
+              <div class="hero-font-card__ops">
+                <button class="hero-font-op" data-dl="${p.role}">${on ? '重新下载' : '下载'}</button>
+                <button class="hero-font-op" data-imp="${p.role}">导入</button>
+                <button class="hero-font-op" data-use="${p.role}">${active ? '已选用' : '选用'}</button>
+                ${on ? `<button class="hero-font-op" data-del="${p.role}">删除</button>` : ''}
+              </div>
+            </div>`;
+          }).join('')}</div>
+        </div>`).join('')}</div>
+      <div class="dialog__actions"><button class="btn-primary" data-close>完成</button></div>
+    </div>`;
+    const close = () => { el.remove(); applyUiSettings(); void renderTab(); };
+    el.querySelector('[data-close]')?.addEventListener('click', close);
+    el.addEventListener('click', (e) => { if (e.target === el) close(); });
+    el.querySelector('[data-auto]')?.addEventListener('click', () => {
+      const next = auto ? '' : '__auto__';
+      void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), immersiveFont: next } })
+        .then(() => { applyUiSettings(); render(); });
+    });
+    el.querySelector('[data-save-custom]')?.addEventListener('click', () => {
+      const v = (el.querySelector<HTMLInputElement>('#hero-font-custom')?.value ?? '').trim();
+      void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), immersiveFont: v } })
+        .then(() => { applyUiSettings(); render(); });
+    });
+    el.querySelectorAll<HTMLElement>('[data-dl]').forEach((b) => b.addEventListener('click', async () => {
+      const role = b.dataset.dl ?? '';
+      b.textContent = '下载中…';
+      const ok = await downloadHeroFont(role);
+      showToast(ok ? '字体已安装' : '下载失败，请检查网络或改用导入本地字体');
+      render();
+    }));
+    el.querySelectorAll<HTMLElement>('[data-imp]').forEach((b) => b.addEventListener('click', () => {
+      const role = b.dataset.imp ?? '';
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = '.ttf,.otf,.woff,.woff2';
+      input.onchange = () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        void importHeroFont(role, file).then((ok) => {
+          showToast(ok ? '字体已导入' : '导入失败，请选择 TTF/OTF 字体文件');
+          render();
+        });
+      };
+      input.click();
+    }));
+    el.querySelectorAll<HTMLElement>('[data-use]').forEach((b) => b.addEventListener('click', () => {
+      const role = b.dataset.use ?? '';
+      void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), immersiveFont: `hero:${role}` } })
+        .then(() => { applyUiSettings(); render(); });
+    }));
+    el.querySelectorAll<HTMLElement>('[data-del]').forEach((b) => b.addEventListener('click', () => {
+      removeHeroFont(b.dataset.del ?? '');
+      showToast('字体已删除'); render();
+    }));
+  };
+  document.body.appendChild(el);
+  render();
+}
+
 function openFeatureFromSettings(feature: string) {
   // 二级独立页入口（对齐上游设置页 Navigator.push）。
   if (feature.startsWith('page:')) {
@@ -2143,10 +2337,7 @@ function openFeatureFromSettings(feature: string) {
       );
       return;
     case 'font':
-      renderPromptDialog('沉浸标题字体', '填写 CSS 字体名，例如：微软雅黑 / Microsoft YaHei / Noto Sans SC；留空恢复系统默认。',
-        store.state?.settings?.immersiveFont ?? '', '留空 = 系统默认', (v) => {
-          void patchSetting('immersiveFont', v.trim()).then(() => { applyUiSettings(); void renderTab(); });
-        });
+      openHeroFontDialog();
       return;
     case 'netdisk-lib':
       void openExternal('https://www.123pan.com/').catch(() => showToast('无法打开浏览器'));
@@ -2281,6 +2472,57 @@ function syncNav(visible: boolean) {
   if (indicator) indicator.style.transform = `translateX(calc(${idx} * 100% + ${idx * 4}px))`;
 }
 
+/**
+ * 点播自动换线路（对齐上游 PlayerSettings.autoSwitchLine）：本线路播放失败时，
+ * 切到同一影片的下一条未屏蔽线路、尽量定位到同一集，从 resumeAt 续播。
+ * @returns 是否成功切换到另一条线路（false 表示没有其它可用线路）。
+ */
+function switchToNextLine(resumeAt: number): boolean {
+  const vod = currentVod;
+  if (!vod) return false;
+  const lines = parseLines(vod);
+  if (lines.length < 2) return false;
+  const blocked = store.state?.sourceQuality?.blockedLines ?? [];
+  const usable = lines.filter((l) => !blocked.includes(lineBlockKey(vod, l.name)));
+  if (usable.length < 2) return false;
+
+  // 当前播放地址可能已解析成代理地址；用源地址或代理地址都尝试定位线路。
+  const cur = currentPlaySourceUrl || currentPlayUrl;
+  let lineIdx = usable.findIndex((l) => l.episodes.some((e) => e.url === cur));
+  if (lineIdx < 0) {
+    const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
+    const epName = epIdx >= 0 ? currentEpisodes[epIdx].name : '';
+    if (epName) lineIdx = usable.findIndex((l) => l.episodes.some((e) => e.name === epName));
+  }
+  if (lineIdx < 0) lineIdx = 0;
+
+  // 当前集序号（按集名，其次按 url），用于新线路定位同集。
+  const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
+  const epName = epIdx >= 0 ? currentEpisodes[epIdx].name : '';
+
+  // 从下一条开始找可用线路（环形，回到原线路前停止）。
+  for (let step = 1; step < usable.length; step++) {
+    const next = usable[(lineIdx + step) % usable.length];
+    if (!next.episodes.length) continue;
+    let target = next.episodes[0];
+    if (epName) {
+      const match = next.episodes.find((e) => e.name === epName);
+      if (match) target = match;
+      else if (epIdx >= 0 && next.episodes[epIdx]) target = next.episodes[epIdx];
+    }
+    // 停掉旧播放器会话，切线路后重进（对齐上游 autoSwitchLine 重建播放源）。
+    const old = app.querySelector<HTMLElement>('#page-player') as (HTMLElement & { _cleanup?: () => void }) | null;
+    old?._cleanup?.();
+    void mpv.destroy().catch(() => {});
+    currentEpisodes = next.episodes;
+    pendingResumeAt = Math.max(0, resumeAt || 0);
+    // 绕过 enterPlayer 去重锁，直接重新 resolve_play（线路地址变了）。
+    void doEnterPlayer(currentTitle, target.url, false);
+    return true;
+  }
+  return false;
+}
+
 async function renderTab() {
   const host = app.querySelector<HTMLElement>('#page-host')!;
   applyUiSettings();
@@ -2352,6 +2594,7 @@ async function renderTab() {
       onFlow: () => { void openFlowDialog(); },
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
+      onAutoLineSwitch: (resumeAt: number) => switchToNextLine(resumeAt),
       onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
         const bm = {
           id: `bm-${Date.now().toString(16)}`, workKey, title: currentTitle,
@@ -3517,6 +3760,34 @@ void bindVideoDownloadProgress();
 void bindTvAssistActions();
 void bindLanFlowEvents();
 void bindSyncplayState();
+
+// 追剧更新提醒引擎（对齐上游 follow_reminders/*）：启动恢复字体 + 定时检查。
+restoreInstalledFonts();
+const reminderDeps: ReminderDeps = {
+  isEnabled: () => store.state?.settings?.followReminderEnabled !== false,
+  subscribedIds: () => new Set(Object.entries(store.state?.followReminders ?? {})
+    .filter(([, on]) => on).map(([id]) => id)),
+  pendingItems: () => memberFavorites(store.state)
+    .filter((f) => f.hasUpdate)
+    .map((f) => ({
+      id: f.id,
+      title: f.displayTitle || f.title,
+      note: f.updateNote || f.note || '',
+      signature: f.updateSignature || '',
+    })),
+  checkUpdates: async () => checkFavoriteUpdates(false),
+  refreshState: async () => { await store.init(); },
+  notify: async (title, body, tag) => {
+    try {
+      const n = new Notification(title, { body, tag });
+      n.onclick = () => { openSecondary({ kind: 'follow', view: 'works' }); try { n.close(); } catch { /* 忽略 */ } };
+      return true;
+    } catch { return false; }
+  },
+  inAppHint: (text) => showToast(text),
+  openFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
+};
+startReminderScheduler(reminderDeps);
 
 // 启动自动检查更新（对齐上游 UpdateGate）：默认开，延迟 3 秒不抢首屏带宽；
 // 关闭后仅影响自动检查，「关于」里仍可手动检查。失败静默，不打扰用户。

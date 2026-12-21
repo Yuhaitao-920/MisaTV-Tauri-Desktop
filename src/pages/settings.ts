@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.69';
+export const APP_VERSION = 'v2.70';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -453,7 +453,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${runtimeRow('Python 运行时', 'ready', '随包内置，首次使用自动准备，无需下载（直连安装目录 runtime，无 userdata 副本）')}
         ${runtimeRow('JVM 运行时', 'installed', 'JAR / DEX 破解调试可用（JRE 17 + dex2jar）（直连安装目录 runtime，无 userdata 副本）')}
         ${runtimeRow('加固壳支持', 'installed', '加固壳（Guard / DexNative）源可解包（unidbg 0.9.9 - dynamic）（直连安装目录 runtime，无 userdata 副本）')}
-        ${navRow('feature:font', '沉浸标题字体', '已缓存 0/47 个体字体 · 按地区与类型自动匹配')}
+        ${navRow('feature:font', '沉浸标题字体', '按地区与类型下载/导入 OFL 字体 · 自动匹配沉浸标题')}
         ${navRow('feature:netdisk-lib', '网盘下载支持库', '在浏览器中打开 123 云盘分享页（提取码 Misa）')}
       `, true, 'MPV / 字体可选 · Python / JVM / 加固壳已内置')}
     `;

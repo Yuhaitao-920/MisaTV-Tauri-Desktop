@@ -35,6 +35,12 @@ export interface PlayerContext {
    * @param resumeAt 当前播放进度（秒），换源后必须从此处续播，对齐上游 startMs: resume。
    */
   onReload?: (resumeAt: number) => void;
+  /**
+   * 点播自动换线路（对齐上游 PlayerSettings.autoSwitchLine）：同一影片的
+   * 多线路里切到下一条未屏蔽线路的同集续播。仅在 autoLineSwitch 开启、
+   * 看门狗换源重取已达上限仍卡住时调用；返回是否成功切换。
+   */
+  onAutoLineSwitch?: (resumeAt: number) => boolean;
   /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
   resumeAt?: number;
   /** 跨源续播：同标题历史进度比例（0~1），在时长就绪后按近似时间点续播。 */
@@ -1766,8 +1772,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 「进度停滞时长」为判据：起播宽限 8 秒后，只要 time-pos 连续 8 秒没有前进
   // （无论停在 0 还是 0.x），就换源重取。
   let diagTick = 0;
+  let autoLineTried = false;
   const watchdogTimer = window.setInterval(() => {
-    if (watchdogFired || watchdogRetries >= WATCHDOG_MAX_RETRIES) return;
+    if (watchdogFired) return;
+    // 达到重取上限后，若自动换线可用且尚未尝试，再放行一次以触发换线；
+    // 否则直接退出（对齐上游 autoSwitchLine 在换源失败后接管）。
+    if (watchdogRetries >= WATCHDOG_MAX_RETRIES) {
+      const canAutoLine = !looksLive && s.autoLineSwitch && !ctx.live && !autoLineTried && ctx.onAutoLineSwitch;
+      if (!canAutoLine) return;
+    }
     const elapsed = Date.now() - watchdogStart;
     const staleMs = Date.now() - lastProgressAt;
     // 诊断日志：每 5 秒一条，落盘到运行日志，用于下次一眼定位卡在哪个阶段。
@@ -1786,6 +1799,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (staleMs < 12000) return;
 
     watchdogRetries += 1;
+    // 自动换线路（对齐上游 autoSwitchLine）：本源重取已达上限仍卡住时，
+    // 切到同一影片的下一条未屏蔽线路同集续播。只点播、只尝试一次。
+    const autoLineOn = !looksLive && s.autoLineSwitch && !ctx.live;
+    if (autoLineOn && !autoLineTried && watchdogRetries >= WATCHDOG_MAX_RETRIES && ctx.onAutoLineSwitch) {
+      autoLineTried = true;
+      const switched = ctx.onAutoLineSwitch(Math.max(0, lastPos));
+      if (switched) {
+        watchdogFired = true;
+        toast('本线路播放失败，正在自动切换下一条线路…');
+        pdiag('自动换线路：上层已切换到下一条线路');
+        return;
+      }
+      pdiag('自动换线路：没有其它可用线路，回退换源重取');
+    }
     pdiag(`取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES} → 换源重取 lastPos=${lastPos.toFixed(2)} duration=${duration.toFixed(2)}`);
     console.warn(`[Player] 取流停滞 ${watchdogRetries}/${WATCHDOG_MAX_RETRIES}，换源重取`, {
       lastPos, duration,

@@ -1880,3 +1880,20 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .circuit-row__top span { font-size: 11px; color: #e08a5a; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .circuit-row__err { margin-top: 5px; font-size: 11px; line-height: 1.6; color: var(--text-faint); word-break: break-word; }
 .circuit-row .btn-ghost--sm { margin-top: 8px; }
+
+/* 沉浸标题字体管理（对齐上游 hero_fonts.dart 字体下载面板） */
+.hero-font-dialog { max-height: 86vh; display: flex; flex-direction: column; }
+.hero-font-top { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.hero-font-top .dialog-input { flex: 1 1 220px; }
+.hero-font-top [data-auto][data-on="1"] { color: var(--accent, #6c8cff); border-color: var(--accent, #6c8cff); }
+.hero-font-list { overflow: auto; flex: 1; padding-right: 4px; }
+.hero-font-group { margin-bottom: 14px; }
+.hero-font-group__title { font-size: 12px; font-weight: 600; color: var(--text-dim); margin-bottom: 8px; padding-bottom: 5px; border-bottom: 1px solid var(--divider); }
+.hero-font-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.hero-font-card { border: 1px solid var(--divider); border-radius: 10px; padding: 8px 9px; background: var(--card-2, rgba(127,127,127,.06)); }
+.hero-font-card.is-active { border-color: var(--accent, #6c8cff); box-shadow: 0 0 0 1px var(--accent, #6c8cff) inset; }
+.hero-font-card__name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-font-card__tag { font-size: 10px; color: var(--text-faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-font-card__ops { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.hero-font-op { border: 1px solid var(--divider); background: transparent; color: var(--text-dim); font-size: 10px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.hero-font-op:hover { color: var(--accent, #6c8cff); border-color: var(--accent, #6c8cff); }
