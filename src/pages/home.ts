@@ -2,6 +2,7 @@ import { icons } from '../components/icons';
 import { relayImageUrl } from '../api';
 import avatarUrl from '../assets/avatar.png';
 import type { Vod, VodCategory } from '../api';
+import { getQuotes, subscribeQuotes } from '../quote-store';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -16,27 +17,9 @@ export function coverHtml(cover: string | null | undefined, title: string, lazy 
   return `${ph}<img class="poster__img"${lazyAttr} src="${escapeHtml(src)}" alt="" onerror="this.style.display='none'">`;
 }
 
-/** 上游 movie_quotes.dart 的离线兜底台词；点标题即可搜索片名。 */
-const movieQuotes: Array<{ line: string; title: string; keyword: string }> = [
-  { line: '你的心脏不会呐喊吗', title: '海贼王', keyword: '海贼王' },
-  { line: '人的梦想是不会结束的', title: '海贼王', keyword: '海贼王' },
-  { line: '生活就像一盒巧克力，你永远不知道下一颗是什么味道', title: '阿甘正传', keyword: '阿甘正传' },
-  { line: '希望是美好的，也许是人间至善，而美好的事物永不消逝', title: '肖申克的救赎', keyword: '肖申克的救赎' },
-  { line: '有些鸟儿是关不住的，它们的每一片羽毛都闪耀着自由的光辉', title: '肖申克的救赎', keyword: '肖申克的救赎' },
-  { line: '做人如果没有梦想，跟咸鱼有什么分别', title: '少林足球', keyword: '少林足球' },
-  { line: '我命由我不由天', title: '哪吒之魔童降世', keyword: '哪吒之魔童降世' },
-  { line: '这世上只有一种病，穷病', title: '我不是药神', keyword: '我不是药神' },
-  { line: '人生就是不断地放下，但最痛心的是，没来得及好好道别', title: '少年派的奇幻漂流', keyword: '少年派的奇幻漂流' },
-  { line: '我不知道将去何方，但我已在路上', title: '千与千寻', keyword: '千与千寻' },
-  { line: '真正的死亡是世界上再没有一个人记得你', title: '寻梦环游记', keyword: '寻梦环游记' },
-  { line: '不要让别人告诉你，你不能做什么', title: '当幸福来敲门', keyword: '当幸福来敲门' },
-  { line: '我们笑着说再见，却深知再见遥遥无期', title: '海上钢琴师', keyword: '海上钢琴师' },
-  { line: '不抛弃，不放弃', title: '士兵突击', keyword: '士兵突击' },
-  { line: '出来混，迟早要还的', title: '无间道', keyword: '无间道' },
-  { line: '不要温和地走进那个良夜', title: '星际穿越', keyword: '星际穿越' },
-];
-
+/** 台词来自 quote-store：首帧为内置兜底，在线一言语句包加载后自动替换（对齐上游 QuoteService）。 */
 const quoteTimers = new WeakMap<HTMLElement, number>();
+const quoteUnsubs = new WeakMap<HTMLElement, () => void>();
 
 export interface HomeRenderState {
   /** 当前选中的站点名；不传则回退到 siteNames[0]。 */
@@ -98,7 +81,7 @@ export function renderHome(
         <img class="home-header__avatar" src="${avatarUrl}" alt="MisaTV" />
         <div class="home-header__body">
           <button class="home-header__quote" data-quote-search title="点击搜索这部电影">
-            ${escapeHtml(movieQuotes[0].line)}——《${escapeHtml(movieQuotes[0].title)}》
+            ${escapeHtml(getQuotes()[0]?.line ?? '')}——《${escapeHtml(getQuotes()[0]?.title ?? '')}》
           </button>
           <div class="home-header__profile">${escapeHtml(profileName)}</div>
         </div>
@@ -230,19 +213,26 @@ export interface HomeHandlers {
 export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
   const oldTimer = quoteTimers.get(root);
   if (oldTimer) window.clearInterval(oldTimer);
+  const oldUnsub = quoteUnsubs.get(root);
+  if (oldUnsub) oldUnsub();
 
   const quoteBtn = root.querySelector<HTMLButtonElement>('[data-quote-search]');
   if (quoteBtn) {
     let index = 0;
-    const tick = () => {
-      index = (index + 1) % movieQuotes.length;
-      const q = movieQuotes[index];
+    const paint = (advance: boolean) => {
+      const pool = getQuotes();
+      if (!pool.length) return;
+      if (advance) index = (index + 1) % pool.length;
+      if (index >= pool.length) index = 0;
+      const q = pool[index];
       quoteBtn.innerHTML = `${escapeHtml(q.line)}——《${escapeHtml(q.title)}》`;
       quoteBtn.dataset.keyword = q.keyword;
     };
-    quoteBtn.dataset.keyword = movieQuotes[0].keyword;
+    quoteBtn.dataset.keyword = getQuotes()[0]?.keyword ?? '';
     quoteBtn.addEventListener('click', () => handlers.onQuoteSearch?.(quoteBtn.dataset.keyword ?? ''));
-    quoteTimers.set(root, window.setInterval(tick, 12_000));
+    quoteTimers.set(root, window.setInterval(() => paint(true), 12_000));
+    // 在线台词池加载完成后立刻用新池刷新首句（对齐上游 pool 更新即刷新 UI）。
+    quoteUnsubs.set(root, subscribeQuotes(() => paint(false)));
   }
 
   root.querySelectorAll<HTMLButtonElement>('[data-category]').forEach((btn) => {

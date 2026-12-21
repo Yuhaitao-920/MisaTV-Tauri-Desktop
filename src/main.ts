@@ -95,6 +95,9 @@ import {
   type VodCategory,
   type VodList,
 } from './api';
+import { fetchText } from './api';
+import { loadQuotes } from './quote-store';
+import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
   startReminderScheduler, runReminderCheck, requestNotificationPermission,
@@ -208,6 +211,10 @@ let currentPlaySourceUrl = '';
 let pendingResumeAt = 0;
 /** 追剧续播目标集（对齐上游 FollowContinueTarget.canOpen）：详情选集就绪后自动定位起播。 */
 let pendingFollowEpisode: { key: string; index: number; name?: string; number?: number } | null = null;
+/** 历史续播源元数据（对齐上游 resolveHistoryResume）：历史条目点击后带入，详情就绪后安全定位。 */
+let pendingHistoryResume: {
+  id: string; flag?: string; episodeName?: string; rawUrl?: string; resumeSec: number;
+} | null = null;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 沉浸页当前焦点作品（自动匹配标题字体用；对齐上游 hero 卡片的地区/题材）。 */
 let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: string[]; countries?: string[] } | null = null;
@@ -3008,7 +3015,32 @@ async function renderTab() {
         onOpen: (id, title) => {
           const all = [...memberHistory(store.state), ...memberFavorites(store.state)];
           const found = all.find((h) => h.id === id);
-          openDetail(id, title, found ? { id, name: title, cover: found.cover } : null);
+          // 历史续播（对齐上游 resolveHistoryResume）：仅历史条目带续播元数据，
+          // 详情就绪后按精确集身份安全定位；冲突/缺集/歧义由纯规则拒绝，不猜集。
+          pendingHistoryResume = null;
+          if (libraryTab === 'history' && found && 'progress' in found) {
+            const h = found as typeof found & {
+              flag?: string; episodeName?: string; rawUrl?: string; url?: string;
+              positionMs?: number; progress?: number;
+            };
+            pendingHistoryResume = {
+              id,
+              flag: h.flag,
+              episodeName: h.episodeName,
+              rawUrl: h.rawUrl || h.url,
+              resumeSec: h.positionMs ? h.positionMs / 1000 : (h.progress ?? 0),
+            };
+          }
+          const hFound = found as (typeof found & {
+            sourceName?: string; sourceKey?: string; vodId?: string;
+          });
+          openDetail(id, title, found ? {
+            id: hFound.vodId || id,
+            name: title,
+            cover: found.cover,
+            source: hFound.sourceName || hFound.sourceKey || undefined,
+            sourceKeyFallback: hFound.sourceKey,
+          } as Vod & { sourceKeyFallback?: string } : null);
         },
         onCleared: () => void renderTab(),
         onOpenFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
@@ -3363,7 +3395,8 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
   currentVod = vod ?? { id, name: title };
   currentEpisodes = playableEpisodes(currentVod);
   // 无痕模式：不记录观看历史（对齐上游 playerSettings.incognito）
-  if (!store.state?.settings?.incognito) {
+  // 历史续播时不写 0 进度，避免覆盖正在续播的断点。
+  if (!store.state?.settings?.incognito && !pendingHistoryResume) {
     void recordHistory(currentVod, 0).then(() => store.init());
   }
   if (overlay !== 'detail') pushHistory();
@@ -3371,7 +3404,9 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
   void renderTab();
 
   // 蜘蛛站点的首页/搜索结果通常不带选集，异步补一次 detailContent。
-  const key = siteKeyOf(currentVod.source);
+  // 历史条目可能只带 sourceKey（无站点名），用 fallback 兜底。
+  const key = siteKeyOf(currentVod.source)
+    || ((currentVod as Vod & { sourceKeyFallback?: string }).sourceKeyFallback ?? '');
   const hasEps = playableEpisodes(currentVod).length > 0;
   const consumeFollowResume = () => {
     const target = pendingFollowEpisode;
@@ -3402,6 +3437,39 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
       showToast('未定位到续播集，请手动选择');
     }
   };
+  // 历史续播安全判断（对齐上游 resolveHistoryResume）：刷新详情后按精确集身份定位，
+  // 命中则复用 pendingFollowEpisode 续播；冲突/缺集/歧义/失效一律不猜集，停详情页提示。
+  const consumeHistoryResume = (): boolean => {
+    const hr = pendingHistoryResume;
+    if (!hr) return false;
+    pendingHistoryResume = null;
+    const lines = parseLines(currentVod);
+    const fresh = {
+      type: (currentVod?.remarks ?? '') || '',
+      flags: lines.map((l) => l.name),
+      episodes: Object.fromEntries(lines.map((l) => [l.name, l.episodes.map((e) => ({ name: e.name, url: e.url }))])),
+    };
+    const decision = resolveHistoryResume({
+      fresh,
+      oldFlag: hr.flag,
+      episodeName: hr.episodeName,
+      rawUrl: hr.rawUrl,
+    });
+    if (!decision.playable) {
+      showToast(decision.message || '未自动续播，请手动选择剧集');
+      return true; // 已消费，不再走追剧续播。
+    }
+    const chosenLine = fresh.episodes[decision.flag] ?? [];
+    const ep = chosenLine[decision.index];
+    if (!ep) {
+      showToast('未定位到续播集，请手动选择');
+      return true;
+    }
+    pendingResumeAt = Math.max(0, hr.resumeSec);
+    pendingFollowEpisode = { key: ep.url, index: -1, name: ep.name };
+    consumeFollowResume();
+    return true;
+  };
   if (key && !hasEps) {
     void fetchDetail(key, currentVod.id, currentVod)
       .then((full) => {
@@ -3409,15 +3477,16 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
         currentVod = full;
         currentEpisodes = playableEpisodes(full);
         void renderTab();
-        consumeFollowResume();
+        if (!consumeHistoryResume()) consumeFollowResume();
       })
-      .catch(() => { pendingFollowEpisode = null; });
+      .catch(() => { pendingFollowEpisode = null; pendingHistoryResume = null; });
   } else if (hasEps) {
     // 首页已带选集：直接消费续播目标。
-    consumeFollowResume();
+    if (!consumeHistoryResume()) consumeFollowResume();
   } else {
     // 无选集且无蜘蛛源：目标无法定位，留详情提示。
     pendingFollowEpisode = null;
+    pendingHistoryResume = null;
   }
 }
 
@@ -3953,6 +4022,12 @@ void bindVideoDownloadProgress();
 void bindTvAssistActions();
 void bindLanFlowEvents();
 void bindSyncplayState();
+
+// 在线影视台词（对齐上游 QuoteService）：延迟 2 秒、仅轮换开启时拉取一言语句包，
+// 不抢首屏带宽；失败自动回落缓存/内置兜底（loadQuotes 内部处理）。
+if (store.state?.settings?.immersiveSubtitleCycle !== false) {
+  window.setTimeout(() => { void loadQuotes(fetchText).catch(() => {}); }, 2000);
+}
 
 // 追剧更新提醒引擎（对齐上游 follow_reminders/*）：启动恢复字体 + 定时检查。
 restoreInstalledFonts();
