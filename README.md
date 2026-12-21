@@ -1075,6 +1075,19 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.65-portable.zip` 11,981,970 B，SHA256 `96c54de63b1a8e50805690dd309821b9bcf16f0e4285ce6c850dda86d62a43db`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
 
+
+### 交付校验（v2.66，2026-12-21，第二十二轮审计：一次补齐上游 12-17 批次 4 项缺口）
+
+- **同步**：本地引用指针因影子提交与远端分叉 3/3，两边 tree 均为 `4631a94fff`（内容零差异），`git reset --hard origin/main` 归零后 `HEAD...origin/main = 0 0`，基线 v2.65。上游 HEAD 已到 `0f0691be0a`（仅 Android CI 镜像修复 `[skip ci]`，功能面无新增），故回头审计 1.7.0 + 12-17 批次。
+- **补齐 4 项**（详见版本脉络表 v2.66 行）：WebDAV 双向同步真功能（sync_bundle LWW 墓碑 + get_text/put_text + sync 页接线 + 订阅链接分享）、MacCMS 采集接口直接导入、预加载下一集 80% 触发（独立 preloadNext 开关）。平台差异不适用 4 项（Douban JS 蜘蛛回退 / catvod .js.md5 / 沉浸方向焦点 / seek 手势）。
+- **本地校验**：`npm run build`、`cargo check --offline` 通过；70 项 Rust 单测全绿（新增 sync_bundle 7 项 + webdav 2 项 + cms 2 项）。踩坑：TS `report.summary` 不存在（summary 是 Rust 方法不序列化，前端自算）；Rust `String` move（key.clone / url_copy）；N 处 borrow-after-move。
+- **CI**：run `50725326818` success（head sha `008e42212d`）；影子提交远端 commit `008e42212d`、tree `740e6fab83`（与本地 HEAD tree 完全一致）。
+- **Release**：v2.66（id `490701105`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.66
+- 全内置 MSI `MisaTV-Tauri-v2.66-full.msi` 181,842,081 B，SHA256 `8ccdeb4362adfe0b3daab19f949f3ae245377fccf51bd6e197f886a131d81a3d`
+- 瘦包 MSI `MisaTV-Tauri-v2.66-thin.msi` 7,401,472 B，SHA256 `7f64528d0e90b918215a726896599defb5770d88845ae8f8e2755151fedca71c`
+- 便携 ZIP `MisaTV-Tauri-v2.66-portable.zip` 12,125,465 B，SHA256 `78a5fec3a2996a2ab731337733412d4f40f01bfa7c371119a33add3f75efa3bc`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过。
+
 ## 免责声明
 
 本项目与上游一样，只是通用播放器外壳：不提供、不存储、不分发任何音视频内容，不内置任何影视源。所有订阅源、直播源与凭据由使用者自行提供，其合法性与使用后果由使用者自行承担。
