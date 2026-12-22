@@ -48,7 +48,7 @@ pub fn start() {
             // 浏览器请求必须带本进程随机令牌，且不允许借中继访问回环 / 内网；
             // 原生播放器（mpv / FFmpeg）不带 Origin / Sec-Fetch-*，不受限制。
             let headers: std::collections::HashMap<String, String> = request.headers().iter()
-                .map(|h| (h.field.as_str().to_ascii_lowercase(), h.value.as_str().to_string()))
+                .map(|h| (h.field.as_str().to_string().to_ascii_lowercase(), h.value.as_str().to_string()))
                 .collect();
             let origin = headers.get("origin").map(String::as_str);
             let sec_fetch_site = headers.get("sec-fetch-site").map(String::as_str);

@@ -1845,7 +1845,7 @@ pub fn epg_parse(
 /// 对齐上游 EpgService.loadFor：按当前订阅的 EPG 地址 + 频道 tvg-id/tvg-name/name 加载
 /// 当前 / 下一档节目（6h 缓存 + 同日判定 + gzip/GBK + 多源合并 + 失败回退旧缓存）。
 #[tauri::command]
-pub async fn epg_status<R: tauri::Runtime>(
+pub async fn epg_status(
     store: State<'_, StateStore>,
     time_zone: Option<String>,
     refresh: Option<bool>,
