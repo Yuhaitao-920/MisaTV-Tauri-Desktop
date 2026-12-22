@@ -1281,6 +1281,15 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.92，2026-12-22，第四十七轮：一次补齐上游搜索 / 弹幕 / EPG / 中继八项真缺口）
+- **同步与审计**：远端 main tree `3986d840` 与本地一致（git schannel 502 抖动期间以 GitHub API tree SHA 为准，等效 `0 0`）；已读「接续开发须知」。上游最新仍 `9b9bd213ad`，对照 212 个 dart 服务快照与 76 个 AppSettings 字段真实消费，锁定 8 项真缺口并一次补齐（详见版本脉络行 v2.92）。
+- **本地校验**：新 TS 规则自检 17/17、独立 Rust crate 单测 15/15、`npm run build` 54 模块通过、156 个后端命令全注册。首轮 CI `51059650478` 两处编译错误（relay 头名 `AsciiString` / `epg_status` 泛型推断）同版修复后 CI `51060503257` success（head `89a6f23`）。
+- **Release**：v2.92（id `492886138`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.92
+- 全内置 MSI `MisaTV-Tauri-v2.92-full.msi` 182,886,561 B，SHA256 `e95d9054e75593cb475f55b7d0cd3a5163a79729828cddac1bf541123ff4b84c`
+- 瘦包 MSI `MisaTV-Tauri-v2.92-thin.msi` 8,454,144 B，SHA256 `fd6132745da657331100449a341be23c18d00a5e2a2fa12a6e1eade80834dd08`
+- 便携 ZIP `MisaTV-Tauri-v2.92-portable.zip` 13,917,747 B，SHA256 `33b6a8bd9537ce05daf54b6bf86091192dd8ff3aef7210e2701d6fed9c502fbd`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\1\Desktop\MisaTV-v2.92\`。**待真机验证**：搜索 `year:/type:/area:/-词` 与快速连搜、弹幕样式与时间轴、换台菜单定位、EPG 节目进度、直播/去广告中继与网盘低速切路。**推送方式**：首推走 GitHub Data API 影子提交（`3bb0857`，tree `4660fc9` 与本地一致），CI 修复常规 push 成功（`89a6f23`），`HEAD...origin/main = 0 0`。
+
 ### 交付校验（v2.91，2026-12-22，第四十六轮：一次补齐上游集名归一 / JAR 预热 / 订阅名 LWW / 读盘探测四项真缺口）
 - **同步与审计**：`git fetch origin main && git reset --hard origin/main` 成功，远端 main `203830c`、`HEAD...origin/main = 0 0`；已读「接续开发须知」。上游最新提交仍 `9b9bd213ad`（v2.87 已对齐），遂继续按上游服务快照审计「上游有完整服务、桌面端缺失或有缺陷」的真缺口，一次补齐四项。
 - **补齐**：①`src/line-match.ts`（对齐 `auto_line_switch.dart` + `history_playlist.dart`），接入 `main.ts` 自动换线；②Rust `services/warmup.rs` + `spider_runtime::warmup` + `lib.rs` 后台预热（对齐 `warmup_plan.dart`）；③`sync_bundle.rs` 对齐 `profile_name_sync.dart`，`SiteConfig` 加 `name_updated_at`，订阅名按归一化键 last-write-wins；④Rust `services/seek_probe.rs` + `chunk_proxy.rs` + `seek_probe_status` 命令（对齐 `play_seek_probe.dart`），诊断面板展示纯顺序读判定。
