@@ -1442,19 +1442,50 @@ pub fn netdisk_web_login_config(provider: String) -> Result<Option<services::web
     Ok(services::web_login::web_login_config(&provider))
 }
 
-/// 打开官方登录页（内嵌 WebviewWindow），用户扫码/登录。
+/// 在主窗口登录弹窗占位区创建原生子 WebView，内嵌加载官方登录页（对齐上游 InAppWebView）。
 #[tauri::command]
-pub fn netdisk_web_login_open(app: tauri::AppHandle, provider: String) -> Result<services::web_login::WebLoginConfig, String> {
-    services::web_login::open_login_window(&app, &provider)
+pub async fn netdisk_web_login_open(
+    app: tauri::AppHandle,
+    provider: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<services::web_login::WebLoginConfig, String> {
+    // Windows 上 add_child 在同步命令/消息循环里会触发 WebView2 死锁（wry#583），
+    // 必须放到独立阻塞线程执行，等主消息循环调度创建子 WebView。
+    tokio::task::spawn_blocking(move || {
+        services::web_login::open_embedded(&app, &provider, x, y, width, height)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// 从登录窗口的 WebView2 读取该网盘全部 Cookie（含 HttpOnly）。
+/// 同步内嵌登录 WebView 的位置与尺寸（窗口缩放 / 弹窗布局变化时）。
+#[tauri::command]
+pub fn netdisk_web_login_bounds(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    services::web_login::sync_bounds(&app, x, y, width, height)
+}
+
+/// 刷新内嵌登录页（重新导航官方登录 URL）。
+#[tauri::command]
+pub fn netdisk_web_login_reload(app: tauri::AppHandle, provider: String) -> Result<(), String> {
+    services::web_login::reload_embedded(&app, &provider)
+}
+
+/// 从内嵌登录 WebView2 读取该网盘全部 Cookie（含 HttpOnly）。
 #[tauri::command]
 pub fn netdisk_web_login_cookies(app: tauri::AppHandle, provider: String) -> Result<String, String> {
     services::web_login::read_cookies(&app, &provider)
 }
 
-/// 关闭内嵌登录窗口（只关登录窗，不影响主窗）。
+/// 关闭内嵌登录 WebView（只关登录页，不影响主窗）。
 #[tauri::command]
 pub fn netdisk_web_login_close(app: tauri::AppHandle) {
     services::web_login::close_login_window(&app)

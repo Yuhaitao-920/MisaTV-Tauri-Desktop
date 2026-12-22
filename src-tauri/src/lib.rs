@@ -27,13 +27,15 @@ pub fn run() {
 
             // 版本升级后清除 WebView2 缓存：覆盖安装时 WebView2 会复用旧的资源缓存，
             // 导致前端 JS/CSS 仍是上一版（表现为"关于页显示新版本号、界面却是旧布局"）。
-            // 用标记文件记录上次启动的版本，只有版本变化时才清一次，不影响正常使用。
+            // 关键：clear_all_browsing_data 对 tauri://localhost 的 index.html 缓存并不可靠，
+            // 必须同时把主窗口导航到带版本号 query 的入口 URL，强制重新拉取 index.html
+            // 与它引用的新版 hash JS/CSS。标记文件记录上次启动的版本，仅版本变化执行一次。
             let ver = env!("CARGO_PKG_VERSION");
             let ver_marker = dir.join("webview-cache-version");
             let prev_ver = fs::read_to_string(&ver_marker).ok().unwrap_or_default();
             if prev_ver.trim() != ver {
                 log::info!(
-                    "检测到版本变化 {} -> {}，清除 WebView 缓存",
+                    "检测到版本变化 {} -> {}，清除 WebView 缓存并强制刷新入口",
                     prev_ver.trim(),
                     ver
                 );
@@ -44,6 +46,20 @@ pub fn run() {
                     }
                 }
                 let _ = fs::write(&ver_marker, ver);
+            }
+            // 每次启动都确保主窗口入口带当前版本 query，彻底杜绝旧 index.html 缓存。
+            if let Some(main) = app.get_webview_window("main") {
+                if let Ok(mut url) = main.url() {
+                    let want = format!("v={ver}");
+                    if url.query() != Some(want.as_str()) {
+                        url.set_query(Some(&want));
+                        if let Err(e) = main.navigate(url.clone()) {
+                            log::warn!("入口强制刷新失败: {e}");
+                        } else {
+                            log::info!("入口已按版本刷新: {}", url.as_str());
+                        }
+                    }
+                }
             }
             // 恢复上次记住的窗口尺寸（设置页「记住当前窗口尺寸」写入 state.window_size）。
             // 只恢复尺寸、不恢复位置，避免多显示器环境把窗口放到已断开的屏幕上。
@@ -136,6 +152,8 @@ pub fn run() {
             commands::netdisk_qr,
             commands::netdisk_web_login_config,
             commands::netdisk_web_login_open,
+            commands::netdisk_web_login_bounds,
+            commands::netdisk_web_login_reload,
             commands::netdisk_web_login_cookies,
             commands::netdisk_web_login_close,
             commands::netdisk_poll,

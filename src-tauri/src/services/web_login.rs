@@ -10,7 +10,7 @@
 //! 该窗口 WebView2 里指定域名的全部 Cookie，拼成 `name=value; ...` 返回前端落盘。
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, WebviewWindowBuilder, WebviewUrl};
+use tauri::{AppHandle, Manager, WebviewBuilder, WebviewUrl};
 
 /// 一家网盘的网页登录配置（对齐上游 _WebLoginConfig 的核心字段）。
 #[derive(Debug, Clone, Serialize)]
@@ -93,32 +93,82 @@ pub fn web_login_config(provider: &str) -> Option<WebLoginConfig> {
     })
 }
 
-/// 登录窗口 label（全局复用一个，避免重复登录窗口叠加）。
+/// 主窗口内的原生子 WebView label（对齐上游 InAppWebView：真正内嵌在登录弹窗里）。
+pub const LOGIN_WEBVIEW_LABEL: &str = "netdisk-login-webview";
+/// 旧版独立登录窗口 label（仅用于关闭历史残留窗口）。
 pub const LOGIN_WINDOW_LABEL: &str = "netdisk-login";
 
-/// 打开官方登录页：已存在则聚焦并导航到目标 URL，否则新建。
-pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConfig, String> {
+/// 标准 Edge UA：避免 WebView2 默认 UA 被百度等登录页降级成空白/极简版。
+const LOGIN_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0";
+
+/// 在主窗口内的登录弹窗占位区创建/更新原生子 WebView，加载官方登录页。
+/// (x, y, width, height) 为相对主窗口内容区的逻辑像素（CSS px）。
+pub fn open_embedded(
+    app: &AppHandle,
+    provider: &str,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<WebLoginConfig, String> {
     let cfg = web_login_config(provider)
         .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
     let login_url = cfg.login_url.parse::<url::Url>().map_err(|e: url::ParseError| e.to_string())?;
-    if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
-        let _ = win.show();
-        let _ = win.set_focus();
-        let _ = win.navigate(login_url.clone());
+    // 先清掉历史独立窗口，避免 Cookie 分散在两个 WebView2 实例里。
+    close_login_window(app);
+    let win = app.get_window("main").ok_or_else(|| "主窗口未就绪".to_string())?;
+    let pos = tauri::LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = tauri::LogicalSize::new(width.max(100.0), height.max(100.0));
+    if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+        wv.set_position(pos).map_err(|e| e.to_string())?;
+        wv.set_size(size).map_err(|e| e.to_string())?;
+        wv.navigate(login_url).map_err(|e| e.to_string())?;
         return Ok(cfg);
     }
-    WebviewWindowBuilder::new(app, LOGIN_WINDOW_LABEL, WebviewUrl::External(login_url))
-    .title(format!("登录 {} · MisaTV", cfg.name))
-    .inner_size(720.0, 900.0)
-    .center()
-    .resizable(true)
-    .build()
-    .map_err(|e| e.to_string())?;
+    log::info!(
+        "[内嵌登录] 创建子 WebView: {} @ ({x:.0},{y:.0}) {width:.0}x{height:.0}",
+        cfg.login_url
+    );
+    let builder = WebviewBuilder::new(LOGIN_WEBVIEW_LABEL, WebviewUrl::External(login_url))
+        .user_agent(LOGIN_USER_AGENT)
+        .on_page_load(|_, payload| {
+            log::info!(
+                "[内嵌登录] {:?}: {}",
+                payload.event(),
+                payload.url().as_str()
+            );
+        });
+    win.add_child(builder, pos, size).map_err(|e| e.to_string())?;
     Ok(cfg)
 }
 
-/// 关闭内嵌登录窗口（只关登录窗，不影响主窗）。
+/// 同步内嵌登录 WebView 的位置与尺寸（弹窗布局变化 / 窗口缩放时调用）。
+pub fn sync_bounds(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+        wv.set_position(tauri::LogicalPosition::new(x.max(0.0), y.max(0.0)))
+            .map_err(|e| e.to_string())?;
+        wv.set_size(tauri::LogicalSize::new(width.max(100.0), height.max(100.0)))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 刷新内嵌登录页（重新导航到官方登录 URL）。
+pub fn reload_embedded(app: &AppHandle, provider: &str) -> Result<(), String> {
+    let cfg = web_login_config(provider)
+        .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
+    let login_url = cfg.login_url.parse::<url::Url>().map_err(|e: url::ParseError| e.to_string())?;
+    if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+        wv.navigate(login_url).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 关闭内嵌登录 WebView 与历史独立窗口（只关登录页，不影响主窗）。
 pub fn close_login_window(app: &AppHandle) {
+    if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+        let _ = wv.close();
+    }
     if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         let _ = win.close();
     }
@@ -138,13 +188,14 @@ pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
 
     let cfg = web_login_config(provider)
         .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
-    let win = app.get_webview_window(LOGIN_WINDOW_LABEL)
-        .ok_or_else(|| "登录窗口未打开，请先点「打开官方登录页」".to_string())?;
+    let domains = cfg.cookie_domains.clone();
 
     // 用 Channel 把 with_webview 回调里的异步 COM 读取结果同步出来。
-    let (tx, rx) = mpsc::channel::<Result<Vec<(String, String, String)>, String>>();
-    let domains = cfg.cookie_domains.clone();
-    let tx_result = win.with_webview(move |platform| {
+    // 宏同时适配主窗口内嵌子 WebView（Webview）与历史独立窗口（WebviewWindow）。
+    macro_rules! cookies_from {
+        ($target:expr) => {{
+        let (tx, rx) = mpsc::channel::<Result<Vec<(String, String, String)>, String>>();
+        let tx_result = $target.with_webview(move |platform| {
         let controller = platform.controller();
         let result = (|| -> Result<Vec<(String, String, String)>, String> {
             unsafe {
@@ -197,14 +248,24 @@ pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
             }
         })();
         let _ = tx.send(result);
-    });
-    if tx_result.is_err() {
-        return Err("无法访问登录窗口的 WebView2".to_string());
+        });
+        if tx_result.is_err() {
+            return Err("无法访问登录页的 WebView2".to_string());
+        }
+        rx.recv().map_err(|e| e.to_string())??
+        }};
     }
-    let all = rx.recv().map_err(|e| e.to_string())??;
+
+    let all = if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+        cookies_from!(wv)
+    } else if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+        cookies_from!(win)
+    } else {
+        return Err("登录页未打开，请重试".to_string());
+    };
     let pairs = filter_cookie_pairs(&all, &domains);
     if pairs.is_empty() {
-        return Err("没有读到该网盘的 Cookie，请确认已在登录窗口完成扫码/登录".to_string());
+        return Err("没有读到该网盘的 Cookie，请确认已在登录页完成扫码/登录".to_string());
     }
     Ok(pairs.join("; "))
 }

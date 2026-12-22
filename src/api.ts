@@ -1244,15 +1244,25 @@ export interface WebLoginConfig {
 export async function netdiskWebLoginConfig(provider: string): Promise<WebLoginConfig | null> {
   return invoke<WebLoginConfig | null>('netdisk_web_login_config', { provider });
 }
-/** 打开官方登录页的内嵌窗口，用户扫码/登录。 */
-export async function netdiskWebLoginOpen(provider: string): Promise<WebLoginConfig> {
-  return invoke<WebLoginConfig>('netdisk_web_login_open', { provider });
+/** 原生子 WebView 在主窗口内的占位矩形（逻辑像素，相对主窗口内容区）。 */
+export interface WebViewSlotRect { x: number; y: number; width: number; height: number; }
+/** 在主窗口登录弹窗内创建原生子 WebView，内嵌加载官方登录页（对齐上游 InAppWebView）。 */
+export async function netdiskWebLoginOpen(provider: string, rect: WebViewSlotRect): Promise<WebLoginConfig> {
+  return invoke<WebLoginConfig>('netdisk_web_login_open', { provider, ...rect });
 }
-/** 从登录窗口 WebView2 读取该网盘全部 Cookie（含 HttpOnly），返回 `a=b; c=d` 串。 */
+/** 弹窗布局/窗口尺寸变化时同步内嵌 WebView 位置。 */
+export async function netdiskWebLoginBounds(rect: WebViewSlotRect): Promise<void> {
+  return invoke<void>('netdisk_web_login_bounds', { ...rect });
+}
+/** 重新导航内嵌登录页（刷新）。 */
+export async function netdiskWebLoginReload(provider: string): Promise<void> {
+  return invoke<void>('netdisk_web_login_reload', { provider });
+}
+/** 从内嵌登录 WebView2 读取该网盘全部 Cookie（含 HttpOnly），返回 `a=b; c=d` 串。 */
 export async function netdiskWebLoginCookies(provider: string): Promise<string> {
   return invoke<string>('netdisk_web_login_cookies', { provider });
 }
-/** 关闭内嵌登录窗口（只关登录窗，不影响主窗；对齐上游 Navigator.pop 关闭弹窗）。 */
+/** 关闭内嵌登录 WebView（只关登录页，不影响主窗；对齐上游 Navigator.pop 关闭弹窗）。 */
 export async function netdiskWebLoginClose(): Promise<void> {
   return invoke<void>('netdisk_web_login_close');
 }
@@ -1691,7 +1701,9 @@ export async function promptDriveLogin(
     // 内嵌网页登录自动轮询（对齐上游 _poll）：打开即扫码，读到登录态自动保存，无需手动点「读取登录结果」。
     let webPollTimer = 0;
     let webPolling = false;
-    // 打开官方登录窗口的回调（webLogin 分支内赋值，供块外「刷新」按钮复用）。
+    // 原生内嵌登录 WebView 的布局同步句柄（弹窗关闭时一并释放）。
+    let webSlotObserver: ResizeObserver | null = null;
+    let onWebResize: (() => void) | null = null;
     let openLoginWinRef: (() => void) | null = null;
     const done = (ok: boolean) => {
       if (settled) return;
@@ -1699,7 +1711,9 @@ export async function promptDriveLogin(
       if (pollTimer) window.clearInterval(pollTimer);
       if (expireTimer) window.clearTimeout(expireTimer);
       if (webPollTimer) window.clearInterval(webPollTimer);
-      // 登录窗口随弹窗一起关闭，避免残留一个空白/已登录的窗口（专用命令，只关登录窗不关主窗）。
+      if (webSlotObserver) { webSlotObserver.disconnect(); webSlotObserver = null; }
+      if (onWebResize) { window.removeEventListener('resize', onWebResize); onWebResize = null; }
+      // 内嵌 WebView 随弹窗一起关闭，避免残留原生层遮挡主界面。
       if (webLogin) { void netdiskWebLoginClose().catch(() => {}); }
       el.remove();
       resolve(ok);
@@ -1714,11 +1728,11 @@ export async function promptDriveLogin(
     el.className = 'overlay overlay--drive';
     el.setAttribute('data-drive-login', '1');
     el.innerHTML = `
-      <div class="dl-card">
+      <div class="dl-card${webLogin ? ' dl-card--web' : ''}">
         <div class="dl-card__head">
           <div class="dl-card__heading">
             <h2>登录 ${escHtml(config.name)}</h2>
-            <p>在下方官方网页中扫码登录，成功后自动读取 Cookie</p>
+            <p>${webLogin ? '在下方官方网页中扫码登录，成功后自动保存会话' : '在下方官方网页中扫码登录，成功后自动读取 Cookie'}</p>
           </div>
           <button class="dl-card__x" data-dl-close title="关闭">✕</button>
         </div>
@@ -1726,13 +1740,7 @@ export async function promptDriveLogin(
           <div class="dl-scan">
             ${
               webLogin
-                ? `<div class="dl-scan__title">在官方登录页<b>扫码登录 ${escHtml(config.name)}</b></div>
-                   <div class="dl-scan__subtitle">打开内嵌登录窗口 → 用 App 扫码 → 回到这里点「读取登录结果」</div>
-                   <div class="dl-weblogin">
-                     <button class="btn-primary" data-dl-web-open style="width:100%;margin:14px 0 8px">打开 ${escHtml(config.name)} 官方登录页</button>
-                     <button class="btn-ghost" data-dl-web-read style="width:100%;margin-bottom:8px">读取登录结果</button>
-                     <div id="dl-web-msg" style="font-size:12px;min-height:18px;color:#888"></div>
-                   </div>`
+                ? `<div class="dl-webview-host" id="dl-webview-host"></div>`
                 : `<div class="dl-scan__title">请使用<b>${escHtml(config.name)}APP</b>扫码登录</div>
                    <div class="dl-scan__subtitle">或${escHtml(config.name)}APP扫码登录</div>
                    <div class="dl-qr" id="dl-qr-result"></div>
@@ -1741,16 +1749,16 @@ export async function promptDriveLogin(
                        ? `<input class="dialog-input" id="dl-qr" placeholder="二维码接口 https://…/qr" />
                           <input class="dialog-input" id="dl-poll" placeholder="轮询接口 https://…/poll" style="margin-top:8px" />`
                        : ''
-                   }`
+                   }
+                   <div class="dl-other">
+                     <span>其他登录方式</span>
+                   </div>
+                   <div class="dl-alt">
+                     <button class="dl-alt__btn" data-dl-open><span class="dl-alt__emoji">📱</span> 手机登录</button>
+                     <button class="dl-alt__btn" data-dl-wechat><span class="dl-alt__emoji">💬</span> 微信登录</button>
+                   </div>
+                   <div class="dl-agree">登录表示您已阅读并同意 <a href="#">服务协议</a> 和 <a href="#">隐私政策</a></div>`
             }
-            <div class="dl-other">
-              <span>其他登录方式</span>
-            </div>
-            <div class="dl-alt">
-              <button class="dl-alt__btn" data-dl-open><span class="dl-alt__emoji">📱</span> 手机登录</button>
-              <button class="dl-alt__btn" data-dl-wechat><span class="dl-alt__emoji">💬</span> 微信登录</button>
-            </div>
-            <div class="dl-agree">登录表示您已阅读并同意 <a href="#">服务协议</a> 和 <a href="#">隐私政策</a></div>
           </div>
           <div class="dl-cookie" data-dl-pane="cookie" style="display:none">
             <h3 class="dl-cookie__title">${escHtml(cookieTitle)}</h3>
@@ -1781,43 +1789,59 @@ export async function promptDriveLogin(
       el.querySelector<HTMLElement>('.dl-scan')!.style.display = pane === 'qr' ? '' : 'none';
       el.querySelector<HTMLElement>('.dl-cookie')!.style.display = pane === 'cookie' ? '' : 'none';
       statusEl.textContent = pane === 'qr' ? '等待扫码...' : '手动输入 Cookie';
+      if (webLogin) {
+        // 原生子 WebView 浮在 DOM 之上：切到手动 Cookie 页必须销毁它，切回扫码页再重建。
+        if (pane === 'cookie') void netdiskWebLoginClose().catch(() => {});
+        else openLoginWinRef?.();
+      }
     };
     // 关闭
     el.querySelectorAll('[data-dl-close]').forEach((b) => b.addEventListener('click', () => done(false)));
     // 手动 Cookie tab
     el.querySelector('[data-dl-cookie-tab]')?.addEventListener('click', () => showPane('cookie'));
-    // 打开官方页（扫码卡片 + cookie 卡片两个入口）：内嵌网页登录用应用内窗口，其余走系统浏览器。
+    // cookie 卡片里的「打开官方登录页」：回到内嵌扫码页 / 其余走系统浏览器。
     el.querySelectorAll('[data-dl-open], [data-dl-open2]').forEach((b) =>
       b.addEventListener('click', () => {
-        if (webLogin) {
-          void netdiskWebLoginOpen(provider).then(() => {
-            statusEl.textContent = '登录窗口已打开，请在窗口内扫码/登录';
-          }).catch((e) => { statusEl.textContent = `打开失败：${String(e)}`; });
-        } else {
-          void openExternal(config.loginUrl).catch(() => {});
-        }
+        if (webLogin) showPane('qr');
+        else void openExternal(config.loginUrl).catch(() => {});
       }),
     );
-    // 内嵌网页登录：打开官方登录窗口 + 自动轮询 WebView2 Cookie（含 HttpOnly）。
-    // 对齐上游 drive_web_login_dialog：打开即扫码，登录成功后自动保存会话并关闭弹窗，
-    // 用户无需手动点「读取登录结果」（该按钮降为备用入口）。
+    // 原生内嵌网页登录：在主窗口弹窗占位区创建子 WebView + 自动轮询 WebView2 Cookie（含 HttpOnly）。
+    // 对齐上游 drive_web_login_dialog 的 InAppWebView：打开即扫码，登录成功后自动保存会话。
     if (webLogin) {
-      const webMsg = el.querySelector<HTMLElement>('#dl-web-msg')!;
+      const host = el.querySelector<HTMLElement>('#dl-webview-host')!;
+      const slotRect = (): WebViewSlotRect => {
+        const r = host.getBoundingClientRect();
+        return { x: r.left, y: r.top, width: r.width, height: r.height };
+      };
+      const syncBounds = () => {
+        if (settled || host.offsetParent === null) return;
+        void netdiskWebLoginBounds(slotRect()).catch(() => {});
+      };
       const openLoginWin = () => {
-        void netdiskWebLoginOpen(provider).then(() => {
-          webMsg.textContent = '登录窗口已打开，请用 App 扫码或完成登录';
-          statusEl.textContent = '等待扫码…';
+        if (settled) return;
+        const rect = slotRect();
+        if (rect.width < 100 || rect.height < 100) return;
+        void netdiskWebLoginOpen(provider, rect).then(() => {
+          statusEl.textContent = '等待扫码...';
           startWebPoll();
-        }).catch((e) => { webMsg.textContent = `打开失败：${String(e)}`; });
+          syncBounds();
+        }).catch((e) => { statusEl.textContent = `加载失败：${String(e)}`; });
       };
       openLoginWinRef = openLoginWin;
-      // 读取登录态：manual=false 为自动轮询（静默），manual=true 给出详细反馈。
-      const readWebLogin = async (manual: boolean) => {
-        if (webPolling && !manual) return;
+      onWebResize = syncBounds;
+      window.addEventListener('resize', onWebResize);
+      if (typeof ResizeObserver !== 'undefined') {
+        webSlotObserver = new ResizeObserver(() => syncBounds());
+        webSlotObserver.observe(host);
+      }
+      // 读取登录态：静默轮询，登录成功后自动落盘（对齐上游 _poll）。
+      const readWebLogin = async () => {
+        if (webPolling) return;
         webPolling = true;
         try {
           const cookies = await netdiskWebLoginCookies(provider);
-          if (!cookies) { if (manual) webMsg.textContent = '没有读到 Cookie，请确认已在窗口内登录'; return; }
+          if (!cookies) return;
           // 校验登录态 Cookie 是否齐全（对齐上游 authCookies / readyCookies）。
           // 百度等登录页一打开就下发访客 Cookie，只看 authCookies 会误判——
           // 必须同时具备 readyCookies（百度 STOKEN）才认作真实登录。
@@ -1825,21 +1849,13 @@ export async function promptDriveLogin(
           const needed = cfg?.authCookies ?? [];
           const ready = cfg?.readyCookies ?? [];
           const has = (n: string) => cookies.includes(`${n}=`);
-          if (needed.length && !needed.some(has)) {
-            if (manual) webMsg.textContent = `Cookie 里缺少登录态字段（${needed.join(' / ')}），请确认已登录`;
-            return;
-          }
-          if (ready.length && !ready.every(has)) {
-            if (manual) webMsg.textContent = `正在等待会话 Cookie 齐全（${ready.join(' / ')}）…`;
-            return;
-          }
+          if (needed.length && !needed.some(has)) return;
+          if (ready.length && !ready.every(has)) return;
           await saveNetdisk({ provider, cookie: cookies, nickname: config.name });
-          webMsg.textContent = '登录成功，正在继续…';
           statusEl.textContent = '登录成功';
           done(true);
         } catch {
-          // 自动轮询期间登录窗口可能尚未就绪，静默重试；手动时给提示。
-          if (manual) webMsg.textContent = '读取失败，请确认登录窗口已打开并在窗口内完成登录';
+          // 内嵌 WebView2 尚未就绪或仍在加载，静默重试。
         } finally {
           webPolling = false;
         }
@@ -1850,21 +1866,16 @@ export async function promptDriveLogin(
         if (expireTimer) window.clearTimeout(expireTimer);
         expireTimer = window.setTimeout(() => {
           if (settled) return;
-          statusEl.textContent = '登录超时，请关闭后重试';
-          webMsg.textContent = '登录超时，请点「刷新」重试';
+          statusEl.textContent = '登录超时，请点「刷新」重试';
           if (webPollTimer) window.clearInterval(webPollTimer);
           webPollTimer = 0;
         }, 5 * 60 * 1000);
-        webPollTimer = window.setInterval(() => void readWebLogin(false), 1500);
+        webPollTimer = window.setInterval(() => void readWebLogin(), 1500);
       };
-      el.querySelector('[data-dl-web-open]')?.addEventListener('click', openLoginWin);
-      el.querySelector('[data-dl-web-read]')?.addEventListener('click', () => void readWebLogin(true));
-      // 底部「手动 Cookie」从扫码页切到 Cookie 页时停掉自动轮询，避免干扰手动输入。
+      // 底部「手动 Cookie」切到 Cookie 页时停掉自动轮询，避免干扰手动输入。
       el.querySelector('[data-dl-cookie-tab]')?.addEventListener('click', () => {
         if (webPollTimer) { window.clearInterval(webPollTimer); webPollTimer = 0; }
       });
-      // webLogin 模式：打开弹窗即自动打开官方登录窗口（对齐上游内嵌扫码页）。
-      openLoginWin();
     }
     // 微信登录入口：打开官方页（上游无独立微信 CAS，走官方网页）
     el.querySelector('[data-dl-wechat]')?.addEventListener('click', () => void openExternal(config.loginUrl).catch(() => {}));
@@ -1964,10 +1975,9 @@ export async function promptDriveLogin(
     el.addEventListener('click', (e) => { if (e.target === el) done(false); });
     document.body.appendChild(el);
     if (webLogin) {
-      // 内嵌网页登录：打开弹窗即已自动打开官方登录窗口（见上方 openLoginWin()），
-      // 停在扫码引导页；登录成功后自动轮询保存会话（对齐上游内嵌扫码体验）。
+      // 原生内嵌登录：DOM 已布局，showPane('qr') 会按占位区坐标创建子 WebView 并开始轮询。
       showPane('qr');
-      statusEl.textContent = '等待扫码…';
+      statusEl.textContent = '等待扫码...';
     } else if (preferCookie) {
       showPane('cookie');
       void openExternal(config.loginUrl).catch(() => {});
