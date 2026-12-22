@@ -23,52 +23,62 @@ pub struct WebLoginConfig {
     pub cookie_domains: Vec<String>,
     /// 判定已登录所必需的 Cookie 名（上游 authCookies）。
     pub auth_cookies: Vec<String>,
+    /// 会话齐全所需的 Cookie 名（上游 readyCookies，如百度 STOKEN 晚于 BDUSS 下发）。
+    pub ready_cookies: Vec<String>,
     /// 提示文案。
     pub hint: String,
 }
 
 /// 上游 7 家网页登录 + 阿里云盘。与前端 DRIVE_LOGINS 对齐。
 pub fn web_login_config(provider: &str) -> Option<WebLoginConfig> {
-    let (name, url, domains, auth, hint) = match provider {
+    let (name, url, domains, auth, ready, hint) = match provider {
         "quark" => (
             "夸克网盘", "https://pan.quark.cn/login",
             vec!["quark.cn"],
-            vec!["__puus", "__pus"], "用夸克 App 扫码登录，登录后点「读取登录结果」",
+            vec!["__puus", "__pus"], vec![],
+            "用夸克 App 扫码登录，登录成功后自动保存会话",
         ),
         "uc" => (
             "UC 网盘", "https://drive.uc.cn/",
             vec!["uc.cn"],
-            vec!["__puus", "PUVID"], "用 UC 浏览器扫码登录（页面顶部可切微信/UC 扫码）",
+            vec!["__puus", "PUVID"], vec![],
+            "用 UC 浏览器扫码登录（页面顶部可切微信/UC 扫码）",
         ),
         "baidu" => (
             "百度网盘", "https://passport.baidu.com/v2/?login&tpl=netdisk&u=https%3A%2F%2Fpan.baidu.com%2Fdisk%2Fhome",
             vec!["baidu.com"],
-            vec!["BDUSS", "STOKEN"], "用百度 App 扫码登录，登录后点「读取登录结果」",
+            vec!["BDUSS"], vec!["STOKEN"],
+            "使用百度 APP 扫码登录；页面会跳转到网盘并自动保存会话",
         ),
         "115" => (
             "115 网盘", "https://115.com/",
             vec!["115.com"],
-            vec!["UID", "CID", "SEID"], "扫码或在网页登录后点「读取登录结果」",
+            vec!["UID", "CID"], vec!["UID", "CID", "SEID"],
+            "扫码或在网页登录后自动保存会话",
         ),
         "bili" => (
             "哔哩哔哩", "https://passport.bilibili.com/login",
             vec!["bilibili.com"],
-            vec!["SESSDATA", "bili_jct"], "用哔哩哔哩 App 扫码登录，登录后点「读取登录结果」",
+            vec!["SESSDATA"], vec!["SESSDATA", "DedeUserID"],
+            "用哔哩哔哩 App 扫码登录，登录成功后自动保存会话",
         ),
         "thunder" => (
             "迅雷云盘", "https://pan.xunlei.com/",
             vec!["xunlei.com"],
-            vec!["sessionid", "userid"], "扫码登录，登录后点「读取登录结果」",
+            vec!["sessionid", "userid"], vec![],
+            "扫码登录，登录成功后自动保存会话",
         ),
         "guangya" => (
             "光鸭云盘", "https://www.guangyapan.com/home/",
             vec!["guangyapan.com"],
-            vec!["token", "access_token"], "扫码登录，登录后点「读取登录结果」",
+            vec!["token", "access_token"], vec![],
+            "扫码登录，登录成功后自动保存会话",
         ),
         "aliyun" | "ali" => (
             "阿里云盘", "https://www.aliyundrive.com/",
             vec!["aliyundrive.com", "alipan.com"],
-            vec!["refresh_token"], "用阿里云盘 App 扫码登录，登录后点「读取登录结果」",
+            vec!["refresh_token"], vec![],
+            "用阿里云盘 App 扫码登录，登录成功后自动保存会话",
         ),
         _ => return None,
     };
@@ -78,6 +88,7 @@ pub fn web_login_config(provider: &str) -> Option<WebLoginConfig> {
         login_url: url.into(),
         cookie_domains: domains.into_iter().map(|s| s.into()).collect(),
         auth_cookies: auth.into_iter().map(|s| s.into()).collect(),
+        ready_cookies: ready.into_iter().map(|s| s.into()).collect(),
         hint: hint.into(),
     })
 }
@@ -104,6 +115,13 @@ pub fn open_login_window(app: &AppHandle, provider: &str) -> Result<WebLoginConf
     .build()
     .map_err(|e| e.to_string())?;
     Ok(cfg)
+}
+
+/// 关闭内嵌登录窗口（只关登录窗，不影响主窗）。
+pub fn close_login_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
+        let _ = win.close();
+    }
 }
 
 /// 读取登录窗口里指定域名的全部 Cookie（含 HttpOnly），拼成请求头 Cookie 串。

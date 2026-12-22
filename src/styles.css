@@ -1448,6 +1448,7 @@ body:has(.player-page[data-ready="true"]) .page-host {
   color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--font-body);
 }
 .sub-action svg { width: 15px; height: 15px; }
+.sub-action:disabled { color: var(--text-dim); cursor: not-allowed; opacity: .6; }
 .sub-card {
   display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 14px;
   background: var(--accent-soft); border: 1px solid var(--divider); margin-bottom: 8px;

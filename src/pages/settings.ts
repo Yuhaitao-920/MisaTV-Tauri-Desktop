@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.78';
+export const APP_VERSION = 'v2.80';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -307,13 +307,13 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     content = `
       ${section('订阅配置', 'library', `${subs.length || siteCount ? subs.length || 1 : 0} 个`, `
         <div class="sub-actions">
-          <button class="sub-action" data-action="site-favorites">${icons.heart} 站点收藏夹</button>
+          <button class="sub-action" data-action="site-favorites">${icons.favorite} 站点收藏夹</button>
           <button class="sub-action" data-action="import-json">${icons.file ?? icons.folder} 本地 JSON</button>
           <button class="sub-action" data-action="import-py">${icons.code ?? icons.details} 本地 PY（可多选）</button>
           <button class="sub-action" data-action="import-pkg">${icons.folder} 本地包</button>
-          <button class="sub-action" data-action="import-zip">${icons.folder} 本地包 ZIP</button>
-          <button class="sub-action" data-action="sub-history">${icons.timer} 订阅历史 (${subs.length || 1})</button>
-          <button class="sub-action" data-action="merge-export">${icons.share} 合并导出</button>
+          <button class="sub-action" data-action="import-zip">${icons.archive} 本地包 ZIP</button>
+          <button class="sub-action" data-action="sub-history">${icons.history} 订阅历史（${handlers.historyCount ?? (subs.length || 1)}）</button>
+          <button class="sub-action" data-action="merge-export"${subs.length < 2 ? ' disabled title="至少需要 2 个订阅"' : ''}>${icons.merge} 合并导出</button>
         </div>
         ${subBody}
       `, true, profileSummary)}

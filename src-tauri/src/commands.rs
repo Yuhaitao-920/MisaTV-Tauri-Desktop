@@ -1454,6 +1454,12 @@ pub fn netdisk_web_login_cookies(app: tauri::AppHandle, provider: String) -> Res
     services::web_login::read_cookies(&app, &provider)
 }
 
+/// 关闭内嵌登录窗口（只关登录窗，不影响主窗）。
+#[tauri::command]
+pub fn netdisk_web_login_close(app: tauri::AppHandle) {
+    services::web_login::close_login_window(&app)
+}
+
 /// 网盘分享免转存取链（夸克/UC），只返回直链，不转存到用户网盘。
 #[tauri::command]
 pub async fn netdisk_resolve(

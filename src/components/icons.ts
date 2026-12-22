@@ -65,6 +65,9 @@ export const icons = {
   file: wrap('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4"/>'),
   code: wrap('<path d="m8 8-4 4 4 4M16 8l4 4-4 4"/>'),
   link: wrap('<path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/>'),
+  // 对齐上游 settings_page.dart：本地包 ZIP 用 archive_outlined，合并导出用 merge_rounded
+  archive: wrap('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 4v5M12 4v5M10 13h4"/>'),
+  merge: wrap('<path d="M6 3v6a4 4 0 0 0 4 4h8"/><path d="m15 10 3 3-3 3"/><path d="M6 21v-6a4 4 0 0 1 4-4h1"/>'),
 } as const;
 
 export type IconName = keyof typeof icons;

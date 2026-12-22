@@ -307,12 +307,12 @@ function setViewMode(mode: ViewMode) {
 function shell(): string {
   return `
     <div class="app">
-      <header class="titlebar" data-tauri-drag-region>
-        <div class="titlebar__brand" data-tauri-drag-region>
+      <header class="titlebar">
+        <div class="titlebar__brand">
           <img class="titlebar__logo" src="${avatarUrl}" alt="MisaTV" />
-          <span data-tauri-drag-region>MisaTV</span>
+          <span>MisaTV</span>
         </div>
-        <div class="titlebar__spacer" data-tauri-drag-region></div>
+        <div class="titlebar__spacer"></div>
         <div class="titlebar__controls">
           <button class="titlebar__btn titlebar__btn--min" data-win="min" title="最小化" aria-label="最小化"></button>
           <button class="titlebar__btn titlebar__btn--max" data-win="max" title="最大化" aria-label="最大化"></button>
@@ -344,8 +344,9 @@ function bindTitleBar() {
  * 用事件委托覆盖所有动态重绘的页面，并显式排除按钮/输入框，避免抢走点击。
  */
 const DRAG_HEADER_SELECTOR = [
-  // .titlebar 自带 data-tauri-drag-region，不需要再走 startDragging，避免双拖拽冲突
-  '.home-header', '.search-head', '.live-head', '.lib-head',
+  // 透明窗口下 titlebar 的 data-tauri-drag-region 原生拖拽不稳定，
+  // 改用与页面头部一致的 JS 委托（pointerdown → windowStartDrag），避免双拖拽冲突故移除原生属性
+  '.titlebar', '.home-header', '.search-head', '.live-head', '.lib-head',
   '.feat-head', '.set-head', '.detail-topbar', '.player-top', '.sub-head',
   '.immersive-top', '.immersive-header', '.im-topbar', '.panel__head',
 ].join(',');

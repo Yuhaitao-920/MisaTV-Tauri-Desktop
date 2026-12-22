@@ -137,6 +137,7 @@ pub fn run() {
             commands::netdisk_web_login_config,
             commands::netdisk_web_login_open,
             commands::netdisk_web_login_cookies,
+            commands::netdisk_web_login_close,
             commands::netdisk_poll,
             commands::netdisk_providers,
             commands::netdisk_resolve,
