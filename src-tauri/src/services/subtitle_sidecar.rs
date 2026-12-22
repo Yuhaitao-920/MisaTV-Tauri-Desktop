@@ -6,6 +6,7 @@ use std::path::Path;
 use std::time::Duration;
 
 pub use super::subtitle_sidecar_rules::*;
+use super::subtitle_sidecar_rules::{decode_subtitle_bytes, safe_file_name, LIMIT};
 
 use super::subtitle::{inspect_subtitle_health, SubtitleChoiceInfo, SubtitleDownloadResult};
 
@@ -103,7 +104,9 @@ pub async fn load_sidecar(track: &SubtitleSidecar, app_dir: &Path) -> Result<Sub
 /// AList / 小雅目录源：仅列当前目录，单独使用每个字幕自己的 sign（对齐 `alistSidecars`）。
 pub async fn alist_sidecars(address: &str) -> Vec<SubtitleSidecar> {
     let Some(u) = valid_http_url(address) else { return Vec::new(); };
-    let parts: Vec<String> = u.path_segments().unwrap_or_default().map(str::to_string).collect();
+    let parts: Vec<String> = u.path_segments()
+        .map(|segs| segs.map(str::to_string).collect())
+        .unwrap_or_default();
     let Some(d) = parts.iter().position(|s| s == "d") else { return Vec::new(); };
     if d + 1 >= parts.len() || parts.iter().any(|s| s == ".." || s.contains('/') || s.contains('\\')) {
         return Vec::new();

@@ -1984,10 +1984,10 @@ pub async fn subtitle_sidecars_for_webdav(
     store: State<'_, StateStore>,
     server_url: String,
     video_path: String,
-) -> Vec<services::subtitle_sidecar::SubtitleSidecar> {
+) -> Result<Vec<services::subtitle_sidecar::SubtitleSidecar>, String> {
     let state = store.snapshot();
     let Some(account) = state.webdavs.iter().find(|w| w.url.trim() == server_url.trim()) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let cfg = services::webdav::WebDavConfig {
         url: account.url.clone(),
@@ -1996,7 +1996,7 @@ pub async fn subtitle_sidecars_for_webdav(
     };
     let parent = video_path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
     let Ok(entries) = services::webdav::list(&cfg, Some(&parent)).await else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let video_name = video_path.rsplit('/').next().unwrap_or("");
     let auth = if account.username.is_empty() {
@@ -2013,9 +2013,9 @@ pub async fn subtitle_sidecars_for_webdav(
             w.url == expected.0 && w.username == expected.1
         })
     });
-    services::subtitle_sidecar::webdav_sidecars(
+    Ok(services::subtitle_sidecar::webdav_sidecars(
         &cfg.url, &auth, &video_path, video_name, &entries, Some(allowed),
-    )
+    ))
 }
 
 // ---------- 直播回看（对齐上游 live/catchup.dart）----------

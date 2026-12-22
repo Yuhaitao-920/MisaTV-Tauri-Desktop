@@ -10,7 +10,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -177,7 +177,7 @@ fn enc_path(s: &str) -> String {
     out
 }
 
-fn decode_subtitle_bytes(bytes: &[u8]) -> String {
+pub(crate) fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read;
         let mut dec = flate2::read::GzDecoder::new(bytes);
@@ -195,7 +195,7 @@ fn decode_subtitle_bytes(bytes: &[u8]) -> String {
     clean_subtitle_text(&utf8)
 }
 
-fn safe_file_name(name: &str) -> String {
+pub(crate) fn safe_file_name(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars() {
         if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ' | '·') {

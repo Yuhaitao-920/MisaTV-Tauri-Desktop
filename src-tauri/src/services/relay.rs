@@ -83,16 +83,16 @@ pub fn start() {
 
             let client_range = headers.get("range").and_then(|v| super::relay_resume::parse_client_range(v));
             let mut builder = client.get(&target);
-            if let Some(ua) = ua {
-                builder = builder.header("User-Agent", ua);
+            if let Some(ref ua) = ua {
+                builder = builder.header("User-Agent", ua.as_str());
             } else {
                 builder = builder.header("User-Agent", "Mozilla/5.0 (Linux; Android 13)");
             }
-            if let Some(referer) = referer {
-                builder = builder.header("Referer", referer);
+            if let Some(ref referer) = referer {
+                builder = builder.header("Referer", referer.as_str());
             }
-            if let Some(cookie) = cookie {
-                builder = builder.header("Cookie", cookie);
+            if let Some(ref cookie) = cookie {
+                builder = builder.header("Cookie", cookie.as_str());
             }
             if let Some(range) = headers.get("range") {
                 builder = builder.header("Range", range.as_str());
