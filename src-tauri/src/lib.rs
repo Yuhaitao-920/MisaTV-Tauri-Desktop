@@ -98,6 +98,23 @@ pub fn run() {
             // 壳的 /chunk 响应带重复 Content-Length，mpv demuxer 会判 ErrorUnknownFormat；
             // 本机流式代理规范化响应头后交给 mpv（对齐上游 LocalRelay）。
             services::chunk_proxy::start();
+            // JAR 源启动预热（对齐上游 warmup_plan.dart）：后台异步、最多 3 个、
+            // 未装 JRE 时自动跳过，绝不阻塞窗口就绪。
+            {
+                let handle = app.handle().clone();
+                let snap = app.state::<state::StateStore>().snapshot();
+                tauri::async_runtime::spawn(async move {
+                    let n = services::spider_runtime::warmup(
+                        &handle,
+                        &snap.site_configs,
+                        &snap.spider_url,
+                    )
+                    .await;
+                    if n > 0 {
+                        log::info!("启动预热完成: {} 个 JAR 源", n);
+                    }
+                });
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -111,6 +128,8 @@ pub fn run() {
             commands::window_reset_size,
             commands::mpv_extension_status,
             commands::mpv_extension_install,
+            commands::seek_probe_status,
+            commands::seek_probe_reset,
             commands::set_boss_key,
             commands::open_external,
             commands::launch_external_player,

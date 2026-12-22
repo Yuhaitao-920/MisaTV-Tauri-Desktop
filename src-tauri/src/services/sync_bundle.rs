@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::models::{AppState, FavoriteItem, HistoryItem, SkipSegment};
+use crate::models::{AppState, FavoriteItem, HistoryItem, SiteConfig, SkipSegment};
 
 /// 历史版本号：`<16 位零填充毫秒>|<eventId>`，字符串字典序 == 时间先后序。
 pub fn version_of(updated_at: i64, event_id: &str) -> String {
@@ -123,6 +123,124 @@ fn favorite_key(item: &FavoriteItem) -> String {
     item.id.clone()
 }
 
+/// 归一化订阅地址作为跨端名称同步键（对齐上游 `normalizeProfileUrlKey`）。
+///
+/// 规则刻意保守（宁可不匹配，也不要错配）：scheme 与 host 转小写、去掉默认端口
+/// 与 fragment；原样保留 userinfo、path（含大小写与百分号编码）与 query（token 有意义）。
+/// 解析不出 `scheme://authority` 时返回 trim 后的原文，不猜。
+pub fn normalize_profile_url_key(raw: &str) -> String {
+    let text = raw.trim();
+    if text.is_empty() {
+        return String::new();
+    }
+    let without_fragment = text.split('#').next().unwrap_or(text);
+    let Some((scheme, rest)) = without_fragment.split_once("://") else {
+        return text.to_string();
+    };
+    if scheme.is_empty() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '+' || c == '.' || c == '-') {
+        return text.to_string();
+    }
+    let scheme = scheme.to_ascii_lowercase();
+    let (authority, path_and_query) = match rest.find('/') {
+        Some(pos) => (&rest[..pos], &rest[pos..]),
+        None => (rest, ""),
+    };
+    let (user_info, host_port) = match authority.rfind('@') {
+        Some(pos) => (&authority[..=pos], &authority[pos + 1..]),
+        None => ("", authority),
+    };
+    if host_port.is_empty() {
+        return text.to_string();
+    }
+    let (host, port) = if host_port.starts_with('[') {
+        // IPv6 字面量不做拆分，整体小写即可。
+        (host_port.to_ascii_lowercase(), String::new())
+    } else {
+        match host_port.rfind(':') {
+            Some(pos) if host_port[pos + 1..].chars().all(|c| c.is_ascii_digit()) => {
+                (host_port[..pos].to_ascii_lowercase(), host_port[pos + 1..].to_string())
+            }
+            _ => (host_port.to_ascii_lowercase(), String::new()),
+        }
+    };
+    let default_port = (scheme == "http" && port == "80") || (scheme == "https" && port == "443");
+    let port_part = if default_port || port.is_empty() {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    format!("{scheme}://{user_info}{host}{port_part}{path_and_query}")
+}
+
+/// 从本机站点派生要推送的「订阅链接 → 自定义名称」映射。
+/// 只收用户显式命名过（`name_updated_at` 有值）且名称非空的档案；自动生成的名字不推。
+pub fn profile_name_records_of(
+    sites: &[SiteConfig],
+) -> std::collections::HashMap<String, ProfileNameRecord> {
+    let mut out: std::collections::HashMap<String, ProfileNameRecord> =
+        std::collections::HashMap::new();
+    for site in sites {
+        let Some(updated_at) = site.name_updated_at else {
+            continue;
+        };
+        let name = site.name.trim();
+        if site.api.trim().is_empty() || name.is_empty() {
+            continue;
+        }
+        let key = normalize_profile_url_key(&site.api);
+        if key.is_empty() {
+            continue;
+        }
+        let better = out
+            .get(&key)
+            .map(|cur| updated_at > cur.updated_at)
+            .unwrap_or(true);
+        if better {
+            out.insert(
+                key.clone(),
+                ProfileNameRecord {
+                    url: key,
+                    name: name.to_string(),
+                    updated_at,
+                },
+            );
+        }
+    }
+    out
+}
+
+/// 把远端映射按 last-write-wins 套到本机档案上，**不创建任何新档案**。
+/// 采纳时同步写入 `name_updated_at`，保证两端推回再 apply 幂等收敛。
+pub fn apply_profile_names(
+    sites: &mut [SiteConfig],
+    incoming: &std::collections::HashMap<String, ProfileNameRecord>,
+) -> i64 {
+    let mut renamed = 0i64;
+    for site in sites.iter_mut() {
+        let key = normalize_profile_url_key(&site.api);
+        let rec = if key.is_empty() {
+            None
+        } else {
+            incoming.get(&key)
+        };
+        let Some(rec) = rec else {
+            continue;
+        };
+        if rec.updated_at <= 0 || rec.name.trim().is_empty() {
+            continue;
+        }
+        if rec.updated_at <= site.name_updated_at.unwrap_or(0) {
+            continue;
+        }
+        if site.name != rec.name {
+            site.name = rec.name.clone();
+            renamed += 1;
+        }
+        site.name_updated_at = Some(rec.updated_at);
+    }
+    renamed
+}
+
 /// 从当前 AppState 构建同步包（对齐上游 buildSyncBundle）。
 pub fn build_bundle(state: &AppState, device_name: &str, now: i64) -> SyncBundle {
     let mut history_items = Vec::new();
@@ -136,22 +254,8 @@ pub fn build_bundle(state: &AppState, device_name: &str, now: i64) -> SyncBundle
         // eventId 用 `local:<key>`：同一台机器重复构建得到同一版本号，天然幂等。
         item_versions.insert(key.clone(), version_of(item.updated_at, &format!("local:{}", key)));
     }
-    // 订阅链接 → 名称：从 site_configs 取（api 作 key，name 作名称）。
-    let mut profile_names = std::collections::HashMap::new();
-    for site in &state.site_configs {
-        let url = site.api.trim();
-        if url.is_empty() {
-            continue;
-        }
-        profile_names.insert(
-            url.to_string(),
-            ProfileNameRecord {
-                url: url.to_string(),
-                name: site.name.clone(),
-                updated_at: now,
-            },
-        );
-    }
+    // 订阅链接 → 名称：只推用户显式命名过的档案，按归一化链接作键（对齐上游 profile_name_sync）。
+    let profile_names = profile_name_records_of(&state.site_configs);
     SyncBundle {
         schema_version: 2,
         exported_at: now,
@@ -224,18 +328,11 @@ pub fn apply_bundle(state: &mut AppState, bundle: &SyncBundle) -> SyncMergeRepor
         }
     }
 
-    // ---- 订阅名称：只改名，不重新拉取/解析订阅内容 ----
-    for (key, rec) in &bundle.profile_names {
-        if rec.updated_at <= 0 || rec.name.trim().is_empty() {
-            continue;
-        }
-        for site in state.site_configs.iter_mut() {
-            if site.api.trim() == key.trim() && site.name != rec.name {
-                site.name = rec.name.clone();
-                report.profile_names_changed += 1;
-            }
-        }
-    }
+    // ---- 订阅名称：只改名、按归一化链接匹配 + last-write-wins，不重新拉取订阅内容 ----
+    report.profile_names_changed += apply_profile_names(
+        &mut state.site_configs,
+        &bundle.profile_names,
+    );
     if report.profile_names_changed > 0 {
         state.sites = state.site_configs.iter().map(|s| s.name.clone()).collect();
     }
@@ -515,5 +612,73 @@ mod tests {
         let a = build_bundle(&state, "A", 1000);
         let b = build_bundle(&state, "A", 1000);
         assert_eq!(a.history.item_versions, b.history.item_versions);
+    }
+
+    #[test]
+    fn normalize_profile_url_key_is_conservative() {
+        assert_eq!(
+            normalize_profile_url_key("HTTPS://EXAMPLE.COM:443/a/Sub.json?token=AbC%2B1#frag"),
+            "https://example.com/a/Sub.json?token=AbC%2B1"
+        );
+        assert_eq!(
+            normalize_profile_url_key("http://u:p@Host.COM:80/x?k=1"),
+            "http://u:p@host.com/x?k=1"
+        );
+        assert_eq!(normalize_profile_url_key("not a url"), "not a url");
+        assert_eq!(normalize_profile_url_key(""), "");
+    }
+
+    #[test]
+    fn profile_names_lww_and_normalized_match() {
+        let mut state = AppState::default();
+        state.site_configs.push(SiteConfig {
+            key: "s1".into(),
+            name: "新名字".into(),
+            api: "https://Example.COM:443/sub.json?token=1".into(),
+            searchable: true,
+            enabled: true,
+            filterable: false,
+            site_type: 0,
+            ext: String::new(),
+            indexs: false,
+            click: String::new(),
+            play_url: String::new(),
+            name_updated_at: Some(2000),
+        });
+        let mut incoming = std::collections::HashMap::new();
+        incoming.insert(
+            "https://example.com/sub.json?token=1".into(),
+            ProfileNameRecord {
+                url: "https://example.com/sub.json?token=1".into(),
+                name: "旧名字".into(),
+                updated_at: 1000,
+            },
+        );
+        let mut bundle = build_bundle(&state, "A", 3000);
+        // 旧同步包不能覆盖较新的本地命名。
+        bundle.profile_names = incoming;
+        let report = apply_bundle(&mut state, &bundle);
+        assert_eq!(report.profile_names_changed, 0);
+        assert_eq!(state.site_configs[0].name, "新名字");
+
+        // 归一化键一致时新名字可以采纳，且不创建任何新档案。
+        let mut newer = std::collections::HashMap::new();
+        newer.insert(
+            "https://example.com/sub.json?token=1".into(),
+            ProfileNameRecord {
+                url: "https://example.com/sub.json?token=1".into(),
+                name: "最新名字".into(),
+                updated_at: 4000,
+            },
+        );
+        bundle.profile_names = newer;
+        let report = apply_bundle(&mut state, &bundle);
+        assert_eq!(report.profile_names_changed, 1);
+        assert_eq!(state.site_configs.len(), 1);
+        assert_eq!(state.site_configs[0].name, "最新名字");
+        assert_eq!(state.site_configs[0].name_updated_at, Some(4000));
+        // 构建同步包时只推显式命名过的档案。
+        let rebuilt = build_bundle(&state, "A", 5000);
+        assert_eq!(rebuilt.profile_names.len(), 1);
     }
 }

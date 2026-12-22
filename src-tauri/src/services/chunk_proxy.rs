@@ -166,6 +166,19 @@ fn handle_client(mut client: TcpStream) {
     };
     let text = String::from_utf8_lossy(&raw_head);
     let sanitized = sanitize_response_head(&text);
+    // 记录上游 Range 读盘行为（对齐上游 play_seek_probe.dart）：
+    // 按文件总长分桶，识别「只顺序读、从不 seek 到文件尾」的病态模式。
+    if let Some(total) = sanitized
+        .content_range
+        .as_deref()
+        .and_then(super::seek_probe::total_from_content_range)
+    {
+        let start = req_headers
+            .get("range")
+            .map(|v| super::seek_probe::start_from_range(v))
+            .unwrap_or(0);
+        super::seek_probe::SeekProbe::global().note_range(start, total);
+    }
     log::info!(
         "[chunk-proxy] {} -> {} ({} bytes 响应头, {} 条 CL 去重)",
         target.chars().take(60).collect::<String>(),
@@ -202,6 +215,7 @@ struct SanitizedHead {
     head: String,
     status: String,
     duplicate_content_lengths: usize,
+    content_range: Option<String>,
 }
 
 /// 去掉重复的 Content-Length / Transfer-Encoding，补齐 CORS 与 close。
@@ -273,6 +287,7 @@ fn sanitize_response_head(raw: &str) -> SanitizedHead {
         head,
         status,
         duplicate_content_lengths: duplicates,
+        content_range,
     }
 }
 

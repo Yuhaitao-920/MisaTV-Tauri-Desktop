@@ -3099,6 +3099,17 @@ pub async fn mpv_extension_install(
     Ok(st)
 }
 
+/// 读盘行为观测快照（对齐上游 PlaySeekProbe）：供诊断报告识别纯顺序读。
+#[tauri::command]
+pub fn seek_probe_status() -> services::seek_probe::SeekProbeSnapshot {
+    services::seek_probe::SeekProbe::global().snapshot()
+}
+
+#[tauri::command]
+pub fn seek_probe_reset() {
+    services::seek_probe::SeekProbe::global().reset();
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

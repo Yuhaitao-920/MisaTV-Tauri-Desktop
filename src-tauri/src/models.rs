@@ -941,6 +941,9 @@ pub struct SiteConfig {
     /// CMS 播放地址模板，含 `{playUrl}` 时用剧集 id 替换。
     #[serde(default, rename = "playUrl")]
     pub play_url: String,
+    /// 用户显式命名订阅的时间戳（毫秒），用于跨端同步 last-write-wins。
+    #[serde(default)]
+    pub name_updated_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

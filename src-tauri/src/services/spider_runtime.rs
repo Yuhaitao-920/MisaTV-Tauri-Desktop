@@ -189,6 +189,45 @@ async fn load_site<R: Runtime>(
     }
 }
 
+/// 启动时预热最多 3 个参与搜索的 JAR 源（对齐上游 `warmup_plan.dart`）。
+/// 只预热已就绪的 JRE，绝不静默下载运行时；单个失败只记日志，不影响其它源。
+pub async fn warmup<R: Runtime>(
+    app: &impl Manager<R>,
+    sites: &[SiteConfig],
+    spider_url: &str,
+) -> usize {
+    if spider_url.is_empty() || sites.is_empty() {
+        return 0;
+    }
+    let runtime_ready = app
+        .path()
+        .app_data_dir()
+        .map(|d| d.join("jre").join("bin").join("java.exe").exists())
+        .unwrap_or(false);
+    if !runtime_ready {
+        return 0;
+    }
+    let plan = super::warmup::build_warm_up_plan(
+        sites,
+        runtime_ready,
+        |_| 0,
+        super::warmup::WARM_UP_LIMIT,
+    );
+    let mut warmed = 0usize;
+    for item in plan {
+        if let Some(site) = sites.iter().find(|s| s.key == item.key) {
+            match load_site(app, site, spider_url).await {
+                Ok(_) => {
+                    warmed += 1;
+                    log::info!("JAR 预热完成: {}", site.name);
+                }
+                Err(e) => log::debug!("JAR 预热跳过 {}: {}", site.name, e),
+            }
+        }
+    }
+    warmed
+}
+
 async fn call<R: Runtime>(
     app: &impl Manager<R>,
     instance_key: &str,

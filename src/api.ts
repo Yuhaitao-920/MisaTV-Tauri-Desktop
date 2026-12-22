@@ -2095,6 +2095,17 @@ export interface MpvExtStatus {
 
 export async function mpvExtensionStatus(): Promise<MpvExtStatus> { return invoke<MpvExtStatus>('mpv_extension_status'); }
 export async function mpvExtensionInstall(): Promise<MpvExtStatus> { return invoke<MpvExtStatus>('mpv_extension_install'); }
+export interface SeekProbeStatus {
+  total: number;
+  requests: number;
+  maxStart: number;
+  tailTouched: boolean;
+  spanMs: number;
+  buckets: number;
+  looksSequentialOnly: boolean;
+}
+export async function seekProbeStatus(): Promise<SeekProbeStatus> { return invoke<SeekProbeStatus>('seek_probe_status'); }
+export async function seekProbeReset(): Promise<void> { return invoke<void>('seek_probe_reset'); }
 export async function proxyStatus(): Promise<ProxyStatus> { return invoke<ProxyStatus>('proxy_status'); }
 export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
 export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }

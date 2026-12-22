@@ -95,6 +95,7 @@ import {
   proxyStatus,
   mpvExtensionInstall,
   mpvExtensionStatus,
+  seekProbeStatus,
   type LiveUaPolicy,
   type LiveUaRule,
   type SourceHealth,
@@ -141,6 +142,7 @@ import {
 } from './pages/immersive';
 import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
 import { ctrlDigitTabIndex, isFindShortcut, isPlainEscape } from './shortcuts';
+import { episodeSignature, matchEpisodeIndex, nextLineCandidates } from './line-match';
 import { resolveLoginProvider } from './drive-provider';
 import { bindSearch, renderSearch } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
@@ -2172,6 +2174,18 @@ async function runDiagnosis(host: HTMLElement) {
       lines.push('最近日志无异常记录');
     }
   } catch { lines.push('（日志读取不可用）'); }
+  // 读盘行为观测（对齐上游 play_seek_probe.dart）：识别「纯顺序读、不 seek 尾部」。
+  try {
+    const probe = await seekProbeStatus();
+    if (probe.requests > 0) {
+      lines.push('');
+      lines.push('读盘观测：');
+      lines.push(`  · 活跃文件 ${probe.total} B · ${probe.requests} 次 Range · 最大偏移 ${probe.maxStart} B · 跨度 ${(probe.spanMs / 1000).toFixed(1)}s`);
+      lines.push(`  · ${probe.looksSequentialOnly
+        ? '判定为纯顺序读（未摸文件尾，可能是 mkv 索引在尾部导致起播慢）'
+        : probe.tailTouched ? '已触达文件尾索引区间' : '读盘模式正常'}`);
+    }
+  } catch { /* 诊断面板在无代理环境下不展示读盘观测 */ }
   result.innerHTML = lines.map((l) => l.startsWith('●')
     ? `<span class="diag-ok">${escapeHtml(l)}</span>`
     : l.startsWith('○') ? `<span class="diag-bad">${escapeHtml(l)}</span>` : escapeHtml(l)).join('<br>');
@@ -3126,28 +3140,26 @@ function switchToNextLine(resumeAt: number): boolean {
 
   // 当前播放地址可能已解析成代理地址；用源地址或代理地址都尝试定位线路。
   const cur = currentPlaySourceUrl || currentPlayUrl;
+  const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
+  const epName = epIdx >= 0 ? currentEpisodes[epIdx].name : '';
+  const epSig = episodeSignature(epName);
   let lineIdx = usable.findIndex((l) => l.episodes.some((e) => e.url === cur));
-  if (lineIdx < 0) {
-    const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
-    const epName = epIdx >= 0 ? currentEpisodes[epIdx].name : '';
-    if (epName) lineIdx = usable.findIndex((l) => l.episodes.some((e) => e.name === epName));
+  if (lineIdx < 0 && epSig) {
+    lineIdx = usable.findIndex((l) =>
+      l.episodes.some((e) => episodeSignature(e.name) === epSig));
   }
   if (lineIdx < 0) lineIdx = 0;
 
-  // 当前集序号（按集名，其次按 url），用于新线路定位同集。
-  const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
-  const epName = epIdx >= 0 ? currentEpisodes[epIdx].name : '';
-
-  // 从下一条开始找可用线路（环形，回到原线路前停止）。
-  for (let step = 1; step < usable.length; step++) {
-    const next = usable[(lineIdx + step) % usable.length];
-    if (!next.episodes.length) continue;
-    let target = next.episodes[0];
-    if (epName) {
-      const match = next.episodes.find((e) => e.name === epName);
-      if (match) target = match;
-      else if (epIdx >= 0 && next.episodes[epIdx]) target = next.episodes[epIdx];
-    }
+  // 对齐上游 auto_line_switch.dart：只走当前之后的其它线路（环形，不回头），
+  // 集名先归一再匹配；明确第 N 集而新线路没有该集时跳过，不误播第 1 集。
+  const usableNames = usable.map((l) => l.name);
+  const orderedNames = nextLineCandidates(usableNames, usableNames[lineIdx] ?? '');
+  for (const name of orderedNames) {
+    const next = usable.find((l) => l.name === name);
+    if (!next || !next.episodes.length) continue;
+    const targetIdx = matchEpisodeIndex(next.episodes, epName, epIdx);
+    if (targetIdx < 0) continue;
+    const target = next.episodes[targetIdx];
     // 停掉旧播放器会话，切线路后重进（对齐上游 autoSwitchLine 重建播放源）。
     const old = app.querySelector<HTMLElement>('#page-player') as (HTMLElement & { _cleanup?: () => void }) | null;
     old?._cleanup?.();
