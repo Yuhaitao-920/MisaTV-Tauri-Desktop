@@ -272,8 +272,8 @@ fn sanitize_response_head(raw: &str) -> SanitizedHead {
         head.push_str(&v);
         head.push_str("\r\n");
     }
-    if let Some(v) = content_range {
-        head.push_str(&v);
+    if let Some(ref v) = content_range {
+        head.push_str(v);
         head.push_str("\r\n");
     }
     if let Some(v) = accept_ranges {

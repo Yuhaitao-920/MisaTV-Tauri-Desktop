@@ -118,6 +118,7 @@ pub fn parse_subscription_with_base(text: &str, base_url: &str) -> Result<Vec<Si
             indexs,
             click: as_string(item.get("click")).unwrap_or_default(),
             play_url: as_string(item.get("playUrl")).unwrap_or_default(),
+            name_updated_at: None,
         });
     }
     // 只有 live 别名的纯直播配置也接受（sites 为空但不报错，由调用方看 lives）。
