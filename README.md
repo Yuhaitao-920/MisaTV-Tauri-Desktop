@@ -1279,6 +1279,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.90，2026-12-22，第四十五轮：一次补齐上游 DoH / TMDB 封面 / 直播导出 / 睡眠定时 / 年度观看报告 / 近期线路质量六项真缺口）
+- **同步与审计**：本地 `git fetch origin main` 遇 schannel / CONNECT 502 抖动，改用 GitHub API 核对远端 main tree `dafa1a25c803` 与本地 HEAD tree 一致（等效 `0 0`）；已读「接续开发须知」。上游最新提交仍 `9b9bd213ad`，遂复用 901 个 dart 服务快照审计「上游有完整服务 / 入口在桌面端却是空壳」的真缺口，一次补齐六项。
+- **补齐**（详见版本脉络行 v2.90）：①Rust `services/doh.rs` + TS 设置页 DoH 开关与诊断（上游三端点按序、缓存、污染/保留地址识别、`fetch_text` 与订阅下载统一走 DoH 并保留 TLS SNI）；②Rust `services/tmdb.rs` + `src/tmdb-rules.ts`（v3 Key / v4 Token 归一校验与脱敏、优先 v4、按片搜索 backdrop、`image_proxy.rs` 三图床镜像回退、设置页 TMDB 封面与详情页横图接线）；③Rust `services/live_export.rs` + `live_export` 命令（TXT/M3U 真写文件，`LiveChannel` 补 tvg-logo 解析，直播页导出按钮从空头 toast 接成真功能）；④`src/sleep-timer.ts`（固定时长 + 播完当前视频两模式、倒计时、片尾跳过与自动连播前拦住不切下一集）；⑤`src/viewing-stats.ts`（去重 / 成员隔离 / 无痕排除 / 跨午夜跨年切片，设置页「数据 → 年度观看报告」）；⑥`src/line-stats.ts`（本次运行内取链样本按成员隔离统计，设置页「数据 → 近期线路质量」与解除屏蔽线路）。
+- **本地校验**：`npm run build` 47 模块 tsc 无错；Rust `cargo test --offline` 145 项单测全绿（新增 DoH 3 + 直播导出 4 + TMDB 2）；新纯规则自检 14/14；150 个后端命令与前端调用闭环；14 页静态渲染复核，设置页新增入口均正常。
+- **CI**：Desktop `51031251860` success（head `e6bbc5ec20`）。**Release**：v2.90（id `492633832`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.90
+- 全内置 MSI `MisaTV-Tauri-v2.90-full.msi` 182,599,841 B，SHA256 `eee37461e15a94ae8bf214b0e850ee41befe41051fcc2a48c2f70f3eeac212d0`
+- 瘦包 MSI `MisaTV-Tauri-v2.90-thin.msi` 8,208,384 B，SHA256 `0d2af75961de50522a8c26396735c2a770b744d0c1896271553f9565491e1e09`
+- 便携 ZIP `MisaTV-Tauri-v2.90-portable.zip` 13,488,529 B，SHA256 `a3750564b4aec6481a2eda5304a0bb78f759f229d2c4ee272f5260a61be3057b`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:/Users/Administrator/WorkBuddy/2026-12-09-08-14-41/deliver_v290/`。**待真机验证**：DoH 开关与 DNS 诊断、TMDB 凭证保存与详情页横图、直播 TXT/M3U 导出、睡眠定时「播完当前视频」、年度报告与近期线路质量。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，源码 tree `0755c52635`、远端源码 commit `e6bbc5ec20`。
+
 ### 交付校验（v2.89，2026-12-22，第四十四轮：补齐上游网络代理 / 弹幕屏蔽词 / 特别鸣谢 / 窗口尺寸重置 / Yaozhi MPV 扩展下载五项真功能）
 - **同步与审计**：本地 `git fetch origin main` 遇 schannel 抖动，改用 GitHub API 核对远端 main tree `0d1b8c3dd3` 与本地一致（`0 0`）；已读「接续开发须知」。上游最新提交仍 `9b9bd213ad`，遂对照上游 556 个 dart 文件清单与 71 个设置项的真实消费情况，锁定「设置项存在但只落盘不生效 / 入口只弹官网提示」的五类真缺口。
 - **补齐**（详见版本脉络行 v2.89）：①新增 Rust `services/proxy.rs`（结构化 ProxyConfig、直连/跟随系统/手动 HTTP 或 SOCKS5、SOCKS5 RFC1928 本机 HTTP 桥含 CONNECT 隧道与认证、22 处出站 reqwest 统一接入、HTTP_PROXY / JAVA_TOOL_OPTIONS 下发给 JVM/Python 蜘蛛、本机回环绕过），设置页完整代理表单 + `proxy_status` 诊断；②新增 `src/danmaku-rules.ts` 弹幕屏蔽词（关键词与 `/正则/` 双模式）并接入播放器 DanmakuLayer；③新增 `src/special-thanks.ts` 贡献者头像墙（内置快照 + GitHub API 并集合并 + 拥有者置顶 + 8 个 AI 鸣谢）；④`window_reset_size` 恢复默认窗口尺寸 1280×800；⑤新增 Rust `services/mpv_extension.rs`（Yaozhi MPV 整合包真下载/7zr 解压/原子替换/进度事件/`mpvExtInstalled` 落盘），消除「请去官网下载」空头承诺。
