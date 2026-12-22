@@ -325,7 +325,7 @@ fn api_error(json: &Value) -> Option<String> {
 }
 
 async fn post_json(url: &str, headers: &reqwest::header::HeaderMap, body: &Value) -> Result<Value, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(25))
         .build()
         .map_err(|e| e.to_string())?;
@@ -429,7 +429,7 @@ async fn fill_nickname(store: &StateStore, device_id: &str, access_token: &str) 
     ) {
         headers.insert(k, v);
     }
-    if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(8)).build() {
+    if let Ok(client) = crate::services::proxy::client_builder().timeout(Duration::from_secs(8)).build() {
         if let Ok(response) = client.get(format!("{}/user/me", USER_BASE)).headers(headers).send().await {
             if let Ok(v) = response.json::<Value>().await {
                 let name = text(v.get("nickname").or_else(|| v.get("nickName")));
@@ -846,7 +846,7 @@ pub async fn open_magnet(
         return Err("不是有效的磁力链接".into());
     }
     let device = ensure_device(store).await;
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(25))
         .build()
         .map_err(|e| e.to_string())?;

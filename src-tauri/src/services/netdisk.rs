@@ -21,7 +21,7 @@ const QUARK_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/53
 Safari/537.36 Channel/pckk_other_ch";
 
 fn http() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(25))
         .danger_accept_invalid_certs(true)
         .build()

@@ -504,9 +504,15 @@ pub struct AppSettings {
     /// 磁力下载位置
     #[serde(default)]
     pub magnet_dir: String,
-    /// 网络代理
+    /// 网络代理（旧字段，仅作兼容迁移；真实配置见 proxy）
     #[serde(default = "default_direct")]
     pub network_proxy: String,
+    /// 结构化网络代理配置（对齐上游 ProxyConfig）
+    #[serde(default)]
+    pub proxy: crate::services::proxy::ProxyConfig,
+    /// 弹幕屏蔽词（对齐上游 DanmakuSettings.blockWords）
+    #[serde(default)]
+    pub danmaku_block_words: Vec<String>,
     /// asrt 字幕 token
     #[serde(default)]
     pub asrt_token: String,
@@ -803,6 +809,8 @@ impl Default for AppSettings {
             magnet_prefer_thunder: false,
             magnet_dir: String::new(),
             network_proxy: "直连".into(),
+            proxy: crate::services::proxy::ProxyConfig::default(),
+            danmaku_block_words: Vec::new(),
             asrt_token: String::new(),
             custom_sub_api: String::new(),
             epg_url: String::new(),

@@ -367,7 +367,7 @@ fn build_url(api: &str, params: &[(String, String)]) -> Result<String, String> {
 }
 
 async fn fetch_text(url: &str) -> Result<String, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|e| e.to_string())?;

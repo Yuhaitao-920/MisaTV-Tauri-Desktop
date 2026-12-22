@@ -277,7 +277,7 @@ async fn http_text(
 }
 
 async fn try_json_parse(parse: &ParseConfig, target: &str) -> Option<ParseResolution> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(JSON_TIMEOUT)
         .build()
         .ok()?;
@@ -333,7 +333,7 @@ where
     // 巴士动漫（Dm84）的 hhjx 页面自带 bootstrap，先用页面自己的 JSON POST
     // 原生解析；成功直接返回，失败再走通用 parses[] / 网页嗅探。
     if super::hhplayer::is_hhplayer_page(&url) {
-        if let Ok(client) = reqwest::Client::builder()
+        if let Ok(client) = crate::services::proxy::client_builder()
             .timeout(Duration::from_secs(20))
             .build()
         {
@@ -386,7 +386,7 @@ where
 
 /// 无 WebView 时的兜底：直接拉页面 HTML，扫描 m3u8/mp4/flv 并进入一层 iframe。
 pub async fn http_sniff(url: &str, headers: &HashMap<String, String>) -> Option<ParseResolution> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(15))
         .build()
         .ok()?;

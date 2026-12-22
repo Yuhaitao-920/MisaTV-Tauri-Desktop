@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.88';
+export const APP_VERSION = 'v2.89';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -81,11 +81,13 @@ export interface SettingsHandlers {
   onAudit?: () => void;
   onCircuitReset?: () => void;
   onRememberWindowSize?: () => void;
+  onResetWindowSize?: () => void;
   windowSizeLabel?: string;
   onClearCache?: () => void;
   onPickPlayer?: () => void;
   onPickMagnetDir?: () => void;
   onDownloadMpvExt?: () => void;
+  onSpecialThanks?: () => void;
 }
 
 const PAGES: Array<{ key: SettingsPageKey; label: string; icon: string }> = [
@@ -220,7 +222,7 @@ function runtimeRow(label: string, status: 'download' | 'ready' | 'installed' | 
     : status === 'ready'
       ? `<span class="runtime-badge is-ready">绿色就绪</span>`
       : status === 'installed'
-        ? `<span class="runtime-badge">已就绪</span>`
+        ? `<span class="runtime-badge">已就绪</span>${action ? `<button class="runtime-download" data-action="${action}">更新</button>` : ''}`
         : `<span class="runtime-badge">未安装</span>`;
   return `
     <div class="runtime-row">
@@ -373,6 +375,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     // ===== 播放与外观：10 个分组，逐项对齐截图 =====
     const accent = s.accentIndex ?? 0;
     const coverCount = s.homeCoverCount ?? 'auto';
+    const p = s.proxy;
+    const proxySummary = p?.enabled && p.host ? `${p.type.toUpperCase()} ${p.host}:${p.port}` : (p?.followSystem || s.networkProxy === '系统代理' ? '跟随系统代理' : '直连');
     content = `
       ${section('外观', 'palette', themeLabel, `
         ${themeModeTabs(themeMode)}
@@ -390,9 +394,12 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${segmentRow('categoryBrowse', '分类浏览方式', ['换页', '瀑布'], s.categoryBrowse === 'waterfall' ? '瀑布' : '换页', '换页：底部上一页 / 下一页；瀑布：滚到底自动加载下一页')}
         ${segmentRow('homeCoverCount', '首页每行封面', ['自动', '4 个', '5 个', '6 个', '7 个', '8 个'], coverCount === 'auto' ? '自动' : coverCount, '默认窗口大小下一行显示几个封面；自动 = 随窗口宽度排列')}
         ${segmentRow('liveLayout', '直播页布局', ['网格', '平铺'], s.liveLayout === 'flat' ? '平铺' : '网格', '网格：一行显示多个频道；平铺：一行一个频道，长标题最多显示两行')}
-        <div class="setting-item" data-action="remember-window">
+        <div class="setting-item">
           <span class="setting-item__label">窗口尺寸<small>${handlers.windowSizeLabel ?? '未记住；启动时按显示器比例自动计算'}</small></span>
-          <span class="setting-item__value"><button class="btn-ghost btn-ghost--sm">${icons.crop} 记住当前窗口尺寸</button></span>
+          <span class="setting-item__value set-actions" style="margin-top:0">
+            <button class="btn-ghost btn-ghost--sm" data-action="remember-window">${icons.crop} 记住当前</button>
+            <button class="btn-ghost btn-ghost--sm" data-action="reset-window">恢复默认</button>
+          </span>
         </div>
       `, false, s.immersiveMode ? '沉浸观影' : '标准布局')}
       ${section('播放行为', 'play', `${s.autoPlay ? '连播 开' : '连播 关'} · ${s.autoLineSwitch ? '换线 开' : '换线 关'}`, `
@@ -440,8 +447,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${navRow('page:media', '媒体服务器', '0 个')}
         ${navRow('page:local-media', '本地目录', '0 个')}
       `, false, '追剧中心 · 多端同步 · 媒体服务器 · 本地目录')}
-      ${section('网络', 'dns', s.networkProxy ?? '直连', `
-        ${navRow('feature:proxy', '网络代理', s.networkProxy ?? '直连')}
+      ${section('网络', 'dns', proxySummary, `
+        ${navRow('feature:proxy', '网络代理', proxySummary)}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
         ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
@@ -449,9 +456,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('danmakuEnabled', '默认开启弹幕', s.danmakuEnabled ?? false, '优先使用已启用接口；未命中后自动扩大搜索')}
         ${navRow('feature:danmaku-style', '弹幕样式', `字号 ${s.danmakuFontSize ?? 24} · ${s.danmakuArea ?? 100}% 屏 · 透明度 ${Math.round((s.danmakuOpacity ?? 0.85) * 100)}% · 速度 ${s.danmakuSpeed ?? 110} · 偏移 ${(s.danmakuOffset ?? 0).toFixed(1)}s`)}
         ${navRow('feature:danmaku-api', '弹幕接口', `已启用 ${s.danmakuApiCount ?? 1} 个；匹配失败时会自动扩大搜索`)}
+        ${navRow('feature:danmaku-block', '弹幕屏蔽词', (s.danmakuBlockWords?.length ?? 0) ? `已设置 ${s.danmakuBlockWords!.length} 条` : '未设置；支持 /正则/ 与关键词')}
       `, false, s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关')}
       ${section('运行时组件', 'settings', 'MPV / 字体可选 · Python / JVM / 加固壳已内置', `
-        ${runtimeRow('Yaozhi MPV 扩展', s.mpvExtInstalled ? 'installed' : 'download', '内置播放器已支持 HLS / MP4 / MKV；需要蓝光盘、HEVC 或 HDR 时可下载整合包（约 320 MB）', 'download-mpv-ext')}
+        ${runtimeRow('Yaozhi MPV 扩展', s.mpvExtInstalled ? 'installed' : 'download', s.mpvExtInstalled ? '已安装 Yaozhi 整合包（支持蓝光盘 / HEVC / HDR），可点击「更新」重装最新版' : '内置播放器已支持 HLS / MP4 / MKV；需要蓝光盘、HEVC 或 HDR 时可下载整合包（约 330 MB）', 'download-mpv-ext')}
         ${runtimeRow('Python 运行时', 'ready', '随包内置，首次使用自动准备，无需下载（直连安装目录 runtime，无 userdata 副本）')}
         ${runtimeRow('JVM 运行时', 'installed', 'JAR / DEX 破解调试可用（JRE 17 + dex2jar）（直连安装目录 runtime，无 userdata 副本）')}
         ${runtimeRow('加固壳支持', 'installed', '加固壳（Guard / DexNative）源可解包（unidbg 0.9.9 - dynamic）（直连安装目录 runtime，无 userdata 副本）')}
@@ -493,6 +501,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="btn-tonal" data-action="version-notes">${icons.info} 本版更新</button>
           <button class="btn-tonal" data-action="official-site">${icons.link} 官方网站</button>
           <button class="btn-tonal" data-action="official-group">${icons.group} 官方群组</button>
+          <button class="btn-tonal" data-action="special-thanks">${icons.heart} 特别鸣谢</button>
         </div>
       `, true)}
     `;
@@ -544,12 +553,13 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('version-notes', () => void openExternal(`https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/${handlers.appVersion ?? APP_VERSION}`).catch(() => {}));
   action('official-site', () => void openExternal('https://www.misatv.app').catch(() => {}));
   action('official-group', () => void openExternal('https://t.me/misatv').catch(() => {}));
+  action('special-thanks', handlers.onSpecialThanks);
 
   // 通用 data-action → onFeature（含 page: 前缀与带参数动作）
   root.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
     const a = el.dataset.action ?? '';
     if (['import', 'import-live', 'site-check', 'tombstone', 'theme', 'view-mode', 'backup-export',
-      'backup-import', 'log-view', 'log-export', 'about', 'circuit-reset', 'version-notes', 'official-site', 'official-group'].includes(a)) return;
+      'backup-import', 'log-view', 'log-export', 'about', 'circuit-reset', 'version-notes', 'official-site', 'official-group', 'special-thanks'].includes(a)) return;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       if (a.startsWith('feature:')) { handlers.onFeature?.(a.slice('feature:'.length)); return; }
@@ -651,6 +661,7 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'audit-copy': h.onFeature?.('audit-copy'); break;
     case 'audit-export': h.onFeature?.('audit-export'); break;
     case 'remember-window': h.onRememberWindowSize?.(); break;
+    case 'reset-window': h.onResetWindowSize?.(); break;
     case 'buffer': h.onFeature?.('buffer'); break;
     case 'cache-limit': h.onFeature?.('cache-limit'); break;
     case 'clear-cache': h.onClearCache?.(); break;

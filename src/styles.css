@@ -2021,3 +2021,15 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .hero-font-card__ops { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 .hero-font-op { border: 1px solid var(--divider); background: transparent; color: var(--text-dim); font-size: 10px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
 .hero-font-op:hover { color: var(--accent, #6c8cff); border-color: var(--accent, #6c8cff); }
+
+/* 网络代理模式 / 代理类型选中态（对齐上游 group_picture.dart 分段按钮） */
+.chip-row .btn-ghost--sm.is-on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); font-weight: 700; }
+
+/* 特别鸣谢贡献者头像墙（对齐上游 special_thanks.dart） */
+.thanks-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.thanks-chip { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px 5px 5px; border: 1px solid var(--divider); border-radius: 999px; background: var(--card-2, rgba(127,127,127,.06)); color: var(--text); font-size: 12px; cursor: pointer; font-family: inherit; }
+.thanks-chip:hover { border-color: var(--accent); color: var(--accent); }
+.thanks-chip:not(:has(.thanks-avatar)) { padding: 6px 12px; }
+.thanks-avatar { position: relative; width: 30px; height: 30px; flex: 0 0 30px; display: inline-grid; place-items: center; }
+.thanks-avatar img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; display: block; }
+.thanks-avatar__fallback { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; }

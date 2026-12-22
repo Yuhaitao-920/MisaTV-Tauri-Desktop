@@ -57,7 +57,7 @@ async fn ensure_jar<R: Runtime>(app: &impl Manager<R>, url: &str) -> Result<Path
             }
         }
     }
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(60))
         .danger_accept_invalid_certs(true)
         .build()

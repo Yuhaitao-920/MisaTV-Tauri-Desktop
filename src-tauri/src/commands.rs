@@ -63,7 +63,22 @@ pub fn set_state(
     store: State<'_, StateStore>,
     patch: serde_json::Value,
 ) -> Result<AppState, String> {
-    store.patch(patch)
+    let next = store.patch(patch)?;
+    services::proxy::apply_from_settings(&next.settings);
+    Ok(next)
+}
+
+/// 代理诊断状态（对齐上游 ProxyRuntime.summary / bridgePort）。
+#[tauri::command]
+pub fn proxy_status() -> serde_json::Value {
+    let effective = services::proxy::effective();
+    let configured = services::proxy::configured();
+    serde_json::json!({
+        "configured": configured,
+        "effective": effective,
+        "summary": effective.map(|c| c.summary()).unwrap_or_else(|| "直连".into()),
+        "bridgePort": services::proxy::bridge_port(),
+    })
 }
 
 /// 设置老板键：先注册/释放全局热键，成功后才持久化，避免设置显示成功但按了没反应。
@@ -171,7 +186,7 @@ fn build_subscription_client(
     resolved: Option<(String, SocketAddr)>,
     accept_invalid_certs: bool,
 ) -> Result<reqwest::Client, String> {
-    let mut builder = reqwest::Client::builder()
+    let mut builder = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(25))
         .redirect(reqwest::redirect::Policy::limited(5))
         .gzip(true);
@@ -196,7 +211,7 @@ fn subscription_request(client: &reqwest::Client, url: &str) -> reqwest::Request
 /// 通过公共 DoH 解析域名。国内网络对部分订阅域名 DNS 污染/劫持时，直连会失败，
 /// 但用解析出的真实 IP + 原域名 SNI 往往可以正常完成 TLS 请求。
 async fn resolve_via_doh(host: &str) -> Vec<std::net::IpAddr> {
-    let client = match reqwest::Client::builder()
+    let client = match crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(8))
         .build()
     {
@@ -2006,7 +2021,7 @@ pub fn export_report(
 /// 拉取用户自行配置的弹幕接口文本（XML / JSON / 纯文本），供播放器本地解析。
 #[tauri::command]
 pub async fn fetch_text(url: String) -> Result<String, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .user_agent("MisaTV-Desktop/2.45")
         .build()
         .map_err(|e| e.to_string())?;
@@ -2253,6 +2268,20 @@ pub fn window_get_size(store: State<'_, StateStore>) -> Option<crate::models::Wi
     store.snapshot().window_size
 }
 
+/// 恢复默认窗口尺寸（对齐上游 group_playback.dart「恢复默认窗口尺寸」）：
+/// 清除记忆并把当前主窗口还原为 1280×800（逻辑像素）。
+#[tauri::command]
+pub fn window_reset_size(window: tauri::Window, store: State<'_, StateStore>) -> Result<(), String> {
+    store.mutate(|s| s.window_size = None)?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let _ = window.set_size(tauri::PhysicalSize::new(
+        (1280.0 * scale).round() as u32,
+        (800.0 * scale).round() as u32,
+    ));
+    log::info!("[Window] 已恢复默认窗口尺寸 1280x800 (logical)");
+    Ok(())
+}
+
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
 #[tauri::command]
 pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, String> {
@@ -2341,7 +2370,7 @@ pub async fn prefetch_url(
     url: String,
     headers: Option<HashMap<String, String>>,
 ) -> Result<bool, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::limited(3))
         .build()
@@ -2977,6 +3006,23 @@ pub async fn xunlei_open_magnet(
     title: String,
 ) -> Result<services::xunlei::CloudPlay, String> {
     services::xunlei::open_magnet(&store, &magnet, &title).await
+}
+
+/// Yaozhi MPV 扩展安装状态（对齐上游 MpvExtension.isInstalled / meta）。
+#[tauri::command]
+pub async fn mpv_extension_status(app: tauri::AppHandle) -> services::mpv_extension::MpvExtStatus {
+    services::mpv_extension::status(&app)
+}
+
+/// 下载并安装 Yaozhi MPV 整合包，进度通过 `mpv-ext-progress` 事件推送。
+#[tauri::command]
+pub async fn mpv_extension_install(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+) -> Result<services::mpv_extension::MpvExtStatus, String> {
+    let st = services::mpv_extension::install(&app).await?;
+    store.patch(serde_json::json!({ "settings": { "mpvExtInstalled": true } }))?;
+    Ok(st)
 }
 
 #[cfg(test)]

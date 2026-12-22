@@ -82,7 +82,7 @@ fn hex(c: u8) -> Option<u8> {
 
 /// 探测 HTTP 源是否支持 Range（用于边下边播）。
 pub async fn probe_range(url: &str) -> Result<BtStream, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(15))
         .danger_accept_invalid_certs(true)
         .build()

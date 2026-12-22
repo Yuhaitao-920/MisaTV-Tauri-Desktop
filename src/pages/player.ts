@@ -8,6 +8,7 @@ import {
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
+import { isDanmakuBlocked } from '../danmaku-rules';
 import { copyableText } from '../shortcuts';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
@@ -346,12 +347,14 @@ class DanmakuLayer {
   private raf = 0;
   private scale = 1;
   opacity = 1;
+  blockWords: readonly string[] = [];
 
-  constructor(canvas: HTMLCanvasElement, scale = 1, opacity = 1) {
+  constructor(canvas: HTMLCanvasElement, scale = 1, opacity = 1, blockWords: readonly string[] = []) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.scale = scale;
     this.opacity = opacity;
+    this.blockWords = blockWords;
     this.resize();
   }
   resize() {
@@ -362,6 +365,7 @@ class DanmakuLayer {
     if (this.ctx) this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   push(text: string) {
+    if (isDanmakuBlocked(text, this.blockWords)) return;
     const rect = this.canvas.getBoundingClientRect();
     const size = Math.max(18, 26 * this.scale);
     this.items.push({
@@ -544,7 +548,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     }).catch(() => {});
     pdiag(`用户 seek(${note})，看门狗宽限 9s`);
   };
-  const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity);
+  const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity, s.danmakuBlockWords ?? []);
 
   const setPlayingIcon = () => {
     const icon = playing ? icons.pause : icons.play;

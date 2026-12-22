@@ -51,7 +51,7 @@ pub struct MediaItem {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
         .danger_accept_invalid_certs(true)
         .build()
@@ -275,7 +275,7 @@ pub async fn sign_in(
     let auth = authorization(server, &device_id)?;
     let url = format!("{}/Users/AuthenticateByName", base(server));
     // 账号密码只提交到用户指定的端点，不跟随重定向。
-    let no_redirect = reqwest::Client::builder()
+    let no_redirect = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(12))
         .danger_accept_invalid_certs(true)
         .redirect(reqwest::redirect::Policy::none())

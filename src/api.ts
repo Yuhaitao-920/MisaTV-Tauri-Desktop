@@ -65,6 +65,24 @@ export interface VodList {
   pageCount: number;
 }
 
+/** 结构化网络代理配置（对齐上游 core/net/proxy_config.dart）。 */
+export interface ProxyConfig {
+  enabled: boolean;
+  followSystem: boolean;
+  type: 'http' | 'socks5';
+  host: string;
+  port: number;
+  username: string;
+  password: string;
+}
+
+export interface ProxyStatus {
+  configured: ProxyConfig;
+  effective: ProxyConfig | null;
+  summary: string;
+  bridgePort: number | null;
+}
+
 export interface AppSettings {
   progressMemory: boolean;
   autoPlay: boolean;
@@ -140,8 +158,12 @@ export interface AppSettings {
   magnetPreferThunder?: boolean;
   /** 磁力下载位置（空串=默认应用数据目录/bt） */
   magnetDir?: string;
-  /** 网络代理模式：直连 / 系统代理 / 自定义 */
+  /** 网络代理模式（旧字段，仅兼容迁移） */
   networkProxy?: string;
+  /** 结构化网络代理配置（对齐上游 ProxyConfig） */
+  proxy?: ProxyConfig;
+  /** 弹幕屏蔽词（对齐上游 DanmakuSettings.blockWords） */
+  danmakuBlockWords?: string[];
   /** asrt 字幕 token */
   asrtToken?: string;
   /** 自定义字幕 API 模板 */
@@ -493,6 +515,8 @@ export const defaultSettings: AppSettings = {
   magnetPreferThunder: false,
   magnetDir: '',
   networkProxy: '直连',
+  proxy: { enabled: false, followSystem: false, type: 'http', host: '', port: 0, username: '', password: '' },
+  danmakuBlockWords: [],
   asrtToken: '',
   customSubApi: '',
   epgUrl: '',
@@ -2053,6 +2077,16 @@ export interface SyncRoom { id: string; name: string; media: string; members: st
 export async function spiderRuntimes(): Promise<RuntimeInfo[]> { return invoke<RuntimeInfo[]>('spider_runtimes'); }
 export async function spiderShellInfo(): Promise<ShellInfo> { return invoke<ShellInfo>('spider_shell_info'); }
 export async function spiderExecute(config: SpiderConfig): Promise<unknown> { return invoke<unknown>('spider_execute', { config }); }
+export interface MpvExtStatus {
+  installed: boolean;
+  exe: string | null;
+  tag: string;
+  root: string;
+}
+
+export async function mpvExtensionStatus(): Promise<MpvExtStatus> { return invoke<MpvExtStatus>('mpv_extension_status'); }
+export async function mpvExtensionInstall(): Promise<MpvExtStatus> { return invoke<MpvExtStatus>('mpv_extension_install'); }
+export async function proxyStatus(): Promise<ProxyStatus> { return invoke<ProxyStatus>('proxy_status'); }
 export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
 export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }
 export interface CatchupResult { url: string; kind: string; }
@@ -2218,6 +2252,7 @@ export async function windowStartDrag(): Promise<void> { return invoke<void>('wi
 export async function windowSaveSize(): Promise<void> { return invoke<void>('window_save_size'); }
 /** 读取已记住的窗口尺寸；未记住返回 null。 */
 export async function windowGetSize(): Promise<{ width: number; height: number } | null> { return invoke('window_get_size'); }
+export async function windowResetSize(): Promise<void> { return invoke<void>('window_reset_size'); }
 /** 清空播放缓存（封面图缓存目录），返回清理文件数。 */
 export async function clearPlayCache(): Promise<number> { return invoke<number>('clear_play_cache'); }
 /** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */

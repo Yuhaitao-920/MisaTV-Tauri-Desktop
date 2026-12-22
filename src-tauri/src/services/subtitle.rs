@@ -898,7 +898,7 @@ pub fn inspect_subtitle_health(text: &str) -> SubtitleHealth {
 // ---------------------------------------------------------------------------
 
 fn client() -> reqwest::Client {
-    reqwest::Client::builder()
+    crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(12))
         .danger_accept_invalid_certs(true)
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) MisaTV/1.7.1")

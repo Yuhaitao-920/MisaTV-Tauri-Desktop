@@ -63,6 +63,7 @@ import {
   windowStartDrag,
   windowSaveSize,
   windowGetSize,
+  windowResetSize,
   clearPlayCache,
   searchVods,
   epgFetch,
@@ -90,6 +91,10 @@ import {
   holdRateLabel,
   normalizeHoldRate,
   type AppSettings,
+  type ProxyConfig,
+  proxyStatus,
+  mpvExtensionInstall,
+  mpvExtensionStatus,
   type LiveUaPolicy,
   type LiveUaRule,
   type SourceHealth,
@@ -102,6 +107,8 @@ import { EpisodeQualities } from './quality-rules';
 import { effectiveNavPosition } from './nav-position';
 import { classifyFailure, failureText } from './play-rules';
 import { loadQuotes } from './quote-store';
+import { normalizeDanmakuBlockWords } from './danmaku-rules';
+import { showSpecialThanksSheet } from './special-thanks';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
@@ -470,6 +477,140 @@ function renderPromptDialog(title: string, description: string, value: string, p
   el.querySelector('[data-save]')?.addEventListener('click', () => {
     onSave(el.querySelector<HTMLInputElement>('#prompt-input')?.value.trim() ?? ''); el.remove();
   });
+}
+
+/** Yaozhi MPV 扩展下载进度弹窗（对齐上游 MpvExtension.install 进度回调）。 */
+function showMpvExtInstallDialog(
+  onDone: (installed: boolean, tag: string) => void,
+  onError: (message: string) => void,
+) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog" style="width:min(420px,92vw)">
+      <h2>安装 Yaozhi MPV 扩展</h2>
+      <p id="mpv-ext-phase">正在获取版本信息…</p>
+      <div class="resume-card__progress" style="margin:10px 0"><span id="mpv-ext-bar" style="width:4%"></span></div>
+      <div class="set-mini-hint" id="mpv-ext-bytes">整合包约 330 MB，支持 gh-proxy 镜像与直连兜底；中途失败不会破坏已装版本。</div>
+    </div>`;
+  document.body.appendChild(el);
+  let unlisten: (() => void) | undefined;
+  void listen<{ phase: string; received: number; total: number }>('mpv-ext-progress', (ev) => {
+    const p = ev.payload;
+    const phase = el.querySelector<HTMLElement>('#mpv-ext-phase');
+    const bar = el.querySelector<HTMLElement>('#mpv-ext-bar');
+    const bytes = el.querySelector<HTMLElement>('#mpv-ext-bytes');
+    const label: Record<string, string> = {
+      release: '正在获取版本信息…',
+      download: '正在下载整合包…',
+      extract: '正在解压安装…',
+      done: '安装完成',
+    };
+    if (phase) phase.textContent = label[p.phase] ?? '处理中…';
+    if (p.total > 0 && bar) {
+      bar.style.width = `${Math.min(100, Math.max(2, Math.round((p.received / p.total) * 100)))}%`;
+    } else if (bar && p.phase === 'extract') {
+      bar.style.width = '96%';
+    }
+    if (bytes && p.total > 0) {
+      bytes.textContent = `${(p.received / 1048576).toFixed(1)} MB / ${(p.total / 1048576).toFixed(1)} MB`;
+    }
+  }).then((fn) => { unlisten = fn; }).catch(() => {});
+  void mpvExtensionInstall().then((st) => {
+    unlisten?.();
+    el.remove();
+    onDone(st.installed, st.tag);
+  }).catch((e) => {
+    unlisten?.();
+    el.remove();
+    onError(String(e));
+  });
+}
+
+/**
+ * 网络代理对话框（1:1 对齐上游 group_picture.dart + proxy_config.dart）：
+ * 直连 / 跟随系统 / 手动 HTTP 或 SOCKS5（含认证），保存后由 Rust ProxyRuntime
+ * 统一应用到全部出站 HTTP 客户端与 JVM / Python 蜘蛛子进程。
+ */
+function renderProxyDialog(current: ProxyConfig, onSave: (next: ProxyConfig) => void) {
+  const cfg: ProxyConfig = {
+    enabled: !!current.enabled,
+    followSystem: !!current.followSystem,
+    type: current.type === 'socks5' ? 'socks5' : 'http',
+    host: current.host ?? '',
+    port: Number(current.port) || 0,
+    username: current.username ?? '',
+    password: current.password ?? '',
+  };
+  const mode = (): 'direct' | 'system' | 'manual' =>
+    cfg.enabled ? 'manual' : (cfg.followSystem ? 'system' : 'direct');
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog" style="width:min(480px,92vw)">
+      <h2>网络代理</h2>
+      <p>跟随系统代理会自动读取环境变量与 Windows「局域网设置」；手动代理支持 HTTP / SOCKS5（含账号密码），对全部出站请求生效。</p>
+      <div class="chip-row" id="proxy-mode">
+        ${([['direct', '直连'], ['system', '跟随系统'], ['manual', '手动代理']] as const)
+          .map(([k, label]) => `<button class="btn-ghost btn-ghost--sm ${mode() === k ? 'is-on' : ''}" data-mode="${k}">${label}</button>`).join('')}
+      </div>
+      <div id="proxy-fields" style="margin-top:12px" ${mode() === 'manual' ? '' : 'hidden'}>
+        <div class="chip-row" id="proxy-type">
+          <button class="btn-ghost btn-ghost--sm ${cfg.type === 'http' ? 'is-on' : ''}" data-type="http">HTTP</button>
+          <button class="btn-ghost btn-ghost--sm ${cfg.type === 'socks5' ? 'is-on' : ''}" data-type="socks5">SOCKS5</button>
+        </div>
+        <div class="search-bar" style="margin-top:10px"><input id="proxy-host" value="${escapeHtml(cfg.host)}" placeholder="代理地址，如 127.0.0.1" /></div>
+        <div class="search-bar" style="margin-top:8px"><input id="proxy-port" type="number" min="1" max="65535" value="${cfg.port || ''}" placeholder="端口，如 7897" /></div>
+        <div class="search-bar" style="margin-top:8px"><input id="proxy-user" value="${escapeHtml(cfg.username)}" placeholder="代理账号（可选）" /></div>
+        <div class="search-bar" style="margin-top:8px"><input id="proxy-pass" type="password" value="${escapeHtml(cfg.password)}" placeholder="代理密码（可选）" /></div>
+      </div>
+      <div id="proxy-state" class="set-mini-hint" style="margin-top:12px">正在读取当前生效状态…</div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存并应用</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const fields = el.querySelector<HTMLElement>('#proxy-fields')!;
+  const stateEl = el.querySelector<HTMLElement>('#proxy-state')!;
+  const sync = () => {
+    fields.hidden = mode() !== 'manual';
+    el.querySelectorAll<HTMLElement>('#proxy-mode [data-mode]').forEach((b) => {
+      b.classList.toggle('is-on', b.dataset.mode === mode());
+    });
+    el.querySelectorAll<HTMLElement>('#proxy-type [data-type]').forEach((b) => {
+      b.classList.toggle('is-on', b.dataset.type === cfg.type);
+    });
+  };
+  void proxyStatus().then((s) => {
+    stateEl.textContent = `当前实际生效：${s.summary}${s.bridgePort ? `（本机桥端口 ${s.bridgePort}）` : ''}；本机回环地址自动绕过代理。`;
+  }).catch(() => { stateEl.textContent = '本机回环地址自动绕过代理。'; });
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelectorAll<HTMLElement>('#proxy-mode [data-mode]').forEach((b) => b.addEventListener('click', () => {
+    const m = b.dataset.mode;
+    cfg.enabled = m === 'manual';
+    cfg.followSystem = m === 'system';
+    sync();
+  }));
+  el.querySelectorAll<HTMLElement>('#proxy-type [data-type]').forEach((b) => b.addEventListener('click', () => {
+    cfg.type = b.dataset.type === 'socks5' ? 'socks5' : 'http';
+    sync();
+  }));
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    if (cfg.enabled) {
+      cfg.host = el.querySelector<HTMLInputElement>('#proxy-host')?.value.trim() ?? '';
+      cfg.port = Number(el.querySelector<HTMLInputElement>('#proxy-port')?.value ?? 0);
+      cfg.username = el.querySelector<HTMLInputElement>('#proxy-user')?.value.trim() ?? '';
+      cfg.password = el.querySelector<HTMLInputElement>('#proxy-pass')?.value ?? '';
+      if (!cfg.host || cfg.port < 1 || cfg.port > 65535) {
+        showToast('请填写有效的代理地址与端口（1-65535）');
+        return;
+      }
+    }
+    onSave(cfg);
+    el.remove();
+  });
+  sync();
 }
 
 /**
@@ -2534,7 +2675,7 @@ function openFeatureFromSettings(feature: string) {
     }
   }
   // 设置页专属二级项（对齐截图，均落到本机设置或提示）
-  const patchSetting = (key: keyof AppSettings, value: boolean | string | number) => {
+  const patchSetting = (key: keyof AppSettings, value: boolean | string | number | string[]) => {
     const s = store.state?.settings ?? ({} as AppSettings);
     return store.patch({ settings: { ...s, [key]: value } });
   };
@@ -2542,10 +2683,25 @@ function openFeatureFromSettings(feature: string) {
     case 'xunlei-login':
       xunleiLoginDialog();
       return;
-    case 'proxy':
-      renderChoiceDialog('网络代理', '选择网络代理方式。', ['直连', '系统代理', '不使用代理', '自定义'],
-        store.state?.settings?.networkProxy ?? '直连', (v) => { void patchSetting('networkProxy', v).then(() => void renderTab()); });
+    case 'proxy': {
+      const s = store.state?.settings ?? ({} as AppSettings);
+      const fallbackCfg: ProxyConfig = {
+        enabled: false, followSystem: s.networkProxy === '系统代理', type: 'http',
+        host: '', port: 0, username: '', password: '',
+      };
+      renderProxyDialog(s.proxy ?? fallbackCfg, (cfg) => {
+        const next = {
+          ...s,
+          proxy: cfg,
+          networkProxy: cfg.enabled ? '自定义' : (cfg.followSystem ? '系统代理' : '直连'),
+        };
+        void store.patch({ settings: next }).then(() => {
+          showToast(`网络代理已应用：${cfg.enabled ? `${cfg.type.toUpperCase()} ${cfg.host}:${cfg.port}` : (cfg.followSystem ? '跟随系统代理' : '直连')}`);
+          void renderTab();
+        });
+      });
       return;
+    }
     case 'asrt':
       renderPromptDialog('asrt 字幕 token', '填入 asrt 字幕接口的 token；SubtitleCat 免 token，仍可在线搜字幕。',
         store.state?.settings?.asrtToken ?? '', '留空 = 未配置', (v) => { void patchSetting('asrtToken', v).then(() => void renderTab()); });
@@ -2563,6 +2719,21 @@ function openFeatureFromSettings(feature: string) {
           const s = store.state?.settings ?? ({} as AppSettings);
           void store.patch({ settings: { ...s, danmakuFontSize: p[0], danmakuArea: p[1], danmakuOpacity: p[2] / 100, danmakuSpeed: p[3], danmakuOffset: p[4] } }).then(() => void renderTab());
         });
+      return;
+    case 'danmaku-block':
+      renderPromptDialog(
+        '弹幕屏蔽词',
+        '用逗号或换行分隔；/正则/ 按不区分大小写正则匹配，其余按关键词包含过滤。留空清空。',
+        (store.state?.settings?.danmakuBlockWords ?? []).join(', '),
+        '广告, /刷屏|666+/',
+        (v) => {
+          const words = normalizeDanmakuBlockWords(v);
+          void patchSetting('danmakuBlockWords', words).then(() => {
+            showToast(words.length ? `已保存 ${words.length} 条弹幕屏蔽词` : '已清空弹幕屏蔽词');
+            void renderTab();
+          });
+        },
+      );
       return;
     case 'danmaku-api':
       renderPromptDialog(
@@ -3436,6 +3607,13 @@ async function renderTab() {
             void renderTab();
           }).catch((e) => showToast(`记住窗口尺寸失败：${String(e)}`));
         },
+        onResetWindowSize: () => {
+          void windowResetSize().then(async () => {
+            savedWindowSize = await windowGetSize().catch(() => null);
+            showToast('已恢复默认窗口尺寸 1280×800');
+            void renderTab();
+          }).catch((e) => showToast(`恢复窗口尺寸失败：${String(e)}`));
+        },
         onClearCache: () => renderConfirmDialog('清空播放缓存', '删除本机封面图缓存文件，不影响收藏 / 历史 / 订阅，确定吗？', () => {
           void clearPlayCache().then((n) => showToast(`播放缓存已清空，删除 ${n} 个文件`))
             .catch((e) => showToast(`清空缓存失败：${String(e)}`));
@@ -3456,7 +3634,15 @@ async function renderTab() {
               void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), magnetDir: v } }).then(() => void renderTab());
             });
         },
-        onDownloadMpvExt: () => showToast('Yaozhi MPV 扩展：内置播放器已支持 HLS / MP4 / MKV，蓝光盘 / HEVC / HDR 整合包请在官网下载'),
+        onDownloadMpvExt: () => showMpvExtInstallDialog(
+          (installed, tag) => {
+            const s = store.state?.settings ?? ({} as AppSettings);
+            void store.patch({ settings: { ...s, mpvExtInstalled: installed } }).then(() => void renderTab());
+            showToast(installed ? `Yaozhi MPV 扩展已安装${tag ? `（${tag}）` : ''}` : '安装完成但未找到主程序');
+          },
+          (e) => showToast(`Yaozhi MPV 扩展安装失败：${e}`),
+        ),
+        onSpecialThanks: () => showSpecialThanksSheet((url) => { void openExternal(url).catch(() => {}); }),
         onCircuitReset: () => {
           void circuitReset().then(() => {
             showToast('熔断记录已全部重置');
@@ -4266,6 +4452,13 @@ function formatBytesLocal(n: number): string {
 }
 
 await store.init();
+// 同步 Yaozhi MPV 扩展的真实安装状态（对齐上游 MpvExtension.isInstalled）。
+void mpvExtensionStatus().then((st) => {
+  const s = store.state?.settings;
+  if (s && !!s.mpvExtInstalled !== st.installed) {
+    void store.patch({ settings: { ...s, mpvExtInstalled: st.installed } });
+  }
+}).catch(() => {});
 // 读取已记住的窗口尺寸用于设置页回显（尺寸本身在 Rust setup 里已恢复）。
 try { savedWindowSize = await windowGetSize(); } catch { savedWindowSize = null; }
 await applySafeArea();

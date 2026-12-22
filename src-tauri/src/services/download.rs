@@ -30,7 +30,7 @@ fn tasks() -> &'static Mutex<HashMap<String, Arc<AtomicU8>>> {
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
+        crate::services::proxy::client_builder()
             .timeout(Duration::from_secs(600))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())

@@ -64,6 +64,8 @@ pub fn run() {
                     }
                 }
             }
+            // 网络代理：启动时把持久化的 ProxyConfig 应用到全部出站 HTTP 客户端与蜘蛛子进程。
+            services::proxy::apply_from_settings(&saved_state.snapshot().settings);
             app.manage(saved_state);
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
@@ -100,6 +102,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_state,
             commands::set_state,
+            commands::proxy_status,
+            commands::window_reset_size,
+            commands::mpv_extension_status,
+            commands::mpv_extension_install,
             commands::set_boss_key,
             commands::open_external,
             commands::launch_external_player,

@@ -11,7 +11,7 @@ pub fn needs_expand(url: &str) -> bool {
 /// 抓取远程直播订阅并解析成频道列表，对齐上游 live_service 的 fetch + LiveParser。
 /// 用桌面 UA，跟最多 3 跳重定向；广播流（.m3u8）不会被当作列表解析。
 pub async fn fetch_subscription(url: &str) -> Result<Vec<LiveChannel>, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::limited(3))
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
@@ -61,7 +61,7 @@ pub async fn resolve_live_url(
 
     let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
     let ua = if ua.trim().is_empty() { default_ua } else { ua.trim() };
-    let client = match reqwest::Client::builder()
+    let client = match crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .build()

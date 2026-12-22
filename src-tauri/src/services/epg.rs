@@ -17,7 +17,7 @@ pub struct Programme {
 
 /// 解析 XMLTV EPG：从 URL 拉取 XML 并按频道过滤。
 pub async fn fetch(url: &str, channel: Option<&str>) -> Result<Vec<Programme>, String> {
-    let client = reqwest::Client::builder()
+    let client = crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
         .danger_accept_invalid_certs(true)
         .build()

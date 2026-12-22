@@ -66,7 +66,7 @@ pub fn normalize_remote_path(path: &str) -> String {
 }
 
 fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
         .danger_accept_invalid_certs(true)
         .build()
