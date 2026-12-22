@@ -1272,6 +1272,15 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.83，2026-12-22，第三十八轮：百度内嵌登录轮询闭环加固）
+- **同步与日志定位**：远端 main `50156e461d`（tree `92c9be4e80`）与本地一致；已读「接续开发须知」。用户日志 `12:02:38 [内嵌登录] 创建子 WebView…` / `12:02:39 Finished` 后无任何页面跳转与 Cookie 成功记录；截图显示百度官方页「扫描成功，请在手机确认登录」+ 横向滚动条。v2.82 启动卡死已根治（首页、详情、内嵌扫码页均正常加载）。对照上游 `drive_web_login_dialog.dart` 补齐 4 项（详见版本脉络行 v2.83）。
+- **本地校验**：`npm run build` 通过（41 模块，tsc 无错）；Rust `cargo test --offline` 114 项单测全绿。
+- **CI**：Desktop `50969505437` success（head `50156e461d`）。**Release**：v2.83（id `492251567`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.83
+- 全内置 MSI `MisaTV-Tauri-v2.83-full.msi` 182,259,873 B，SHA256 `6030ad1c3733afa5072de593cbfe822cc840e48cd49e904ccb365f0bca97e1d6`
+- 瘦包 MSI `MisaTV-Tauri-v2.83-thin.msi` 7,876,608 B，SHA256 `e6bf79979052b748a31792ae79f91d9b12c6f05969a5f091dff4629d0347b119`
+- 便携 ZIP `MisaTV-Tauri-v2.83-portable.zip` 12,939,288 B，SHA256 `8d9ed0e102b2efcf737ccadf9e24478dcefafeb4c0dfe5a3ef9214462ebdac7e`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v283\`。**待真机验证**：百度扫码后在手机 App 点「确认登录」，状态栏显示「已检测到登录，请在手机确认登录…」→「登录成功，正在继续播放…」，弹窗自动关闭并继续播放。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，源码 tree `92c9be4e80` 与本地一致。
+
 ### 交付校验（v2.82，2026-12-22，第三十七轮：修复 v2.81 启动卡死）
 - **同步与日志定位**：远端 main `53d95842cf`（tree `55b1520722`）与本地一致；已读「接续开发须知」。用户日志 `C:\Users\Administrator\AppData\Roaming\com.misatv.rust\logs\misatv-2026-12-22.log` 铁证：`11:36:18 检测到版本变化 2.80.0 -> 2.81.0` / `WebView 缓存已清除: main` / `入口已按版本刷新: about:blank?v=2.81.0`，此后无任何 `首页缓存命中` 或蜘蛛加载；`11:37:15` 二次启动再次停在 `入口已按版本刷新: about:blank?v=2.81.0`。根因是 `.setup()` 阶段主窗口 URL 仍为 `about:blank`，`main.navigate()` 二次导航打断了 Tauri 初始加载 `tauri://localhost/`。
 - **修复**（详见版本脉络行 v2.82）：移除 `lib.rs` setup 内所有 `navigate()`，只保留版本变化清缓存；入口 query 改由 `tauri.conf.json` 的 `app.windows[0].url`（`tauri://localhost/?v=2.82.0`）直接携带；四处版本统一 v2.82。
