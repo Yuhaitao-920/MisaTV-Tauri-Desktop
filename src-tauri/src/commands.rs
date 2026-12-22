@@ -1329,6 +1329,59 @@ pub fn fetch_home_cached<R: tauri::Runtime>(
         .and_then(|dir| services::home_cache::load(&dir, &keys))
 }
 
+/// 按上游 `SearchService.runPool` 分池并发：同 JAR 组排队不消耗单源超时，
+/// 也不阻塞其他 JAR 或 CMS 站点（对齐 test/search_coverage_test.dart）。
+async fn run_search_pool<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    sites: std::sync::Arc<Vec<SiteConfig>>,
+    spider_url: String,
+    keyword: String,
+    pool: std::sync::Arc<std::sync::Mutex<services::search_pool::SearchPoolScheduler>>,
+    workers: usize,
+) -> Vec<(String, String, Option<Result<VodList, String>>)> {
+    let mut out = Vec::new();
+    let mut tasks = stream::iter(0..workers.max(1))
+        .map(|_| {
+            let app = app.clone();
+            let sites = sites.clone();
+            let spider = spider_url.clone();
+            let kw = keyword.clone();
+            let pool = pool.clone();
+            async move {
+                let mut local = Vec::new();
+                loop {
+                    let idx = { pool.lock().expect("search pool lock").take() };
+                    let Some(idx) = idx else { break };
+                    let site = &sites[idx];
+                    let key = site.key.clone();
+                    let name = site.name.clone();
+                    let part = if services::search_pool::is_spider(site) {
+                        if spider.is_empty() {
+                            None
+                        } else {
+                            with_timeout(services::spider_runtime::search(&app, site, &spider, &kw)).await
+                        }
+                    } else {
+                        with_timeout(cms::search(site, &kw)).await
+                    };
+                    let result = match part {
+                        Some(Ok(p)) => Some(Ok(p)),
+                        Some(Err(e)) => Some(Err(e.to_string())),
+                        None => Some(Err("请求超时".to_string())),
+                    };
+                    pool.lock().expect("search pool lock").finish(idx);
+                    local.push((key, name, result));
+                }
+                local
+            }
+        })
+        .buffer_unordered(workers.max(1));
+    while let Some(chunk) = tasks.next().await {
+        out.extend(chunk);
+    }
+    out
+}
+
 #[tauri::command]
 pub async fn search_vods<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
@@ -1348,57 +1401,56 @@ pub async fn search_vods<R: tauri::Runtime>(
         .filter(|s| s.enabled && s.searchable)
         .collect();
 
-    // 阶梯熔断（对齐上游 SourceCircuitBreaker）：请求前剔除冷却中的源，
-    // 长期零结果的源每 N 轮放行一次探测。锁只在同步段持有，绝不跨 await。
-    let (active_sites, skipped_cooling, skipped_empty) = {
-        let mut c = circuit.inner.lock().expect("circuit lock poisoned");
+    // 对齐上游 search_service.dart：用户搜索不设整轮预算，也不因「长期零结果」
+    // 跳过站点（空结果不是故障）；只有冷却中的源暂缓，锁只在同步段持有。
+    let (active_sites, skipped_cooling) = {
+        let c = circuit.inner.lock().expect("circuit lock poisoned");
         let mut kept = Vec::new();
         let mut cooling = 0usize;
-        let mut empty = 0usize;
         for s in sites {
             if !c.is_available(&s.key) {
                 cooling += 1;
                 continue;
             }
-            if c.should_skip_as_empty(&s.key) {
-                empty += 1;
-                continue;
-            }
             kept.push(s);
         }
-        circuit.persist(&c);
-        (kept, cooling, empty)
+        (kept, cooling)
     };
+    let skipped_empty = 0usize;
 
-    // 有界并发：搜索同样并行下发，避免长尾站点拖慢整体响应。
+    // CMS 与蜘蛛分池并发：CMS 16 worker，蜘蛛 32 worker，
+    // 共享同一 JAR 的站点按 3 个常驻 JVM 限额排队（不阻塞其他 JAR）。
     let site_count = active_sites.len();
-    let parts = stream::iter(active_sites.into_iter().map(|site| {
-        let app = app.clone();
-        let spider = spider_url.clone();
-        let kw = keyword.clone();
-        async move {
-            let key = site.key.clone();
-            let name = site.name.clone();
-            let part = if site.site_type == 3 || site.api.starts_with("csp_") {
-                if spider.is_empty() {
-                    return (key, name, None);
-                }
-                with_timeout(services::spider_runtime::search(&app, &site, &spider, &kw)).await
-            } else {
-                with_timeout(cms::search(&site, &kw)).await
-            };
-            // None = 超时（视为失败记账）；Some(Err) = 请求失败；Some(Ok) = 成功。
-            let result = match part {
-                Some(Ok(p)) => Some(Ok(p)),
-                Some(Err(e)) => Some(Err(e.to_string())),
-                None => Some(Err("请求超时".to_string())),
-            };
-            (key, name, result)
-        }
-    }))
-    .buffer_unordered(FETCH_CONCURRENCY)
-    .collect::<Vec<_>>()
-    .await;
+    let cms_sites: Vec<usize> = active_sites.iter().enumerate()
+        .filter(|(_, s)| !services::search_pool::is_spider(s))
+        .map(|(i, _)| i).collect();
+    let spider_sites: Vec<usize> = active_sites.iter().enumerate()
+        .filter(|(_, s)| services::search_pool::is_spider(s))
+        .map(|(i, _)| i).collect();
+    let cms_pool = std::sync::Arc::new(std::sync::Mutex::new(
+        services::search_pool::SearchPoolScheduler::new(&cms_sites, std::collections::HashMap::new(), 1),
+    ));
+    let spider_groups = spider_sites.iter().map(|&i| {
+        (i, services::search_pool::jar_group(&active_sites[i], ""))
+    }).collect();
+    let spider_pool = std::sync::Arc::new(std::sync::Mutex::new(
+        services::search_pool::SearchPoolScheduler::new(
+            &spider_sites, spider_groups, services::search_pool::JAR_GROUP_LIMIT,
+        ),
+    ));
+    let shared = std::sync::Arc::new(active_sites);
+    let (cms_parts, spider_parts) = tokio::join!(
+        run_search_pool(
+            &app, shared.clone(), spider_url.clone(), keyword.clone(),
+            cms_pool, services::search_pool::CMS_CONCURRENCY,
+        ),
+        run_search_pool(
+            &app, shared, spider_url.clone(), keyword.clone(),
+            spider_pool, services::search_pool::SPIDER_CONCURRENCY,
+        ),
+    );
+    let mut parts = cms_parts;
+    parts.extend(spider_parts);
 
     let mut all = Vec::new();
     {
@@ -1903,6 +1955,67 @@ pub fn subtitle_select_cached(
 ) -> Result<services::subtitle::SubtitleDownloadResult, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     services::subtitle::select_cached_subtitle(&candidate, &choice_name, &dir)
+}
+
+// ---------- 随片字幕（对齐上游 subtitle_sidecar.dart）----------
+
+#[tauri::command]
+pub async fn subtitle_sidecar_load(
+    app: tauri::AppHandle,
+    track: services::subtitle_sidecar::SubtitleSidecar,
+) -> Result<services::subtitle::SubtitleDownloadResult, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    services::subtitle_sidecar::load_sidecar(&track, &dir).await
+}
+
+#[tauri::command]
+pub fn subtitle_sidecars_for_local(path: String) -> Vec<services::subtitle_sidecar::SubtitleSidecar> {
+    services::subtitle_sidecar::local_sidecars(std::path::Path::new(&path), None)
+}
+
+#[tauri::command]
+pub async fn subtitle_sidecars_for_alist(url: String) -> Vec<services::subtitle_sidecar::SubtitleSidecar> {
+    services::subtitle_sidecar::alist_sidecars(&url).await
+}
+
+/// WebDAV 同目录随片字幕：沿用该服务器的 Basic 认证，移除服务器后字幕立即失效。
+#[tauri::command]
+pub async fn subtitle_sidecars_for_webdav(
+    store: State<'_, StateStore>,
+    server_url: String,
+    video_path: String,
+) -> Vec<services::subtitle_sidecar::SubtitleSidecar> {
+    let state = store.snapshot();
+    let Some(account) = state.webdavs.iter().find(|w| w.url.trim() == server_url.trim()) else {
+        return Vec::new();
+    };
+    let cfg = services::webdav::WebDavConfig {
+        url: account.url.clone(),
+        username: account.username.clone(),
+        password: account.password.clone(),
+    };
+    let parent = video_path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
+    let Ok(entries) = services::webdav::list(&cfg, Some(&parent)).await else {
+        return Vec::new();
+    };
+    let video_name = video_path.rsplit('/').next().unwrap_or("");
+    let auth = if account.username.is_empty() {
+        String::new()
+    } else {
+        use base64::Engine;
+        format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(
+            format!("{}:{}", account.username, account.password)
+        ))
+    };
+    let expected = (account.url.clone(), account.username.clone());
+    let allowed: std::sync::Arc<dyn Fn() -> bool + Send + Sync> = std::sync::Arc::new(move || {
+        store.snapshot().webdavs.iter().any(|w| {
+            w.url == expected.0 && w.username == expected.1
+        })
+    });
+    services::subtitle_sidecar::webdav_sidecars(
+        &cfg.url, &auth, &video_path, video_name, &entries, Some(allowed),
+    )
 }
 
 // ---------- 直播回看（对齐上游 live/catchup.dart）----------
@@ -2919,8 +3032,40 @@ pub fn local_media_scan(
     store: State<'_, StateStore>,
     limit: Option<usize>,
 ) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
-    let dirs = store.snapshot().local_media_dirs.clone();
-    Ok(services::local_media::scan(dirs, limit.unwrap_or(800).clamp(1, 5000)))
+    let state = store.snapshot();
+    let excluded: std::collections::HashSet<String> = state.local_media_excluded.iter().cloned().collect();
+    Ok(services::local_media::scan_with_excluded(
+        state.local_media_dirs.clone(),
+        limit.unwrap_or(800).clamp(1, 5000),
+        &excluded,
+    ))
+}
+
+/// 加入 / 移出同目录连播列表（对齐 upstream togglePlaylist）。
+#[tauri::command]
+pub fn local_media_toggle_playlist(
+    store: State<'_, StateStore>,
+    path: String,
+) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
+    let state = store.snapshot();
+    let excluded = services::local_media::toggle_excluded(&state.local_media_excluded, &path);
+    store.mutate(|s| s.local_media_excluded = excluded.clone())?;
+    let set: std::collections::HashSet<String> = excluded.into_iter().collect();
+    Ok(services::local_media::scan_with_excluded(
+        state.local_media_dirs.clone(), 800, &set,
+    ))
+}
+
+/// 清空本地媒体库索引与播放列表设置（保留授权目录与磁盘原片，对齐 upstream resetIndex）。
+#[tauri::command]
+pub fn local_media_reset_index(
+    store: State<'_, StateStore>,
+) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
+    store.mutate(|s| s.local_media_excluded.clear())?;
+    let state = store.snapshot();
+    Ok(services::local_media::scan_with_excluded(
+        state.local_media_dirs.clone(), 800, &std::collections::HashSet::new(),
+    ))
 }
 
 // ---------- 局域网同步 / 设备流转（对齐上游 services/lan/*） ----------

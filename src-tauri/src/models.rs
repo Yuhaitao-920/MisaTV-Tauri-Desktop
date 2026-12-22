@@ -47,6 +47,9 @@ pub struct AppState {
     /// 本地视频扫描目录。
     #[serde(default)]
     pub local_media_dirs: Vec<String>,
+    /// 本地媒体库已从同目录连播列表移出的文件（对齐 upstream excludedFromPlaylist）。
+    #[serde(default)]
+    pub local_media_excluded: Vec<String>,
     /// 下载记录（播放器下载的视频 / 边播缓存清单）。
     #[serde(default)]
     pub download_records: Vec<DownloadRecord>,
@@ -1101,6 +1104,7 @@ impl Default for AppState {
             flags: Vec::new(),
             media_servers: Vec::new(),
             local_media_dirs: Vec::new(),
+            local_media_excluded: Vec::new(),
             download_records: Vec::new(),
             sync_settings: SyncSettings::default(),
             history_deleted_versions: std::collections::HashMap::new(),

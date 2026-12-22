@@ -147,10 +147,20 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     const summary = hasSearchFilters(q) ? searchFilterSummary(q) : '';
     if (input) input.value = keyword;
     syncClear();
-    results.innerHTML = `<div class="empty"><span class="home-loading__spinner"></span>搜索中…${summary ? `<div class="sub-hint" style="margin-top:8px">条件：${escapeHtml(summary)}</div>` : ''}</div>`;
+    results.innerHTML = `<div class="empty"><span class="home-loading__spinner"></span>搜索中…${summary ? `<div class="sub-hint" style="margin-top:8px">条件：${escapeHtml(summary)}</div>` : ''}
+      <div style="margin-top:12px"><button class="btn-ghost" data-stop-search title="停止搜索并保留结果">停止搜索并保留结果</button></div></div>`;
+    results.querySelector('[data-stop-search]')?.addEventListener('click', () => {
+      activeSearchRound.stopAndKeepResults();
+      // 对齐上游 search_page.dart：已经上屏的结果原样保留，只停止等待剩余源。
+      if (!results.querySelector('#search-grid')) {
+        results.innerHTML = `<div class="empty empty--guide"><div class="empty__title">已停止搜索</div><div class="empty__msg">已保留当前已返回的结果；可重新搜索或点击重试</div>
+          <div style="margin-top:12px"><button class="btn-primary" data-retry-search>重试</button></div></div>`;
+        results.querySelector('[data-retry-search]')?.addEventListener('click', () => void run(keyword));
+      }
+    });
     try {
       let list = await searchVods(q.keyword);
-      // 对齐上游 search_round.dart：过期搜索（新搜索 / 取消 / 预算到期）直接丢弃，不回填旧 DOM。
+      // 对齐上游 search_round.dart：过期搜索（新搜索 / 停止 / 预算到期）直接丢弃，不回填旧 DOM。
       if (!activeSearchRound.isCurrent(round)) return;
       if (hasSearchFilters(q)) {
         list = list.filter((v) => acceptsSearchResult(q, {

@@ -51,6 +51,21 @@ fn hex(c: u8) -> Option<u8> {
     }
 }
 
+/// 条目的远端路径与文件名（href 逐段 percent-decode，供随片字幕同目录匹配）。
+pub fn entry_path(entry: &WebDavEntry) -> String {
+    let raw = entry.href.trim();
+    let decoded = raw.split('/').map(percent_decode).collect::<Vec<_>>().join("/");
+    if decoded.starts_with('/') { decoded } else { format!("/{decoded}") }
+}
+
+pub fn entry_name(entry: &WebDavEntry) -> String {
+    let name = entry.name.trim();
+    if !name.is_empty() && !name.contains('/') {
+        return percent_decode(name);
+    }
+    entry_path(entry).rsplit('/').next().unwrap_or("").to_string()
+}
+
 /// 归一化远端路径：补前导 `/`、去尾部 `/`（对齐上游 SyncSettings.normalizeRemotePath）。
 pub fn normalize_remote_path(path: &str) -> String {
     let trimmed = path.trim();

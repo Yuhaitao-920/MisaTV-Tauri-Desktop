@@ -10,10 +10,13 @@ import {
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
 import { isDanmakuBlocked } from '../danmaku-rules';
 import {
-  resolveDanmakuStyle, effectiveDanmakuFontSize, danmakuLaneY, danmakuSpeedFor,
+  resolveDanmakuStyle, effectiveDanmakuFontSize, danmakuLaneCount, danmakuLaneY, danmakuSpeedFor,
   type DanmakuStyle,
 } from '../danmaku-style';
 import { parseDanmakuResponse, type DanmakuItem } from '../danmaku-parse';
+import { DanmakuLaneSet, danmakuLookback, shouldResetSchedule } from '../danmaku-schedule';
+import { BufferWatch } from '../buffer-watch';
+import { loadSidecar, sortSidecars, type SubtitleSidecar } from '../subtitle-sidecar';
 import { channelGridColumns, channelGridOffsetFor } from '../channel-grid';
 import {
   createDriveSlowSwitch, recordDriveSample, shouldSwitchToChunk, isDriveCdnUrl,
@@ -79,6 +82,10 @@ export interface PlayerContext {
   onAutoLineSwitch?: (resumeAt: number) => boolean;
   /** 网盘直链持续低速时切换到本机净化代理取流（对齐上游 drive_slow_switch.dart）。 */
   onSlowSwitch?: () => void | Promise<void>;
+  /** 随片字幕（对齐上游 PlayResult.sidecars）：仅本次取链使用，不写历史。 */
+  sidecars?: SubtitleSidecar[];
+  /** 对齐上游 _watchBuffer：Windows 网络点播连续缓冲进度不变时从当前进度重连一次。 */
+  onBufferRetry?: (resumeMs: number, failed: boolean) => void | Promise<void>;
   /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
   resumeAt?: number;
   /** 跨源续播：同标题历史进度比例（0~1），在时长就绪后按近似时间点续播。 */
@@ -360,14 +367,22 @@ export function renderPlayer(ctx: PlayerContext): string {
     </div>`;
 }
 
-/** 弹幕层：对齐上游 danmaku_settings.dart 的字号/区域/速度/透明度与 danmaku_xml.dart 的时间轴。 */
+/**
+ * 弹幕层：对齐上游 danmaku_settings.dart 的字号/区域/速度/透明度、
+ * danmaku_xml.dart 的时间轴与 danmaku_overlay.dart 的惰性窗口排轨。
+ */
 class DanmakuLayer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
-  private items: Array<{ text: string; x: number; y: number; speed: number; color: string; size: number }> = [];
+  private items: Array<{
+    text: string; x: number; y: number; speed: number; color: string;
+    size: number; type: 'scroll' | 'top' | 'bottom'; life: number; bornAt: number;
+    textWidth: number;
+  }> = [];
   private raf = 0;
   private lastFrame = 0;
-  private laneCursor = 0;
+  private lanes: DanmakuLaneSet | null = null;
+  private lastItemTime: number | null = null;
   style: DanmakuStyle;
   blockWords: readonly string[] = [];
 
@@ -378,33 +393,77 @@ class DanmakuLayer {
     this.blockWords = blockWords;
     this.resize();
   }
+  private resetLanes() {
+    const rect = this.canvas.getBoundingClientRect();
+    const count = danmakuLaneCount(this.style, rect.height);
+    this.lanes = new DanmakuLaneSet(count, Math.min(3, count));
+    this.lastItemTime = null;
+  }
   resize() {
     const rect = this.canvas.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.max(1, rect.width * dpr);
     this.canvas.height = Math.max(1, rect.height * dpr);
     if (this.ctx) this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.resetLanes();
+  }
+  /** 对齐上游 _DanmakuSchedule.advance：大跨度跳转或回退时重建轨道，避免永久拥堵。 */
+  syncTimeline(nowSec: number, maxLength = 0) {
+    if (shouldResetSchedule(this.lastItemTime, nowSec)) {
+      this.resetLanes();
+      this.items = [];
+      this.lastItemTime = nowSec;
+    } else {
+      this.lastItemTime = nowSec;
+    }
+    if (maxLength > 0 && this.lanes) {
+      const rect = this.canvas.getBoundingClientRect();
+      const lookback = danmakuLookback(rect.width, effectiveDanmakuFontSize(this.style), maxLength, this.style.speed);
+      if (nowSec - (this.lastItemTime ?? nowSec) > lookback + 30) this.resetLanes();
+    }
   }
   push(text: string, item?: Partial<DanmakuItem>) {
-    if (isDanmakuBlocked(text, this.blockWords)) return;
+    if (isDanmakuBlocked(text, this.blockWords) || !text.trim()) return;
+    const ctx = this.ctx;
+    if (!ctx || !this.lanes) return;
     const rect = this.canvas.getBoundingClientRect();
     const size = item?.size
       ? Math.max(12, item.size * this.style.scale)
       : effectiveDanmakuFontSize(this.style);
-    const lane = this.laneCursor++;
-    const y = danmakuLaneY(this.style, rect.height, lane);
+    const type = item?.type === 'top' ? 'top' : item?.type === 'bottom' ? 'bottom' : 'scroll';
+    // 没有空轨时不创建文本排版对象（对齐上游 _DanmakuLanes.reserve）。
+    const t = typeof item?.time === 'number' && Number.isFinite(item.time)
+      ? item.time + this.style.offsetSec
+      : performance.now() / 1000;
+    if (shouldResetSchedule(this.lastItemTime, t)) this.resetLanes();
+    this.lastItemTime = t;
+    const slot = this.lanes.reserve(0, t, type, rect.width, () => {
+      ctx.font = `600 ${size}px system-ui, sans-serif`;
+      return ctx.measureText(text).width;
+    }, danmakuSpeedFor(this.style, Math.random() * 0.2 - 0.1));
+    if (!slot) return;
+    const laneHeight = effectiveDanmakuFontSize(this.style) * 1.35;
+    const regionHeight = rect.height * this.style.regionRatio;
+    const y = slot.type === 'bottom'
+      ? Math.min(rect.height - laneHeight * 0.8, regionHeight - laneHeight - slot.lane * laneHeight + laneHeight * 0.8)
+      : danmakuLaneY(this.style, rect.height, slot.lane);
+    const x = slot.type === 'scroll' ? rect.width : rect.width * 0.5;
     this.items.push({
       text,
-      x: item?.type === 'top' || item?.type === 'bottom' ? rect.width * 0.5 : rect.width,
+      x,
       y,
-      speed: danmakuSpeedFor(this.style, Math.random() * 0.2 - 0.1),
+      speed: slot.speed,
       color: item?.color || ['#ffffff', '#ffd76e', '#8be0ff', '#ff9ec7', '#a8d99b'][Math.floor(Math.random() * 5)],
       size,
+      type: slot.type,
+      life: slot.life,
+      bornAt: performance.now() / 1000,
+      textWidth: ctx.measureText(text).width,
     });
-    if (this.items.length > 120) this.items.shift();
+    if (this.items.length > 240) this.items.shift();
     if (!this.raf) { this.lastFrame = performance.now(); this.loop(); }
   }
-  clear() { this.items = []; }
+  clear() { this.items = []; this.resetLanes(); }
   private loop = () => {
     const ctx = this.ctx;
     if (!ctx) { this.raf = 0; return; }
@@ -414,15 +473,20 @@ class DanmakuLayer {
     const rect = this.canvas.getBoundingClientRect();
     ctx.clearRect(0, 0, rect.width, rect.height);
     ctx.globalAlpha = this.style.opacity;
+    const nowSec = now / 1000;
     const alive: typeof this.items = [];
     for (const it of this.items) {
-      it.x -= it.speed * dt;
+      if (it.type === 'scroll') it.x -= it.speed * dt;
       ctx.font = `600 ${it.size}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(0,0,0,.45)';
-      ctx.fillText(it.text, it.x + 1, it.y + 1);
-      ctx.fillStyle = it.color;
-      ctx.fillText(it.text, it.x, it.y);
-      if (it.x + it.text.length * it.size * 0.6 > 0) alive.push(it);
+      const drawX = it.type === 'scroll' ? it.x : it.x - it.textWidth / 2;
+      if (nowSec - it.bornAt <= it.life + 0.5
+        && (it.type !== 'scroll' || (it.x + it.textWidth > 0 && it.x < rect.width))) {
+        ctx.fillText(it.text, drawX + 1, it.y + 1);
+        ctx.fillStyle = it.color;
+        ctx.fillText(it.text, drawX, it.y);
+        alive.push(it);
+      }
     }
     this.items = alive;
     if (this.items.length) this.raf = requestAnimationFrame(this.loop);
@@ -617,6 +681,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   const danmakuStyle = resolveDanmakuStyle(s);
   const danmaku = new DanmakuLayer(canvas, danmakuStyle, s.danmakuBlockWords ?? []);
+  // 对齐上游 _watchBuffer：独立于看门狗的连续缓冲重连（仅 Windows 网络点播）。
+  const bufferWatch = new BufferWatch();
 
   const setPlayingIcon = () => {
     const icon = playing ? icons.pause : icons.play;
@@ -1233,6 +1299,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     try { tracks = await mpv.tracks(); } catch { /* 预览态 */ }
     const audio = tracks.filter((t) => t.kind === 'audio');
     const sub = tracks.filter((t) => t.kind === 'sub');
+    const sidecars = sortSidecars(ctx.sidecars ?? []);
     const aspectRow = aspects
       .map((a) => `<button class="setting-chip${a === aspect ? ' is-active' : ''}" data-aspect="${a}">${a}</button>`)
       .join('');
@@ -1245,7 +1312,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       <div class="panel__title">音轨</div>
       ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '音轨'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
       <div class="panel__title">字幕</div>
-      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无内嵌字幕轨，可搜索在线字幕并挂载</div>'}
+      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无内嵌字幕轨，可挂载随片字幕或搜索在线字幕</div>'}
+      ${sidecars.length ? `<div class="panel__title">随片字幕<small>对齐上游 sidecar.dart · 仅本次取链使用</small></div>
+      ${sidecars.map((t, idx) => `<div class="setting-item" data-sidecar="${idx}"><span class="setting-item__label">${esc(t.name)}<small>随片字幕</small></span><span class="setting-item__value">挂载 ›</span></div>`).join('')}` : ''}
       <div class="setting-item" data-online-sub><span class="setting-item__label">在线搜索字幕<small>SubtitleCat / ASSRT / 自定义 API（对齐上游 subtitle_service）</small></span><span class="setting-item__value">${icons.search} 搜索 ›</span></div>
       <div class="panel__title">字幕时间偏移<small>对齐上游 subtitle_shift</small></div>
       <div class="setting-chips">
@@ -1286,6 +1355,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       el.addEventListener('click', () => {
         mpv.selectTrack('sid', Number(el.dataset.sid)).catch(() => {});
         sheet.style.display = 'none'; toast('已切换字幕');
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-sidecar]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const track = sidecars[Number(el.dataset.sidecar)];
+        if (!track) return;
+        sheet.style.display = 'none';
+        void loadSidecar(track).then(async (res) => {
+          await mpv.addSubtitle(res.path, res.name);
+          toast(`已挂载随片字幕：${res.name}`);
+        }).catch((e) => toast(`随片字幕不可用：${String(e || '未知错误')}`));
       }));
     sheet.querySelectorAll<HTMLElement>('[data-subshift]').forEach((el) =>
       el.addEventListener('click', () => {
@@ -1975,6 +2054,44 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         }).catch(() => {});
       }
       if (!progressRow || progressRow.style.display === 'none') return; // 直播不更新进度轴
+      // 对齐上游 player_page.dart::_watchBuffer：Windows 网络点播续播 seek 后可能
+      // 只报一次 buffering，随后连进度回调也停止；连续缓冲超时从当前进度重连一次。
+      if (ctx.onBufferRetry && /^https?:\/\//i.test(ctx.url)) {
+        void mpv.getProperty('cache-buffering-state').then((raw) => {
+          const pct = Number(raw);
+          const buffering = Number.isFinite(pct) && pct >= 0 && pct < 100;
+          const verdict = bufferWatch.observe({
+            nowMs: Date.now(),
+            timePosSec: lastPos,
+            paused: st.paused,
+            buffering,
+            visible: !document.hidden,
+            seeking: Date.now() < seekGuardUntil,
+            live: !!ctx.live || looksLive,
+            ephemeral: false,
+            hasError: false,
+            resolving: false,
+            completed: !!st.eofReached,
+            isVod: true,
+            httpUrl: true,
+          }, {
+            bufferMinSec: s.bufferMinSec,
+            driveSlowActive: slowSwitch.switched,
+            autoSwitching: false,
+            driveSwitchDone: false,
+            refreshing: false,
+          });
+          if (verdict.action === 'retry') {
+            bufferWatch.markRetried();
+            pdiag(`连续缓冲 ${verdict.timeoutSec}s 进度未变，重连 positionMs=${verdict.resumeMs}`);
+            toast('缓冲时间过长，正在从当前进度重新连接');
+            void ctx.onBufferRetry?.(verdict.resumeMs, false);
+          } else if (verdict.action === 'fail') {
+            pdiag(`重连后仍连续缓冲 ${verdict.timeoutSec}s，上报失败 positionMs=${verdict.resumeMs}`);
+            void ctx.onBufferRetry?.(verdict.resumeMs, true);
+          }
+        }).catch(() => {});
+      }
       // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
       if (st.timePos > lastPos + 0.05) {
         lastPos = st.timePos;

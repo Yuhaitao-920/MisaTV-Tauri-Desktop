@@ -322,6 +322,9 @@ pub async fn sign_in(
 pub struct ResolvedPlayback {
     pub url: String,
     pub headers: std::collections::HashMap<String, String>,
+    /// 媒体服务器外挂字幕流（对齐上游 MediaStreams 的 SubtitleSidecar）。
+    #[serde(default)]
+    pub sidecars: Vec<super::subtitle_sidecar_rules::SubtitleSidecar>,
 }
 
 /// 按集解析真实播放源（对齐上游 resolveEpisode）：先请求 PlaybackInfo，
@@ -418,8 +421,11 @@ pub async fn resolve_episode(server: &MediaServer, entry_url: &str) -> Result<Re
         .append_pair("PlaySessionId", &session);
     let auth = authorization(server, &random_device_id())?;
     let mut headers = std::collections::HashMap::new();
-    headers.insert("Authorization".to_string(), auth);
-    Ok(ResolvedPlayback { url: stream.to_string(), headers })
+    headers.insert("Authorization".to_string(), auth.clone());
+    let sidecars = super::subtitle_sidecar_rules::media_server_sidecars(
+        &base(server), &item_id, source, &auth,
+    );
+    Ok(ResolvedPlayback { url: stream.to_string(), headers, sidecars })
 }
 
 #[cfg(test)]

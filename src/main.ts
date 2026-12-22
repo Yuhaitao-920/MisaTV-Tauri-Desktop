@@ -145,6 +145,8 @@ import {
   wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
 } from './pages/immersive';
 import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
+import { isDragHeaderTarget } from './drag-header';
+import { sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
 import { ctrlDigitTabIndex, isFindShortcut, isPlainEscape } from './shortcuts';
 import { episodeSignature, matchEpisodeIndex, nextLineCandidates } from './line-match';
 import { resolveLoginProvider } from './drive-provider';
@@ -229,6 +231,8 @@ let currentPlayHeaders: Record<string, string> = {};
 let currentQualities: EpisodeQualities | null = null;
 /** 当前选中的清晰度标签（供播放器高亮）。 */
 let currentQualityLabel = '';
+/** 本次取链的随片字幕（蜘蛛 subs / 媒体服务器外挂流 / 同目录字幕），不写历史。 */
+let currentSidecars: SubtitleSidecar[] = [];
 /** 切换清晰度重进播放器时保留的清晰度组（skipResolve 时消费一次）。 */
 let pendingQualities: EpisodeQualities | null = null;
 /** 已知直播频道索引（含 #EXTINF 的 UA/Referer），按 url 取回放统计时补 header。
@@ -407,26 +411,10 @@ function bindTitleBar() {
  * 二级、三级、四级页面虽然还留着 titlebar，但用户实际抓的是页面自己的标题区。
  * 用事件委托覆盖所有动态重绘的页面，并显式排除按钮/输入框，避免抢走点击。
  */
-const DRAG_HEADER_SELECTOR = [
-  // 透明窗口下 titlebar 的 data-tauri-drag-region 原生拖拽不稳定，
-  // 改用与页面头部一致的 JS 委托（pointerdown → windowStartDrag），避免双拖拽冲突故移除原生属性
-  '.titlebar', '.home-header', '.search-head', '.live-head', '.lib-head',
-  '.feat-head', '.set-head', '.detail-topbar', '.player-top', '.sub-head',
-  '.immersive-top', '.immersive-header', '.im-topbar', '.panel__head',
-].join(',');
-const NO_DRAG_SELECTOR = [
-  'button', 'a', 'input', 'select', 'textarea', '[role="button"]',
-  '[data-action]', '[data-feature]', '[data-set-page]', '[data-section-toggle]',
-  '[data-win]', '[data-close]', '[data-player-back]', '[data-sub-back]',
-  '.switch', '.search-bar', '.icon-btn', '.btn-primary', '.btn-ghost',
-].join(',');
-
 function bindDragHandles() {
   document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || e.pointerType === 'touch') return;
-    const target = e.target as HTMLElement | null;
-    if (!target || !target.closest(DRAG_HEADER_SELECTOR)) return;
-    if (target.closest(NO_DRAG_SELECTOR)) return;
+    if (!isDragHeaderTarget(e.target as HTMLElement | null)) return;
     e.preventDefault();
     void windowStartDrag().catch(() => {});
   }, true);
@@ -2271,8 +2259,8 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       bindMediaLibrary(host, {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
-        onPlay: (url, title, headers) => { void enterPlayer(title, url, true, headers); },
-        onPlayLocal: (path, title) => { void enterLocalPlayer(path, title); },
+        onPlay: (url, title, headers, sidecars) => { void enterPlayer(title, url, true, headers, sidecars); },
+        onPlayLocal: (path, title, siblings, sidecars) => { void enterLocalPlayer(path, title, siblings, sidecars); },
       });
       break;
     case 'downloads':
@@ -3150,7 +3138,7 @@ function openFeatureFromSettings(feature: string) {
       // 字号倍率改后立即作用于沉浸界面（对齐上游 TextScaler 实时生效）。
       if (key === 'immersiveFontScale') applyUiSettings();
     },
-    onOpenUrl: (url, title) => openPlayer(title, url),
+    onOpenUrl: (url, title, sidecars) => openPlayer(title, url, sidecars),
     getNowPlaying: nowPlayingForParty,
     onSyncplayRemote: applySyncplayRemote,
   });
@@ -3272,6 +3260,25 @@ async function renderTab() {
         });
       });
     };
+    // 对齐上游 player_page.dart::_watchBuffer：连续缓冲进度不变时从当前进度重连，
+    // 重连失败再交给自动换线；历史快开只有最终地址时沿用 currentPlayUrl。
+    const onBufferRetry = (resumeMs: number, failed: boolean) => {
+      const src = currentPlaySourceUrl || currentPlayUrl;
+      if (!src) return;
+      const old = host.querySelector<HTMLElement>('#page-player') as
+        | (HTMLElement & { _cleanup?: () => void }) | null;
+      old?._cleanup?.();
+      void mpv.getProperty('time-pos').catch(() => '').then((v) => {
+        pendingResumeAt = resumeMs > 0 ? resumeMs / 1000 : Math.max(0, Number(v) || 0);
+        void mpv.destroy().catch(() => {});
+        if (failed) {
+          showToast('重新连接后仍未收到播放数据，请重试或切换线路');
+          if (store.state?.settings?.autoLineSwitch) switchToNextLine(pendingResumeAt);
+          return;
+        }
+        void doEnterPlayer(currentTitle, src, false, currentPlayHeaders, false, currentSidecars);
+      });
+    };
     const workKey = currentVod?.id || currentTitle;
     const playerCtx = {
       title: currentTitle,
@@ -3348,6 +3355,8 @@ async function renderTab() {
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
       onSlowSwitch,
+      onBufferRetry,
+      sidecars: currentSidecars,
       onAutoLineSwitch: (resumeAt: number) => switchToNextLine(resumeAt),
       onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
         const bm = {
@@ -3645,7 +3654,7 @@ async function renderTab() {
       host.innerHTML = imShell(renderFeatures({ settings: store.state?.settings }), 'feature');
       bindFeatures(host, {
         settings: store.state?.settings,
-        onOpenUrl: (url, title) => openPlayer(title, url),
+        onOpenUrl: (url, title, sidecars) => openPlayer(title, url, sidecars),
         onSetting: async (key, value) => {
           if (key === 'flowReceiveEnabled') {
             await lanSetReceiveEnabled(Boolean(value));
@@ -4122,7 +4131,12 @@ const enteringPlayer = new Set<string>();
 let flowOrigin: { baseUrl: string; progress: LanFlowProgress } | null = null;
 
 /** 本地视频直接进播放器：不走蜘蛛解析（对齐上游 LocalMediaService 播放本地文件）。 */
-async function enterLocalPlayer(path: string, title: string) {
+async function enterLocalPlayer(
+  path: string,
+  title: string,
+  siblings?: Array<{ name: string; url: string }>,
+  sidecars?: string[],
+) {
   if (!path.trim()) return;
   const settings = store.state?.settings ?? ({} as AppSettings);
   if (settings.player && settings.player !== 'libmpv') {
@@ -4142,21 +4156,32 @@ async function enterLocalPlayer(path: string, title: string) {
   currentLive = null;
   currentTitle = title || path.split(/[\\/]/).pop() || '本地视频';
   currentVod = null;
-  currentEpisodes = [];
+  currentEpisodes = siblings?.length ? siblings : [];
   currentPlayUrl = path;
   currentPlaySourceUrl = path;
   currentPlayHeaders = {};
+  // 同目录随片字幕（对齐 upstream localSidecars）：只本次播放使用，不写历史。
+  currentSidecars = (sidecars ?? []).map((name) => {
+    const folder = path.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+    return { name, url: `file:///${folder}/${name}` };
+  });
   pendingResumeAt = 0;
   if (overlay !== 'player') pushHistory();
   overlay = 'player';
   await renderTab();
 }
 
-async function enterPlayer(title: string, url: string, allowLogin = true, extraHeaders?: Record<string, string>) {
+async function enterPlayer(
+  title: string,
+  url: string,
+  allowLogin = true,
+  extraHeaders?: Record<string, string>,
+  extraSidecars?: SubtitleSidecar[],
+) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
   try {
-    await doEnterPlayer(title, url, allowLogin, extraHeaders);
+    await doEnterPlayer(title, url, allowLogin, extraHeaders, false, extraSidecars);
   } finally {
     enteringPlayer.delete(url);
   }
@@ -4195,8 +4220,11 @@ async function doEnterPlayer(
   extraHeaders?: Record<string, string>,
   /** 已是蜘蛛解析出的直链（如切换清晰度）：跳过再次 resolve_play，直接用该地址。 */
   skipResolve = false,
+  /** 外部解析结果附带的随片字幕（媒体服务器 / WebDAV / 本地同目录）。 */
+  extraSidecars?: SubtitleSidecar[],
 ) {
   currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
+  currentSidecars = sortSidecars(extraSidecars ?? []);
   currentTitle = title;
   currentPlaySourceUrl = url;
   // 不要把选集里的原始 ID（例如夸克分享 token）当成播放地址。
@@ -4287,6 +4315,9 @@ async function doEnterPlayer(
   currentPlayUrl = play.url;
   // 外部传入的请求头（如媒体服务器 resolveEpisode 的 Authorization）优先保留。
   currentPlayHeaders = { ...play.headers, ...(extraHeaders ?? {}) };
+  if (play.sidecars?.length) {
+    currentSidecars = sortSidecars([...currentSidecars, ...play.sidecars]);
+  }
 
   const vip = !!store.state?.flags?.some((f) => f === flag);
   if (!skipResolve && play.url && (play.parse !== 0 || vip)) {
@@ -4544,8 +4575,8 @@ function showLiveChannelPicker(title: string, channels: Array<{ name: string; ur
   );
 }
 
-function openPlayer(title: string, url = '') {
-  void enterPlayer(title, url);
+function openPlayer(title: string, url = '', sidecars?: SubtitleSidecar[]) {
+  void enterPlayer(title, url, true, undefined, sidecars);
 }
 
 function playEpisode(index: number) {

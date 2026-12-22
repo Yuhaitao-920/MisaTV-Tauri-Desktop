@@ -22,7 +22,7 @@ import {
   type SyncRoom,
   tvAssistStart, tvAssistStop, tvAssistRefresh, tvAssistState, tvAssistPending,
   tvAssistApprove, tvAssistReject, type TvAssistState, type TvAssistPairRequest,
-  localMediaScan, lanAddresses, lanSync, lanStartServer, lanStopServer, lanStatus,
+  localMediaScan, localMediaTogglePlaylist, localMediaResetIndex, lanAddresses, lanSync, lanStartServer, lanStopServer, lanStatus,
   type LocalMediaFile, type LanDevice,
 } from '../api';
 import { escapeHtml } from './home';
@@ -225,7 +225,7 @@ function renderLocalMedia(state: AppState | null): string {
   const dirs = state?.localMediaDirs ?? [];
   return `
     <div class="sub-pad">
-      <p class="sub-hint">扫描本机文件夹里的视频，用内置播放器或外部播放器打开。文件不会被移动或转码。</p>
+      <p class="sub-hint">同一文件夹内的视频按文件名顺序连播，可单独移出或重新加入播放列表；随片字幕自动随集匹配。文件不会被移动或转码。</p>
       ${dirs.length
         ? `<div class="sub-list">${dirs.map((d) => `
             <div class="sub-list-row">
@@ -237,6 +237,7 @@ function renderLocalMedia(state: AppState | null): string {
       <div class="sub-actions" style="margin-top:12px">
         <button class="btn-primary" data-local-add>${icons.plus} 添加文件夹</button>
         <button class="btn-ghost" data-local-scan ${dirs.length ? '' : 'disabled'}>${icons.refresh} 扫描视频</button>
+        <button class="btn-ghost" data-local-reset ${dirs.length ? '' : 'disabled'}>清空索引与播放列表</button>
       </div>
       <div id="local-files" class="sub-hint" style="margin-top:12px">添加文件夹后点「扫描视频」列出可播放文件。</div>
     </div>`;
@@ -244,7 +245,7 @@ function renderLocalMedia(state: AppState | null): string {
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>) => void; onPlayLocal?: (path: string, title: string) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[]) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -388,7 +389,7 @@ export function bindMediaLibrary(
     }),
   );
 
-  // 真扫描：对齐上游 LocalMediaService.scan（递归 + 扩展名过滤 + 800 个上限）。
+  // 真扫描：对齐上游 LocalMediaService.scan + MediaLibraryController.folders/playlistFor。
   const paintLocalFiles = (files: LocalMediaFile[]) => {
     const box = root.querySelector<HTMLElement>('#local-files');
     if (!box) return;
@@ -396,22 +397,39 @@ export function bindMediaLibrary(
       box.innerHTML = '<div class="sub-empty">没有扫描到视频。支持 mp4 / mkv / avi / ts / rmvb 等常见格式。</div>';
       return;
     }
-    box.innerHTML = `<div class="sub-hint">扫描到 ${files.length} 个视频（按修改时间排序）：</div>
-      <div class="sub-list">${files.map((f) => `
-        <button class="sub-list-row" data-local-play="${escapeHtml(f.path)}">
-          <span class="sub-list-row__icon">${icons.play}</span>
-          <span class="sub-list-row__body">
-            <span class="sub-list-row__title">${escapeHtml(f.name)}</span>
-            <span class="sub-list-row__sub">${escapeHtml(f.subtitle)} · ${(f.size / 1024 / 1024).toFixed(1)} MB</span>
-          </span>
-          <span class="sub-list-row__trail">${icons.chevron}</span>
-        </button>`).join('')}</div>`;
+    const folderOf = (p: string) => p.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
+    const groups = new Map<string, LocalMediaFile[]>();
+    for (const f of files) {
+      const key = folderOf(f.path);
+      groups.set(key, [...(groups.get(key) ?? []), f]);
+    }
+    box.innerHTML = `<div class="sub-hint">扫描到 ${files.length} 个视频 · ${groups.size} 个文件夹（同目录按文件名自然排序连播）：</div>
+      ${Array.from(groups.entries()).map(([dir, list], gi) => `
+        <div class="panel__title" style="margin-top:10px">${escapeHtml(list[0]?.folder || dir)}<small>${list.length} 个文件</small></div>
+        <div class="sub-list">${list.map((f) => `
+          <div class="sub-list-row" data-local-row="${escapeHtml(f.path)}">
+            <button class="sub-list-row__body" data-local-play="${escapeHtml(f.path)}" style="text-align:left;background:none;border:none;cursor:pointer;color:inherit;flex:1">
+              <span class="sub-list-row__title">${escapeHtml(f.name)}${f.excluded ? ' · 单独播放' : ''}</span>
+              <span class="sub-list-row__sub">${(f.size / 1024 / 1024).toFixed(1)} MB${(f.sidecars?.length ?? 0) ? ` · ${f.sidecars!.length} 条随片字幕` : ''}</span>
+            </button>
+            <button class="sub-list-row__trail" data-local-toggle="${escapeHtml(f.path)}" title="${f.excluded ? '加入播放列表' : '从播放列表移除'}">${f.excluded ? icons.plus : icons.back}</button>
+          </div>`).join('')}</div>`).join('')}`;
     box.querySelectorAll<HTMLElement>('[data-local-play]').forEach((row) =>
       row.addEventListener('click', () => {
         const path = row.dataset.localPlay ?? '';
-        const name = path.split(/[\\/]/).pop() || path;
-        if (handlers.onPlayLocal) handlers.onPlayLocal(path, name);
+        const file = files.find((f) => f.path === path);
+        if (!file) return;
+        const siblings = (groups.get(folderOf(path)) ?? [])
+          .filter((f) => !f.excluded)
+          .map((f) => ({ name: f.name, url: f.path }));
+        if (handlers.onPlayLocal) handlers.onPlayLocal(path, file.name, siblings, file.sidecars ?? []);
         else if (path) openExternal(path).catch(() => showToastDialog('无法打开该文件'));
+      }),
+    );
+    box.querySelectorAll<HTMLElement>('[data-local-toggle]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        try { paintLocalFiles(await localMediaTogglePlaylist(btn.dataset.localToggle ?? '')); }
+        catch (e) { showToastDialog(`更新播放列表失败：${String(e)}`); }
       }),
     );
   };
@@ -427,6 +445,10 @@ export function bindMediaLibrary(
     } finally {
       if (btn) btn.disabled = false;
     }
+  });
+  root.querySelector('[data-local-reset]')?.addEventListener('click', async () => {
+    try { paintLocalFiles(await localMediaResetIndex()); }
+    catch (e) { showToastDialog(`清空索引失败：${String(e)}`); }
   });
   // 进入本地页时自动扫描一次，避免用户还要多点一次。
   if (store.state?.localMediaDirs?.length) {
@@ -448,21 +470,26 @@ function openMediaBrowser(
   body: HTMLElement,
   server: MediaServer,
   libs: MediaLibrary[],
-  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>) => void },
+  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[]) => void },
 ) {
   let libraryId = libs[0]?.id ?? '';
   let search = '';
 
   // 对齐上游 resolveEpisode：点播时先请求 PlaybackInfo 拿直链 + Authorization 头，
-  // 失败则回退旧的 streamUrl（原画直通）。
+  // 外挂字幕流随片挂载；失败则回退旧的 streamUrl（原画直通）。
   async function playItem(id: string, name: string) {
     let url = await mediaStreamUrl(server, id);
     let headers: Record<string, string> | undefined;
+    let sidecars: import('../api').SubtitleSidecar[] | undefined;
     try {
       const resolved = await mediaResolveEpisode(server, url);
-      if (resolved?.url) { url = resolved.url; headers = resolved.headers; }
+      if (resolved?.url) {
+        url = resolved.url;
+        headers = resolved.headers;
+        sidecars = resolved.sidecars;
+      }
     } catch { /* 回退 streamUrl */ }
-    handlers.onPlay(url, name, headers);
+    handlers.onPlay(url, name, headers, sidecars);
   }
 
   async function showItems(parentId: string, term = '') {

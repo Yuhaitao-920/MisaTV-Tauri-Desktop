@@ -1,9 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { parseQualityChoices, variantName } from './quality-rules';
 import { classifyWebMedia, type WebMediaKind } from './web-media';
+import { parseSidecars, sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
 
 // 供外部（播放器清晰度切换）复用；types 层只导出类型，避免运行期循环依赖。
 export type { EpisodeQualities } from './quality-rules';
+export type { SubtitleSidecar } from './subtitle-sidecar';
 export { variantName };
 
 export interface SiteConfig {
@@ -769,6 +771,8 @@ export interface PlayResult {
   qualityLabel?: string;
   /** 网页嗅探确认的媒体类型（无后缀 HLS/DASH/视频也可识别），对齐上游 webMediaKind。 */
   webMediaKind?: 'video' | 'hls' | 'dash';
+  /** 随片字幕（蜘蛛 subs / 媒体服务器外挂流 / 同目录字幕），只在本次取链使用。 */
+  sidecars?: SubtitleSidecar[];
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -896,6 +900,7 @@ export function playResult(options: Partial<PlayResult> & Pick<PlayResult, 'url'
     message: '',
     externalLink: '',
     playable: isPlayableMediaUrl(options.url),
+    sidecars: [],
     ...options,
   };
 }
@@ -964,6 +969,7 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
         message: choices.first.message || message,
         qualityLabel: choices.first.qualityLabel,
         alternatives: choices.alternatives,
+        sidecars: sortSidecars(parseSidecars(map)),
       });
     }
   }
@@ -980,7 +986,7 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
   const rawKind = map['webMediaKind'] ?? map['web_media_kind'];
   const webMediaKind: WebMediaKind | undefined =
     rawKind === 'video' || rawKind === 'hls' || rawKind === 'dash' ? rawKind : undefined;
-  const common = { parse, flag, headers, message, webMediaKind };
+  const common = { parse, flag, headers, message, webMediaKind, sidecars: sortSidecars(parseSidecars(map)) };
 
   if (/^magnet:/i.test(parts.url) || /^ed2k:\/\//i.test(parts.url)) {
     return playResult({ ...common, url: '', externalLink: parts.url, message: message || '磁力/电驴链接，请使用系统播放器或 BT 引擎' });
@@ -2271,6 +2277,7 @@ export async function mediaSignIn(server: MediaServer, username: string, passwor
 export interface ResolvedPlayback {
   url: string;
   headers: Record<string, string>;
+  sidecars?: SubtitleSidecar[];
 }
 /** 按集解析真实播放源（对齐上游 resolveEpisode）：PlaybackInfo → 直链 + Authorization 头。 */
 export async function mediaResolveEpisode(server: MediaServer, entryUrl: string): Promise<ResolvedPlayback> {
@@ -2490,6 +2497,9 @@ export function decodePartyMedia(name: string): [string, string, string] | null 
 
 export interface LocalMediaFile {
   path: string; name: string; size: number; modifiedMs: number; subtitle: string;
+  folder?: string;
+  sidecars?: string[];
+  excluded?: boolean;
 }
 
 export interface LanDevice {
@@ -2531,6 +2541,14 @@ export interface XunleiLoginStep {
 
 export async function localMediaScan(limit = 800): Promise<LocalMediaFile[]> {
   return invoke<LocalMediaFile[]>('local_media_scan', { limit });
+}
+
+export async function localMediaTogglePlaylist(path: string): Promise<LocalMediaFile[]> {
+  return invoke<LocalMediaFile[]>('local_media_toggle_playlist', { path });
+}
+
+export async function localMediaResetIndex(): Promise<LocalMediaFile[]> {
+  return invoke<LocalMediaFile[]>('local_media_reset_index');
 }
 
 export async function lanStartServer(): Promise<number> { return invoke<number>('lan_start_server'); }

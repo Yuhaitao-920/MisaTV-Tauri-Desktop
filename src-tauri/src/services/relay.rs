@@ -81,6 +81,7 @@ pub fn start() {
             let hls_hint = params.get("hls").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
             let no_ad = params.get("noad").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
 
+            let client_range = headers.get("range").and_then(|v| super::relay_resume::parse_client_range(v));
             let mut builder = client.get(&target);
             if let Some(ua) = ua {
                 builder = builder.header("User-Agent", ua);
@@ -92,6 +93,9 @@ pub fn start() {
             }
             if let Some(cookie) = cookie {
                 builder = builder.header("Cookie", cookie);
+            }
+            if let Some(range) = headers.get("range") {
+                builder = builder.header("Range", range.as_str());
             }
 
             let response = match builder.send() {
@@ -105,14 +109,19 @@ pub fn start() {
                 }
             };
 
-            let status = response.status().as_u16();
-            let content_type = response
-                .headers()
-                .get(reqwest::header::CONTENT_TYPE)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_string();
-            let body = response.bytes().unwrap_or_default().to_vec();
+            let mut status = response.status().as_u16();
+            let hdr = |key: reqwest::header::HeaderName| -> Option<String> {
+                response.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string)
+            };
+            let content_type = hdr(reqwest::header::CONTENT_TYPE)
+                .unwrap_or_else(|| "application/octet-stream".to_string());
+            let declared_len = hdr(reqwest::header::CONTENT_LENGTH).and_then(|v| v.parse::<u64>().ok());
+            let content_range = hdr(reqwest::header::CONTENT_RANGE);
+            let content_encoding = hdr(reqwest::header::CONTENT_ENCODING);
+            let etag = hdr(reqwest::header::ETAG);
+            let last_modified = hdr(reqwest::header::LAST_MODIFIED);
+            let final_url = response.url().as_str().to_string();
+            let mut body = response.bytes().unwrap_or_default().to_vec();
 
             // m3u8 改写：把相对分片/密钥地址改成走本中继，保证鉴权头不丢。
             let looks_m3u8 = hls_hint
@@ -120,6 +129,88 @@ pub fn start() {
                 || target.to_ascii_lowercase().ends_with(".m3u8")
                 || String::from_utf8_lossy(&body[..body.len().min(64)]).starts_with("#EXTM3U");
             let is_m3u8 = looks_m3u8;
+
+            // 对齐上游 local_relay_io.dart::_resumePlayBody：
+            // 上游发出 Content-Length 却提前断开时，仅补一次精确缺失区间；
+            // 补取响应验证失败则整段判失败，不把错误页或不匹配字节拼给播放器。
+            let mut resumed_range: Option<String> = None;
+            if !is_m3u8 && (status == 200 || status == 206) {
+                if let Some(plan) = super::relay_resume::plan_resume(
+                    status,
+                    declared_len,
+                    content_range.as_deref(),
+                    content_encoding.as_deref(),
+                    &content_type,
+                    etag.as_deref(),
+                    last_modified.as_deref(),
+                    &target,
+                    &final_url,
+                    body.len(),
+                    super::relay_access::is_browser_request(origin, sec_fetch_site, sec_fetch_mode),
+                ) {
+                    let mut retry = client.get(&final_url)
+                        .header("Range", plan.range.as_str());
+                    if !plan.if_range.is_empty() {
+                        retry = retry.header("If-Range", plan.if_range.as_str());
+                    }
+                    if let Some(ua) = &ua {
+                        retry = retry.header("User-Agent", ua.as_str());
+                    } else {
+                        retry = retry.header("User-Agent", "Mozilla/5.0 (Linux; Android 13)");
+                    }
+                    if let Some(referer) = &referer { retry = retry.header("Referer", referer.as_str()); }
+                    if let Some(cookie) = &cookie { retry = retry.header("Cookie", cookie.as_str()); }
+                    match retry.send() {
+                        Ok(r2) => {
+                            let r2_status = r2.status().as_u16();
+                            let r2_len = r2.headers().get(reqwest::header::CONTENT_LENGTH)
+                                .and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+                            let r2_range = r2.headers().get(reqwest::header::CONTENT_RANGE)
+                                .and_then(|v| v.to_str().ok()).map(str::to_string);
+                            let r2_enc = r2.headers().get(reqwest::header::CONTENT_ENCODING)
+                                .and_then(|v| v.to_str().ok()).map(str::to_string);
+                            let r2_type = r2.headers().get(reqwest::header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok()).unwrap_or("application/octet-stream").to_string();
+                            let r2_etag = r2.headers().get(reqwest::header::ETAG)
+                                .and_then(|v| v.to_str().ok()).map(str::to_string);
+                            let r2_mod = r2.headers().get(reqwest::header::LAST_MODIFIED)
+                                .and_then(|v| v.to_str().ok()).map(str::to_string);
+                            let chunk = r2.bytes().unwrap_or_default().to_vec();
+                            match super::relay_resume::validate_resume(
+                                &plan, r2_status, r2_range.as_deref(), r2_len,
+                                r2_enc.as_deref(), &r2_type, r2_etag.as_deref(), r2_mod.as_deref(), &chunk,
+                            ) {
+                                Ok(()) => {
+                                    body.extend_from_slice(&chunk);
+                                    resumed_range = Some(format!("bytes {}-{}/{}", plan.start, plan.last, plan.total));
+                                    log::info!("[relay] /play 补取剩余区间 {}", plan.range);
+                                }
+                                Err(e) => {
+                                    log::warn!("[relay] /play 上游提前中断且补取校验失败: {e}");
+                                    let _ = request.respond(
+                                        Response::from_string("upstream truncated")
+                                            .with_status_code(StatusCode(502)),
+                                    );
+                                    continue;
+                                }
+                            }
+                        }
+                        Err(_) => {
+                            log::warn!("[relay] /play 上游提前中断且补取失败");
+                            let _ = request.respond(
+                                Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
+                            );
+                            continue;
+                        }
+                    }
+                } else if declared_len.is_some() && body.len() < declared_len.unwrap_or(0) as usize {
+                    log::warn!("[relay] /play 上游提前中断 received={} expected={:?}", body.len(), declared_len);
+                    let _ = request.respond(
+                        Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
+                    );
+                    continue;
+                }
+            }
             let final_body = if rewrite_m3u8 && is_m3u8 {
                 rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params)
                     .into_bytes()
@@ -132,9 +223,19 @@ pub fn start() {
             // 对齐上游 play_speed_meter.dart：中继是播放数据唯一必经之路，按实际转发字节计量。
             super::play_speed_meter::global_add(final_body.len() as u64);
 
+            if resumed_range.is_some() && status == 200 && client_range.is_some() {
+                status = 206;
+            }
             let mut out = Response::from_data(final_body).with_status_code(StatusCode(status));
             if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
                 out.add_header(header);
+            }
+            if let Some(range) = resumed_range {
+                if status == 206 {
+                    if let Ok(header) = Header::from_bytes(&b"Content-Range"[..], range.as_bytes()) {
+                        out.add_header(header);
+                    }
+                }
             }
             // 收紧 CORS：仅回写同源或已通过令牌校验的 Origin（对齐 relay_origin.dart）。
             let allow_origin = origin

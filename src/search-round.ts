@@ -25,12 +25,14 @@ export class SearchRound {
   private current = 0;
   private startedAt = 0;
   private cancelled = false;
+  private stopped = false;
 
   /** 开启新一轮搜索并作废旧轮次，返回本次轮次号。 */
   begin(now = Date.now()): number {
     this.current += 1;
     this.startedAt = now;
     this.cancelled = false;
+    this.stopped = false;
     return this.current;
   }
 
@@ -38,11 +40,32 @@ export class SearchRound {
   cancel(): void {
     this.current += 1;
     this.cancelled = true;
+    this.stopped = false;
     this.startedAt = 0;
   }
 
+  /** 对齐上游 search_page.dart「停止搜索并保留结果」：作废回写但不清空已上屏结果。 */
+  stopAndKeepResults(): void {
+    if (this.current <= 0) return;
+    this.current += 1;
+    this.stopped = true;
+    this.cancelled = false;
+    this.startedAt = 0;
+  }
+
+  /** 对齐上游 `cancelActiveRound(generation)`：仅当轮次仍是当前代际时取消。 */
+  cancelIfCurrent(round: number): boolean {
+    if (round !== this.current || round <= 0) return false;
+    this.cancel();
+    return true;
+  }
+
   get active(): boolean {
-    return !this.cancelled && this.current > 0;
+    return !this.cancelled && !this.stopped && this.current > 0;
+  }
+
+  get wasStopped(): boolean {
+    return this.stopped;
   }
 
   get token(): number {
@@ -50,7 +73,7 @@ export class SearchRound {
   }
 
   isCurrent(round: number, now = Date.now(), budgetMs = DEFAULT_SEARCH_BUDGET_MS): boolean {
-    if (this.cancelled || round !== this.current || round <= 0) return false;
+    if (this.cancelled || this.stopped || round !== this.current || round <= 0) return false;
     if (budgetMs > 0 && this.current > 0 && now - this.startedAt > budgetMs) return false;
     return true;
   }

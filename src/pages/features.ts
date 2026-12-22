@@ -17,12 +17,13 @@ import {
   DEFAULT_FILTER_KEYWORDS, FILTER_PASSWORD_MIN_LENGTH, normalizeFilterKeywords,
   hashFilterPassword, verifyFilterPassword,
 } from '../content-filter';
+import { sidecarMatches, sortSidecars } from '../subtitle-sidecar';
 
 export interface FeatureHandlers {
   onSettings?: (key: keyof AppSettings, value: boolean) => void;
   onSetting?: (key: keyof AppSettings, value: boolean | string | number) => void;
   settings?: AppSettings;
-  onOpenUrl?: (url: string, title: string) => void;
+  onOpenUrl?: (url: string, title: string, sidecars?: import('../subtitle-sidecar').SubtitleSidecar[]) => void;
   /** 老板键注册成功后回传归一化值，由调用方同步进持久化设置。 */
   onBossKey?: (value: string) => void;
   /** 内容过滤屏蔽词 / 密码摘要一次性落盘（对齐上游 contentFilter 保存）。 */
@@ -714,7 +715,12 @@ function webdavDialog(handlers: FeatureHandlers) {
             input.value = decodeURIComponent(row.dataset.href!).split('/').filter(Boolean).slice(-2).join('/');
             el.querySelector('[data-go]')?.dispatchEvent(new Event('click'));
           } else if (handlers.onOpenUrl) {
-            handlers.onOpenUrl(row.dataset.href!, row.dataset.name!);
+            // 对齐上游 DavService.subtitlesFor：同目录同名字幕随片挂载。
+            const name = row.dataset.name!;
+            const subs = sortSidecars(entries
+              .filter((e) => !e.isDir && sidecarMatches(name, e.name))
+              .map((e) => ({ name: e.name, url: new URL(e.href, url).toString() })));
+            handlers.onOpenUrl(row.dataset.href!, name, subs);
             el.remove();
           }
         });
