@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.84';
+export const APP_VERSION = 'v2.85';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -264,7 +264,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
     const subBody = subs.length
       ? subs.map((sub) => `
           <div class="sub-card">
-            <span class="sub-card__dot">${icons.dns}</span>
+            <span class="sub-card__dot">${icons.radioChecked}</span>
             <span class="sub-card__text">
               <span class="sub-card__title">${esc(sub.name)}</span>
               <span class="sub-card__hint">${sub.siteCount} 站点 · ${sub.liveCount} 直播 · ${sub.usableCount} 可用</span>
@@ -305,8 +305,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       </div>`).join('');
 
     content = `
-      ${section('订阅配置', 'library', `${subs.length || siteCount ? subs.length || 1 : 0} 个`, `
-        <div class="sub-actions">
+      ${section('订阅配置', 'playlistCheck', `${subs.length || siteCount ? subs.length || 1 : 0} 个`, `
+        <div class="sub-actions sub-actions--upstream">
           <button class="sub-action" data-action="site-favorites">${icons.favorite} 站点收藏夹</button>
           <button class="sub-action" data-action="import-json">${icons.file ?? icons.folder} 本地 JSON</button>
           <button class="sub-action" data-action="import-py">${icons.code ?? icons.details} 本地 PY（可多选）</button>

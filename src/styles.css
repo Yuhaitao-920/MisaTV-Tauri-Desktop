@@ -12,6 +12,7 @@
   --text-faint: rgba(238, 243, 234, 0.42);
   --accent: #8fbf8f;
   --accent-soft: rgba(143, 191, 143, 0.17);
+  --accent-tile: rgba(143, 191, 143, 0.12);
   --accent-strong: rgba(143, 191, 143, 0.28);
   --danger: #e06c75;
 
@@ -44,6 +45,7 @@
   --text-faint: rgba(26, 33, 24, 0.46);
   --accent: #6b9b6b;
   --accent-soft: rgba(107, 155, 107, 0.16);
+  --accent-tile: rgba(107, 155, 107, 0.10);
   --accent-strong: rgba(107, 155, 107, 0.26);
   --nav-bg: rgba(255, 255, 255, 0.9);
 }
@@ -1447,31 +1449,39 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .btn-ghost--sm svg { width: 14px; height: 14px; }
 
 /* 订阅卡片 */
-/* 对齐上游 settings_page.dart 的 Column(start) + Wrap(spacing:4)：入口栏从左起、紧凑换行 */
+/* 对齐上游 settings_page.dart 的 Column(start) + Wrap(spacing:4, runSpacing:4) + TextButton.icon */
 .sub-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; padding: 4px 0 12px; }
+.sub-actions--upstream { gap: 4px; padding: 2px 0 8px; }
 .sub-actions--stack { flex-direction: column; gap: 2px; }
 .sub-action {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none;
   color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--font-body);
 }
-.sub-action svg { width: 15px; height: 15px; }
-.sub-action:disabled { color: var(--text-dim); cursor: not-allowed; opacity: .6; }
-.sub-card {
-  display: flex; align-items: flex-start; gap: 12px; padding: 14px; border-radius: 14px;
-  background: var(--accent-soft); border: 1px solid var(--divider); margin-bottom: 8px;
+.sub-actions--upstream .sub-action {
+  padding: 8px 16px; font-size: 14px; font-weight: 500; border-radius: 8px;
 }
-.sub-card__dot { color: var(--accent); display: inline-grid; place-items: center; margin-top: 2px; }
+.sub-action svg { width: 15px; height: 15px; }
+.sub-actions--upstream .sub-action svg { width: 18px; height: 18px; }
+.sub-action:disabled { color: var(--text-dim); cursor: not-allowed; opacity: .6; }
+.sub-actions--upstream .sub-action:disabled { opacity: 1; }
+/* 对齐上游 source_widgets.dart _ProfileTile：Row(居中) + 主色 10% 底色 + 圆角 14 + padding 12 */
+.sub-card {
+  display: flex; align-items: center; gap: 10px; padding: 12px; border-radius: 14px;
+  background: var(--accent-tile); border: 1px solid var(--divider); margin-bottom: 8px;
+}
+.sub-card__dot { color: var(--accent); display: inline-grid; place-items: center; flex: 0 0 auto; }
 .sub-card__dot svg { width: 20px; height: 20px; }
-.sub-card__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.sub-card__title { font-size: 13px; font-weight: 700; }
+.sub-card__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.sub-card__title { font-size: 14px; font-weight: 700; color: var(--text); }
 .sub-card__hint { font-size: 11px; color: var(--text-dim); }
-.sub-card__url { font-size: 10px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub-card__time { font-size: 10px; color: var(--text-faint); }
-.sub-card__ops { display: flex; gap: 8px; align-items: center; }
+.sub-card__url { font-size: 11px; color: var(--text-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub-card__time { font-size: 11px; color: var(--text-faint); }
+.sub-card__ops { display: flex; gap: 4px; align-items: center; flex: 0 0 auto; }
 .sub-card__ops button, .site-row__ops button, .live-row__ops button {
   border: 0; background: none; color: var(--text-faint); cursor: pointer; padding: 3px; display: inline-grid; place-items: center;
 }
 .sub-card__ops button svg, .site-row__ops button svg, .live-row__ops button svg { width: 16px; height: 16px; }
+.sub-card__ops button svg { width: 18px; height: 18px; }
 .sub-card__ops button:hover, .site-row__ops button:hover, .live-row__ops button:hover { color: var(--accent); }
 .site-row__ops button.is-on, .live-row__ops button.is-on { color: var(--accent); }
 /* 站点收藏夹：未收藏的 ♡ 淡化，收藏后高亮（对齐上游收藏心形） */
@@ -1653,13 +1663,14 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .sub-chips .chip { flex: 0 0 auto; }
 
 .sub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px; padding-top: 4px; }
-.sub-card { display: flex; flex-direction: column; text-align: left; gap: 4px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 0; }
-.sub-card__poster { width: 100%; aspect-ratio: 3/4; border-radius: 12px; overflow: hidden; background: var(--card-2); display: grid; place-items: center; }
-.sub-card__poster img { width: 100%; height: 100%; object-fit: cover; }
-.sub-card__ph { color: var(--text-faint); opacity: .5; }
-.sub-card__ph svg { width: 28px; height: 28px; }
-.sub-card__title { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sub-card__sub { font-size: 10px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 限定在 .sub-grid 内，避免覆盖设置页的订阅卡片 .sub-card */
+.sub-grid .sub-card { display: flex; flex-direction: column; text-align: left; gap: 4px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 0; border-radius: 0; margin-bottom: 0; }
+.sub-grid .sub-card__poster { width: 100%; aspect-ratio: 3/4; border-radius: 12px; overflow: hidden; background: var(--card-2); display: grid; place-items: center; }
+.sub-grid .sub-card__poster img { width: 100%; height: 100%; object-fit: cover; }
+.sub-grid .sub-card__ph { color: var(--text-faint); opacity: .5; }
+.sub-grid .sub-card__ph svg { width: 28px; height: 28px; }
+.sub-grid .sub-card__title { font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-grid .sub-card__sub { font-size: 10px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sub-search { display: flex; align-items: center; gap: 8px; padding: 4px 0 10px; color: var(--text-faint); }
 .sub-search svg { width: 18px; height: 18px; }
 .sub-search input { flex: 1; background: var(--card); border: 1px solid var(--divider); border-radius: 12px; padding: 9px 12px; color: var(--text); font-size: 13px; }
@@ -1673,15 +1684,15 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .dl-progress span { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
 .sub-section-head { font-size: 13px; font-weight: 700; margin: 18px 2px 8px; }
 
-.sub-card { background: var(--card); border: 1px solid var(--divider); border-radius: 18px; padding: 14px; margin-bottom: 14px; }
-.sub-card__head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; margin-bottom: 10px; }
-.sub-card__head svg { width: 18px; height: 18px; color: var(--accent); }
+/* 限定在多端同步页 #page-sync 内，避免覆盖设置页的订阅卡片 */
+#page-sync .sub-card { display: flex; flex-direction: column; align-items: stretch; background: var(--card); border: 1px solid var(--divider); border-radius: 18px; padding: 14px; margin-bottom: 14px; gap: 0; }
+#page-sync .sub-card__head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+#page-sync .sub-card__head svg { width: 18px; height: 18px; color: var(--accent); }
 .sub-field { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .sub-field label { font-size: 12px; color: var(--text-dim); min-width: 84px; }
 .sub-field .dialog-input { flex: 1 1 140px; min-width: 0; width: 100%; }
 .sub-field code { font-size: 12px; color: var(--accent); background: var(--card-2); padding: 6px 10px; border-radius: 8px; }
-/* 仅 .sub-card 内的操作按钮组保持右对齐，不覆盖订阅配置入口栏的左对齐 */
-.sub-card .sub-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#page-sync .sub-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 0; }
 
 .sub-page--live .sub-body { padding: 0; }
 .live-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; height: 100%; padding: 30px; }
