@@ -2008,7 +2008,7 @@ pub async fn subtitle_sidecars_for_webdav(
         ))
     };
     let expected = (account.url.clone(), account.username.clone());
-    let store_owned = store.clone();
+    let store_owned: StateStore = (&*store).clone();
     let allowed: std::sync::Arc<dyn Fn() -> bool + Send + Sync> = std::sync::Arc::new(move || {
         store_owned.snapshot().webdavs.iter().any(|w| {
             w.url == expected.0 && w.username == expected.1
