@@ -1275,6 +1275,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.86，2026-12-22，第四十一轮：全页面逐页对齐上游 + 全局按钮图标尺寸根治）
+- **同步与根因**：远端 main `b2acea2f61`（tree `30a9fb9897`）与本地一致；已读「接续开发须知」。用户要求「每个页面都这样改，对齐，没偷懒」，遂用无头浏览器把 13 个页面逐一静态渲染比对，并复扫 `styles.css` 全部 981 个选择器，锁定跨页通病（详见版本脉络行 v2.85 / v2.86）。
+- **修复**：①v2.85 订阅配置区块整体对齐上游（`.sub-actions--upstream` 精确复刻 `TextButton.icon` + `Wrap(4/4)`；`.sub-grid .sub-card` 与 `#page-sync .sub-card` 限定作用域，恢复设置页浅绿横排 `_ProfileTile`；新增 `playlistCheck` / `radioChecked` 图标）；②v2.86 `.btn-primary`/`.btn-ghost` 全局 `inline-flex + 16px svg`，根治多端同步页 60px 巨图；③`.site-row` 限定到 `.site-list`/`.live-list`；④`#page-sync .sub-actions` 左对齐；⑤站点按钮组 `Wrap(2)+TextButton.icon`、源审计与关于页 `Wrap(10/8)+FilledButton.tonalIcon`（新增 `link`/`group` 图标）、直播源导入图标 `playlistAdd`；四处版本统一 v2.86。
+- **本地校验**：13 页静态渲染逐页核对（订阅配置与上游红框 6+1 换行、浅绿横排卡、右侧三按钮一致；多端同步按钮图标 16px 左对齐；关于页胶囊按钮带图标）；`npm run build` 41 模块无错、Rust `cargo test --offline` 114 项单测全绿。
+- **CI**：Desktop `50986736037` success（head `b2acea2f61`）。**Release**：v2.86（id `492354868`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.86
+- 全内置 MSI `MisaTV-Tauri-v2.86-full.msi` 182,276,257 B，SHA256 `8d43f7e3ed810f3361fbb0b3956f2f370d80c32ffdc899de9b3b3bc037cce35d`
+- 瘦包 MSI `MisaTV-Tauri-v2.86-thin.msi` 7,876,608 B，SHA256 `8a059bdf9a3108610974a3b367758f190d0e495ec3c7e085cd569377df57a835`
+- 便携 ZIP `MisaTV-Tauri-v2.86-portable.zip` 12,941,866 B，SHA256 `296553d6919e5aad026315c78918395b6bfbbf75b216f3706c73fab171580e2b`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v286\`。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，源码 tree `30a9fb9897` 与本地一致。
+
 ### 交付校验（v2.84，2026-12-22，第三十九轮：订阅配置入口栏靠左对齐对齐上游）
 - **同步与根因**：远端 main `5e387168e6`（tree `8a38de8471`）与本地一致；已读「接续开发须知」。用户给出上游红框参考图（入口栏从左起、Wrap 紧凑换行、`合并导出` 自然折行到第二行最左）。对照上游 `settings_page.dart` 376–454 行 `Column(start) + Wrap(spacing:4, runSpacing:4)`，锁定本地 `styles.css` 两条同名 `.sub-actions` 规则冲突：后定义（1682 行）把 `justify-content: flex-end` 与 `nowrap` 覆盖到所有入口栏。
 - **修复**（详见版本脉络行 v2.84）：1450 行明确 `justify-content: flex-start` + `gap: 4px 10px`；1682 行改为 `.sub-card .sub-actions` 限定作用域，仅同步卡片内按钮组保持右对齐；四处版本统一 v2.84。
