@@ -1273,6 +1273,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.84，2026-12-22，第三十九轮：订阅配置入口栏靠左对齐对齐上游）
+- **同步与根因**：远端 main `5e387168e6`（tree `8a38de8471`）与本地一致；已读「接续开发须知」。用户给出上游红框参考图（入口栏从左起、Wrap 紧凑换行、`合并导出` 自然折行到第二行最左）。对照上游 `settings_page.dart` 376–454 行 `Column(start) + Wrap(spacing:4, runSpacing:4)`，锁定本地 `styles.css` 两条同名 `.sub-actions` 规则冲突：后定义（1682 行）把 `justify-content: flex-end` 与 `nowrap` 覆盖到所有入口栏。
+- **修复**（详见版本脉络行 v2.84）：1450 行明确 `justify-content: flex-start` + `gap: 4px 10px`；1682 行改为 `.sub-card .sub-actions` 限定作用域，仅同步卡片内按钮组保持右对齐；四处版本统一 v2.84。
+- **本地校验**：`npm run build` 通过（41 模块，tsc 无错，打包 CSS 已确认 `.sub-actions` 左对齐与 `.sub-card .sub-actions` 右对齐两条规则）；Rust `cargo test --offline` 114 项单测全绿。
+- **CI**：Desktop `50975400158` success（head `5e387168e6`）。**Release**：v2.84（id `492286531`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.84
+- 全内置 MSI `MisaTV-Tauri-v2.84-full.msi` 182,272,161 B，SHA256 `824b22b30d62be4f069f4a8137c69f7cf1395e65c501d3567d8a2b06935184fa`
+- 瘦包 MSI `MisaTV-Tauri-v2.84-thin.msi` 7,876,608 B，SHA256 `f087ed4b2c7ac18ee52089be753acf4053215bd68abdbda930393ccde9022d46`
+- 便携 ZIP `MisaTV-Tauri-v2.84-portable.zip` 12,940,933 B，SHA256 `c58379b9bcb1ebdcdfecdc03b264adb4f82bba21cd7a91b06c9a9f208b334881`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v284\`。**待真机验证**：设置 → 内容与订阅 → 订阅配置入口栏从左起排列，与上游红框一致。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，源码 tree `8a38de8471` 与本地一致。
+
 ### 交付校验（v2.83，2026-12-22，第三十八轮：百度内嵌登录轮询闭环加固）
 - **同步与日志定位**：远端 main `50156e461d`（tree `92c9be4e80`）与本地一致；已读「接续开发须知」。用户日志 `12:02:38 [内嵌登录] 创建子 WebView…` / `12:02:39 Finished` 后无任何页面跳转与 Cookie 成功记录；截图显示百度官方页「扫描成功，请在手机确认登录」+ 横向滚动条。v2.82 启动卡死已根治（首页、详情、内嵌扫码页均正常加载）。对照上游 `drive_web_login_dialog.dart` 补齐 4 项（详见版本脉络行 v2.83）。
 - **本地校验**：`npm run build` 通过（41 模块，tsc 无错）；Rust `cargo test --offline` 114 项单测全绿。
