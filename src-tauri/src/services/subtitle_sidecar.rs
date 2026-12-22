@@ -91,10 +91,10 @@ pub async fn load_sidecar(track: &SubtitleSidecar, app_dir: &Path) -> Result<Sub
     Ok(SubtitleDownloadResult {
         path: path.to_string_lossy().into_owned(),
         name: safe_file_name(&track.name),
-        format,
+        format: format.clone(),
         choices: vec![SubtitleChoiceInfo {
             name: safe_file_name(&track.name),
-            format: format.clone(),
+            format,
             byte_length: text.len(),
         }],
         health: inspect_subtitle_health(&text),
