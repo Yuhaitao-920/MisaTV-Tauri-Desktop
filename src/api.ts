@@ -47,6 +47,10 @@ export interface LiveChannel {
   referer?: string;
   /** #EXTINF http-origin */
   origin?: string;
+  /** #EXTINF catchup-source（对齐上游 LiveChannel.catchupSource） */
+  catchupSource?: string;
+  /** #EXTINF catchup / catchup-type（对齐上游 LiveChannel.catchupType） */
+  catchupType?: string;
 }
 
 export interface VodCategory {
@@ -142,6 +146,8 @@ export interface AppSettings {
   asrtToken?: string;
   /** 自定义字幕 API 模板 */
   customSubApi?: string;
+  /** XMLTV EPG 节目单地址（对齐上游 live/epg_service.dart） */
+  epgUrl?: string;
   /** 弹幕字号（像素） */
   danmakuFontSize?: number;
   /** 弹幕屏占比 */
@@ -489,6 +495,7 @@ export const defaultSettings: AppSettings = {
   networkProxy: '直连',
   asrtToken: '',
   customSubApi: '',
+  epgUrl: '',
   danmakuFontSize: 24,
   danmakuArea: 100,
   danmakuSpeed: 110,
@@ -2048,6 +2055,69 @@ export async function spiderShellInfo(): Promise<ShellInfo> { return invoke<Shel
 export async function spiderExecute(config: SpiderConfig): Promise<unknown> { return invoke<unknown>('spider_execute', { config }); }
 export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
 export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }
+export interface CatchupResult { url: string; kind: string; }
+export async function liveCatchupUrl(
+  liveUrl: string,
+  catchupSource: string,
+  catchupType: string,
+  startMs: number,
+  endMs: number,
+): Promise<CatchupResult | null> {
+  return invoke<CatchupResult | null>('live_catchup_url', {
+    liveUrl,
+    catchupSource,
+    catchupType,
+    startMs,
+    endMs,
+    tzOffsetSec: -new Date().getTimezoneOffset() * 60,
+  });
+}
+
+// ---------- 在线字幕（对齐上游 lib/services/subtitle/*）----------
+export interface SubtitleQuery {
+  title: string;
+  year?: number | null;
+  season?: number | null;
+  episode?: number | null;
+  rawName?: string;
+  customKeyword?: string;
+}
+
+export interface SubtitleCandidate {
+  providerId: string;
+  providerName: string;
+  id: string;
+  title: string;
+  language: string;
+  format: string;
+  downloadUrl: string;
+  subname?: string;
+  detail?: string;
+  videoName?: string;
+  episodeHint?: string;
+}
+
+export interface SubtitleChoiceInfo { name: string; format: string; byteLength: number; }
+export interface SubtitleHealth { count: number; spanSec: number; avgGapSec: number; }
+export interface SubtitleDownloadResult {
+  path: string;
+  name: string;
+  format: string;
+  choices: SubtitleChoiceInfo[];
+  health: SubtitleHealth;
+}
+
+export async function subtitleSearch(query: SubtitleQuery): Promise<SubtitleCandidate[]> {
+  return invoke<SubtitleCandidate[]>('subtitle_search', { query });
+}
+
+export async function subtitleDownload(candidate: SubtitleCandidate): Promise<SubtitleDownloadResult> {
+  return invoke<SubtitleDownloadResult>('subtitle_download', { candidate });
+}
+
+export async function subtitleSelectCached(candidate: SubtitleCandidate, choiceName: string): Promise<SubtitleDownloadResult> {
+  return invoke<SubtitleDownloadResult>('subtitle_select_cached', { candidate, choiceName });
+}
 export async function syncCreate(name: string, media: string, user: string): Promise<SyncRoom> { return invoke<SyncRoom>('sync_create', { name, media, user }); }
 export async function syncJoin(id: string, user: string): Promise<SyncRoom> { return invoke<SyncRoom>('sync_join', { id, user }); }
 export async function syncCommand(room: string, action: string, position = 0, user = ''): Promise<SyncRoom> {

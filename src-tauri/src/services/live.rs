@@ -138,6 +138,8 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     let mut pending_ua: Option<String> = None;
     let mut pending_referer: Option<String> = None;
     let mut pending_origin: Option<String> = None;
+    let mut pending_catchup_source: Option<String> = None;
+    let mut pending_catchup_type: Option<String> = None;
 
     for raw in text.lines() {
         let line = raw.trim();
@@ -159,6 +161,19 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
             pending_ua = extract_attr(name, "http-user-agent");
             pending_referer = extract_attr(name, "http-referer");
             pending_origin = extract_attr(name, "http-origin");
+            // 对齐上游 live_parser：M3U catchup / catchup-source / catchup-type。
+            pending_catchup_source = extract_attr(name, "catchup-source")
+                .or_else(|| {
+                    extract_attr(name, "catchup")
+                        .filter(|v| {
+                            !matches!(
+                                v.to_ascii_lowercase().as_str(),
+                                "shift" | "timeshift" | "xc" | "xtream" | "flussonic" | "append" | "default"
+                            )
+                        })
+                });
+            pending_catchup_type = extract_attr(name, "catchup-type")
+                .or_else(|| extract_attr(name, "catchup"));
             continue;
         }
         if let Some(group) = line.strip_prefix("#EXTGRP:") {
@@ -186,6 +201,8 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
             ua: pending_ua.take().unwrap_or_default(),
             referer: pending_referer.take().unwrap_or_default(),
             origin: pending_origin.take().unwrap_or_default(),
+            catchup_source: pending_catchup_source.take().unwrap_or_default(),
+            catchup_type: pending_catchup_type.take().unwrap_or_default(),
         });
     }
     channels
@@ -204,5 +221,16 @@ mod tests_live_ua {
         assert_eq!(ch[0].group.as_deref(), Some("央视IPV4"));
         assert_eq!(ch[1].ua, "iPhone");
         assert_eq!(ch[1].referer, "https://aptv.app/");
+    }
+
+    #[test]
+    fn parses_extinf_catchup() {
+        let m3u = "#EXTM3U\n#EXTINF:-1 catchup=\"shift\" group-title=\"央视\",CCTV1\nhttps://x/live/1.m3u8\n#EXTINF:-1 catchup=\"append\" catchup-source=\"?utc=${utc}\",CCTV2\nhttps://x/live/2.m3u8\n";
+        let ch = parse_subscription(m3u);
+        assert_eq!(ch.len(), 2);
+        assert_eq!(ch[0].catchup_type, "shift");
+        assert_eq!(ch[0].catchup_source, "");
+        assert_eq!(ch[1].catchup_type, "append");
+        assert_eq!(ch[1].catchup_source, "?utc=${utc}");
     }
 }

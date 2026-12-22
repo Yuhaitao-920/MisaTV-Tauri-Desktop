@@ -258,6 +258,8 @@ pub fn parse_lives(text: &str) -> Vec<crate::models::LiveChannel> {
                 ua: as_string(item.get("ua")).unwrap_or_default(),
                 referer: as_string(item.get("referer")).unwrap_or_default(),
                 origin: as_string(item.get("origin")).unwrap_or_default(),
+                catchup_source: as_string(item.get("catchupSource").or_else(|| item.get("catchup_source"))).unwrap_or_default(),
+                catchup_type: as_string(item.get("catchupType").or_else(|| item.get("catchup_type"))).unwrap_or_default(),
             })
         })
         .collect()

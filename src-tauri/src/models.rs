@@ -513,6 +513,9 @@ pub struct AppSettings {
     /// 自定义字幕 API
     #[serde(default)]
     pub custom_sub_api: String,
+    /// XMLTV EPG 节目单地址（对齐上游 live/epg_service.dart）。
+    #[serde(default)]
+    pub epg_url: String,
     /// 弹幕字号
     #[serde(default = "default_danmaku_font_size")]
     pub danmaku_font_size: i32,
@@ -802,6 +805,7 @@ impl Default for AppSettings {
             network_proxy: "直连".into(),
             asrt_token: String::new(),
             custom_sub_api: String::new(),
+            epg_url: String::new(),
             danmaku_font_size: 24,
             danmaku_area: 100,
             danmaku_speed: 110,
@@ -989,6 +993,12 @@ pub struct LiveChannel {
     /// 频道专属 Origin（来自 http-origin）。
     #[serde(default)]
     pub origin: String,
+    /// 回看模板（来自 #EXTINF catchup-source / catchup，对齐上游 LiveChannel.catchupSource）。
+    #[serde(default)]
+    pub catchup_source: String,
+    /// 回看类型（来自 #EXTINF catchup / catchup-type，对齐上游 LiveChannel.catchupType）。
+    #[serde(default)]
+    pub catchup_type: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -2171,9 +2171,10 @@ dependencies = [
 
 [[package]]
 name = "misatv-rust"
-version = "2.87.0"
+version = "2.88.0"
 dependencies = [
  "base64 0.22.1",
+ "flate2",
  "futures",
  "log",
  "md5",
@@ -2200,6 +2201,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "zip",
 ]
 
 [[package]]

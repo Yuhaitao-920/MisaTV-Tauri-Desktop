@@ -1,6 +1,7 @@
 pub mod app_log;
 pub mod boss_key;
 pub mod bt;
+pub mod catchup;
 pub mod chunk_proxy;
 pub mod chunk_stream;
 pub mod cms;
@@ -23,6 +24,7 @@ pub mod site_health;
 pub mod source_circuit;
 pub mod spider;
 pub mod spider_runtime;
+pub mod subtitle;
 pub mod sync;
 pub mod sync_bundle;
 pub mod syncplay;

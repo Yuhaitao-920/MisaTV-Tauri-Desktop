@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.87';
+export const APP_VERSION = 'v2.88';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -430,9 +430,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载', `
         ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
         ${navRow('feature:xunlei-login', '迅雷云盘', '登录 / 管理令牌：账号密码（含短信验证）或 refresh_token，不保存密码')}
+        ${chipRow('downloadBackend', '下载后端', ['本机下载', '优先迅雷云盘'], s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载', '切换后磁力链接与下载入口按所选后端执行；未登录迅雷时自动回退')}
         ${toggleRow('magnetPreferThunder', '磁力优先使用迅雷云盘', s.magnetPreferThunder ?? false, '先提交到迅雷云盘离线下载，云端完成后播放；未登录、关闭或失败时回退系统播放器')}
         ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
-      `, false, `磁力优先：${s.magnetPreferThunder ? '已开启' : '未开启'} · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
+      `, false, `下载后端：${s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载'} · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
       ${section('协同与媒体', 'group', '', `
         ${navRow('page:follow', '追剧中心', '逐集标记 / 追剧日历 / 更新提醒 / 家庭成员 / 年度报告 / 线路管理')}
         ${navRow('page:sync', '多端同步', '未同步')}

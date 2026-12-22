@@ -1,5 +1,5 @@
 import { icons } from '../components/icons';
-import type { AppState, LiveChannel } from '../api';
+import { liveCatchupUrl, type AppState, type LiveChannel, type Programme } from '../api';
 import { escapeHtml } from './home';
 
 /**
@@ -20,6 +20,10 @@ export interface LiveHandlers {
   /** 直播频道收藏（对齐上游 toggleLiveFavorite/isLiveFavorite）。 */
   onToggleFavorite?: (key: string) => Promise<boolean>;
   isFavorite?: (key: string) => boolean;
+  /** 拉取 XMLTV EPG 节目单（对齐上游 epg_service.dart / live_page.dart）。 */
+  onEpg?: (channel: LiveChannel) => Promise<Programme[]>;
+  /** 是否已配置 EPG 地址（决定频道卡是否显示节目单按钮）。 */
+  epgConfigured?: boolean;
 }
 
 /** 直播频道收藏键（对齐上游 liveChannelKey = `源名|分组|频道名`）。 */
@@ -50,6 +54,7 @@ function tileHtml(
   sourceName = '',
   favKey = '',
   isFav = false,
+  showEpg = false,
 ): string {
   const first = Array.from(c.name.trim())[0] ?? '?';
   // 同一频道名可能有多条线路（本地订阅里以同名重复出现），统计条数。
@@ -60,10 +65,11 @@ function tileHtml(
         <span class="live-tile__logo">${escapeHtml(first)}</span>
         <span class="live-tile__body">
           <span class="live-tile__name">${escapeHtml(c.name)}</span>
-          <span class="live-tile__sub">${lineCount} 条线路</span>
+          <span class="live-tile__sub">${lineCount} 条线路${c.catchupType || c.catchupSource ? ' · 可回看' : ''}</span>
         </span>
         <span class="live-tile__play">${icons.play}</span>
       </button>
+      ${showEpg ? `<button class="live-tile__fav live-tile__epg" data-live-epg="${escapeHtml(c.name)}" title="节目单 / 回看">${icons.history}</button>` : ''}
       <button class="live-tile__fav ${isFav ? 'is-fav' : ''}" data-live-fav="${escapeHtml(favKey)}" title="${isFav ? '取消收藏' : '收藏频道'}">${icons.heart}</button>
     </div>`;
 }
@@ -114,6 +120,107 @@ export function renderLive(state: AppState | null): string {
     </div>`;
 }
 
+/** XMLTV 时间（20261222080000 +0800 / ISO）→ epoch 毫秒；失败返回 NaN。 */
+function parseEpgMs(raw: string): number {
+  const s = (raw || '').trim();
+  if (!s) return NaN;
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(.*)$/);
+  if (iso) {
+    const tz = (iso[7] || '').trim().replace(/^([+-]\d{2})(\d{2})$/, '$1:$2');
+    return Date.parse(`${iso[1]}-${iso[2]}-${iso[3]}T${iso[4]}:${iso[5]}:${iso[6] || '00'}${tz}`);
+  }
+  const compact = s.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})?(?:\s*([+-]\d{4}))?$/);
+  if (compact) {
+    const tz = compact[7] ? `${compact[7].slice(0, 3)}:${compact[7].slice(3)}` : '';
+    return Date.parse(`${compact[1]}-${compact[2]}-${compact[3]}T${compact[4]}:${compact[5]}:${compact[6] || '00'}${tz}`);
+  }
+  return Date.parse(s);
+}
+
+function fmtEpgTime(ms: number): string {
+  if (!Number.isFinite(ms)) return '--:--';
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 节目单 / 回看弹窗（对齐上游 live_page.dart 的 EPG 面板与 catchup）。 */
+function openEpgDialog(
+  channel: LiveChannel,
+  channels: LiveChannel[],
+  handlers: LiveHandlers,
+  sourceName: string,
+): void {
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `<div class="dialog dialog--wide">
+    <h2>${escapeHtml(channel.name)} · 节目单<small>${channel.catchupType || channel.catchupSource ? '支持回看' : '仅查看 EPG'}</small></h2>
+    <div id="epg-body" class="set-hint">正在加载节目单…</div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(overlay);
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+  overlay.querySelector('[data-close]')?.addEventListener('click', () => overlay.remove());
+  const resultEl = overlay.querySelector<HTMLElement>('#epg-body')!;
+
+  const paint = (items: Array<{ title: string; startMs: number; endMs: number; desc: string }>, msg = '') => {
+    if (!items.length) {
+      resultEl.innerHTML = `<div class="empty">${escapeHtml(msg || '暂无今日节目')}</div>`;
+      return;
+    }
+    const now = Date.now();
+    resultEl.innerHTML = items.map((p) => `
+      <div class="setting-item" data-epg-play="${p.startMs}" data-epg-end="${p.endMs}">
+        <span class="setting-item__label">${fmtEpgTime(p.startMs)} – ${fmtEpgTime(p.endMs)}　${escapeHtml(p.title)}<small>${escapeHtml(p.desc || '')}</small></span>
+        <span class="setting-item__value">${p.startMs < now && (channel.catchupType || channel.catchupSource) ? '回看 ›' : ''}</span>
+      </div>`).join('');
+    resultEl.querySelectorAll<HTMLElement>('[data-epg-play]').forEach((el) =>
+      el.addEventListener('click', async () => {
+        const startMs = Number(el.dataset.epgPlay);
+        const endMs = Number(el.dataset.epgEnd);
+        if (startMs >= Date.now() || !(channel.catchupType || channel.catchupSource)) return;
+        try {
+          const res = await liveCatchupUrl(
+            channel.url,
+            channel.catchupSource || '',
+            channel.catchupType || '',
+            startMs,
+            endMs,
+          );
+          if (!res) { resultEl.innerHTML = '<div class="empty">该频道未提供可识别的回看地址</div>'; return; }
+          overlay.remove();
+          handlers.onPlay(`${channel.name} · 回看`, res.url, channels, sourceName);
+        } catch (e) {
+          resultEl.innerHTML = `<div class="empty">回看地址生成失败：${escapeHtml(String(e))}</div>`;
+        }
+      }));
+  };
+
+  void (async () => {
+    if (!handlers.onEpg) {
+      paint([], 'EPG 未配置');
+      return;
+    }
+    try {
+      const list = await handlers.onEpg(channel);
+      const now = Date.now();
+      const items = list
+        .map((p) => {
+          const startMs = parseEpgMs(p.start);
+          const endMs = parseEpgMs(p.stop);
+          return { title: p.title, desc: p.desc, startMs, endMs };
+        })
+        .filter((p) => Number.isFinite(p.startMs) && Number.isFinite(p.endMs) && p.endMs > p.startMs)
+        // 展示以当前时刻为中心前后各 12 小时的节目，按时间升序
+        .filter((p) => p.endMs > now - 12 * 3600_000 && p.startMs < now + 12 * 3600_000)
+        .sort((a, b) => a.startMs - b.startMs)
+        .slice(0, 40);
+      paint(items, '没有匹配到该频道的节目；可在功能页检查 EPG 地址');
+    } catch (e) {
+      paint([], `EPG 加载失败：${String(e)}`);
+    }
+  })();
+}
+
 /** 渲染展开后的分组 + 频道网格（对齐上游 _DesktopBody）。 */
 function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHandlers, allSources: LiveChannel[], sourceName = ''): void {
   const groups = groupChannels(channels);
@@ -129,7 +236,11 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHa
       <div class="live-grid-wrap">
         ${groups.map((g, i) => `<div class="live-grid" data-grid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.items.map((c) => {
           const favKey = liveFavoriteKey(sourceName, g.name, c.name);
-          return tileHtml(c, allSources, sourceName, favKey, handlers.isFavorite?.(favKey) ?? false);
+          return tileHtml(
+            c, allSources, sourceName, favKey,
+            handlers.isFavorite?.(favKey) ?? false,
+            !!handlers.onEpg && handlers.epgConfigured !== false,
+          );
         }).join('')}</div>`).join('')}
       </div>
     </div>`;
@@ -150,6 +261,15 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHa
     tile.querySelector<HTMLElement>('[data-live-play]')?.addEventListener('click', () =>
       handlers.onPlay(tile.dataset.title ?? '', tile.dataset.liveUrl ?? '', channels, tile.dataset.sourceName ?? ''),
     );
+  });
+  // 节目单 / 回看（对齐上游 EPG + catchup）
+  body.querySelectorAll<HTMLButtonElement>('[data-live-epg]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const name = btn.dataset.liveEpg ?? '';
+      const channel = channels.find((c) => c.name === name);
+      if (channel) openEpgDialog(channel, channels, handlers, sourceName);
+    });
   });
   // 频道收藏切换（对齐上游 onFavorite）
   body.querySelectorAll<HTMLButtonElement>('[data-live-fav]').forEach((btn) => {

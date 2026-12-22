@@ -2,8 +2,9 @@ import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
-  syncplayPublish,
+  syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
+  type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
@@ -274,6 +275,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <div class="player-progress__buffer" id="player-progress-buffer"></div>
             <div class="player-progress__fill" id="player-progress-fill"></div>
             <div class="player-progress__thumb" id="player-progress-thumb"></div>
+            <div class="player-chapters" id="player-chapters"></div>
             <div class="player-progress__preview" id="player-progress-preview" hidden></div>
           </div>
           <span class="player-time" id="player-time-total">0:00</span>
@@ -1163,7 +1165,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       <div class="panel__title">音轨</div>
       ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '音轨'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
       <div class="panel__title">字幕</div>
-      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无字幕轨，可在设置中加载外挂字幕</div>'}
+      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无内嵌字幕轨，可搜索在线字幕并挂载</div>'}
+      <div class="setting-item" data-online-sub><span class="setting-item__label">在线搜索字幕<small>SubtitleCat / ASSRT / 自定义 API（对齐上游 subtitle_service）</small></span><span class="setting-item__value">${icons.search} 搜索 ›</span></div>
       <div class="panel__title">字幕时间偏移<small>对齐上游 subtitle_shift</small></div>
       <div class="setting-chips">
         <button class="setting-chip" data-subshift="-5">-5s</button>
@@ -1229,6 +1232,99 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         () => toast('复制失败，请检查剪贴板权限'),
       );
     });
+    sheet.querySelector<HTMLElement>('[data-online-sub]')?.addEventListener('click', () => {
+      void openOnlineSubtitles();
+    });
+  };
+
+  /** 在线字幕搜索 / 下载 / 挂载（对齐上游 subtitle_service + subtitle_panel）。 */
+  const openOnlineSubtitles = async () => {
+    const defaultKw = ctx.vod?.name || ctx.title || '';
+    let candidates: SubtitleCandidate[] = [];
+    let message = '';
+    let loading = false;
+    let choicesFor: { candidate: SubtitleCandidate; result: SubtitleDownloadResult } | null = null;
+
+    const mount = async (c: SubtitleCandidate, choiceName?: string) => {
+      try {
+        const result = choiceName
+          ? await subtitleSelectCached(c, choiceName)
+          : await subtitleDownload(c);
+        if (result.choices.length > 1 && !choiceName) {
+          choicesFor = { candidate: c, result };
+          message = `该字幕包内有 ${result.choices.length} 条字幕，请选择一条挂载`;
+          paint();
+          return;
+        }
+        await mpv.addSubtitle(result.path, result.name);
+        toast(`已挂载字幕：${result.name}`);
+        sheet.style.display = 'none';
+      } catch (e) {
+        message = `字幕下载失败：${String(e || '未知错误')}`;
+        paint();
+      }
+    };
+
+    const paint = () => {
+      sheet.innerHTML = `
+        <div class="player-sheet__head">在线搜索字幕 <button data-sheet-close>✕</button></div>
+        <div class="sub-search" style="display:flex;gap:8px;margin:10px 0">
+          <input id="sub-kw" class="dialog-input" style="flex:1" value="${esc(defaultKw)}" placeholder="输入片名关键词（可去掉年份/站点标签）" />
+          <button class="btn-tonal" data-sub-search ${loading ? 'disabled' : ''}>${loading ? '搜索中…' : '搜索'}</button>
+        </div>
+        <div class="set-hint" style="margin-bottom:8px">来源：SubtitleCat（免 token）· ASSRT（设置页配 token）· 自定义字幕 API；中文优先排序</div>
+        ${choicesFor ? `<div class="panel__title">选择包内字幕 · ${esc(choicesFor.candidate.title)}</div>
+          ${choicesFor.result.choices.map((c) => `<div class="setting-item" data-sub-choice="${esc(c.name)}" data-sub-cid="${esc(choicesFor!.candidate.providerId)}|${esc(choicesFor!.candidate.id)}">
+            <span class="setting-item__label">${esc(c.name)}<small>${esc(c.format.toUpperCase())} · ${(c.byteLength / 1024).toFixed(1)} KB</small></span>
+            <span class="setting-item__value">挂载 ›</span>
+          </div>`).join('')}` : ''}
+        ${message ? `<div class="set-hint" style="margin-bottom:8px">${esc(message)}</div>` : ''}
+        ${loading ? '<div class="empty">正在检索字幕源…</div>' : candidates.length ? candidates.map((c, i) => `
+          <div class="setting-item" data-sub-get="${i}">
+            <span class="setting-item__label">${esc(c.title)}<small>${esc(c.providerName)} · ${esc(c.language)} · ${esc(c.format)} · ${esc(c.detail || '')}</small></span>
+            <span class="setting-item__value">下载挂载 ›</span>
+          </div>`).join('') : '<div class="empty">未搜到匹配字幕；可修改关键词，或在设置页配置 asrt token / 自定义字幕 API</div>'}
+        <div style="margin-top:10px"><button class="btn-ghost" data-sub-back>‹ 返回播放设置</button></div>
+      `;
+      sheet.style.display = 'block';
+      sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+      sheet.querySelector('[data-sub-back]')?.addEventListener('click', () => void openPlaybackSettings());
+      sheet.querySelector('[data-sub-search]')?.addEventListener('click', () => void doSearch());
+      sheet.querySelector<HTMLInputElement>('#sub-kw')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') void doSearch();
+      });
+      sheet.querySelectorAll<HTMLElement>('[data-sub-get]').forEach((el) =>
+        el.addEventListener('click', () => {
+          const c = candidates[Number(el.dataset.subGet)];
+          if (c) void mount(c);
+        }));
+      sheet.querySelectorAll<HTMLElement>('[data-sub-choice]').forEach((el) =>
+        el.addEventListener('click', () => {
+          if (!choicesFor) return;
+          void mount(choicesFor.candidate, el.dataset.subChoice);
+        }));
+    };
+
+    const doSearch = async () => {
+      const kw = sheet.querySelector<HTMLInputElement>('#sub-kw')?.value.trim() || defaultKw;
+      if (!kw) { message = '请输入片名关键词'; paint(); return; }
+      candidates = [];
+      choicesFor = null;
+      message = '';
+      loading = true;
+      paint();
+      try {
+        candidates = await subtitleSearch({ title: kw, rawName: ctx.title });
+        if (!candidates.length) message = '三个字幕源均未返回候选，试试更短的片名或配置 token';
+      } catch (e) {
+        message = `字幕搜索失败：${String(e || '未知错误')}`;
+      }
+      loading = false;
+      paint();
+    };
+
+    paint();
+    if (defaultKw) await doSearch();
   };
 
   // 截图
@@ -1446,6 +1542,34 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 进度条拖拽
   const progress = root.querySelector<HTMLElement>('#player-progress')!;
   const preview = root.querySelector<HTMLElement>('#player-progress-preview');
+  const chaptersEl = root.querySelector<HTMLElement>('#player-chapters');
+  /** 章节刻度（对齐上游 timeline_preview/chapter_timeline.dart）。 */
+  let chapters: Array<{ title: string; time: number }> = [];
+  let chaptersForDuration = 0;
+  const renderChapters = () => {
+    if (!chaptersEl) return;
+    if (!s.timelinePreview || !chapters.length || !duration || duration <= 0) {
+      chaptersEl.innerHTML = '';
+      return;
+    }
+    if (chaptersForDuration === duration && chaptersEl.childElementCount) return;
+    chaptersForDuration = duration;
+    chaptersEl.innerHTML = chapters
+      .filter((c) => c.time >= 0 && c.time <= duration)
+      .map((c) => `<span class="player-chapter" style="left:${((c.time / duration) * 100).toFixed(3)}%" title="${esc(c.title)}"></span>`)
+      .join('');
+  };
+  void mpv.getProperty('chapter-list').then((raw) => {
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return;
+    chapters = arr
+      .filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      .map((x) => ({ title: String(x.title ?? ''), time: Number(x.time ?? 0) }))
+      .filter((x) => Number.isFinite(x.time))
+      .sort((a, b) => a.time - b.time);
+    renderChapters();
+  }).catch(() => { chapters = []; });
+
   let seeking = false;
   const seekToRatio = (clientX: number) => {
     if (!duration) return;
@@ -1461,10 +1585,13 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (thumb) thumb.style.left = `${ratio * 100}%`;
     if (timeEl) timeEl.textContent = fmt(target);
     if (totalEl) totalEl.textContent = fmt(duration);
-    // 时间轴预览（对齐上游 timeline_preview）：拖动时在拇指上方浮出目标时间点。
+    // 时间轴预览（对齐上游 timeline_preview / chapter_timeline）：
+    // 拖动时在拇指上方浮出目标时间点与所在章节名，进度条上标出章节刻度。
+    renderChapters();
     if (preview && s.timelinePreview) {
+      const chapter = chapters.filter((c) => c.time <= target).pop();
       preview.hidden = false;
-      preview.textContent = `${fmt(target)} / ${fmt(duration)}`;
+      preview.textContent = `${fmt(target)} / ${fmt(duration)}${chapter?.title ? ` · ${chapter.title}` : ''}`;
       preview.style.left = `${ratio * 100}%`;
     }
   };

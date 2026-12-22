@@ -3124,6 +3124,13 @@ async function renderTab() {
           showToast(added ? '已收藏频道' : '已取消收藏');
           return added;
         },
+        // 直播节目单 + 回看（对齐上游 live/epg_service.dart + live/catchup.dart）
+        epgConfigured: !!store.state?.settings?.epgUrl,
+        onEpg: async (channel) => {
+          const url = store.state?.settings?.epgUrl ?? '';
+          if (!url) return [];
+          return epgFetch(url, channel.name);
+        },
       }, store.state);
       break;
     case 'library':
@@ -3331,6 +3338,14 @@ async function renderTab() {
           } else {
             const s = store.state?.settings ?? ({} as AppSettings);
             const patch: Partial<AppSettings> = { ...s, [key]: value } as Partial<AppSettings>;
+            // 下载后端与磁力优先云盘保持同一语义（对齐上游设置口径，避免空头文案）
+            if (key === 'downloadBackend') {
+              patch.downloadBackend = String(value) === 'thunder' ? 'thunder' : 'aria2';
+              patch.magnetPreferThunder = patch.downloadBackend === 'thunder';
+            } else if (key === 'magnetPreferThunder') {
+              patch.magnetPreferThunder = Boolean(value);
+              patch.downloadBackend = patch.magnetPreferThunder ? 'thunder' : 'aria2';
+            }
             // 主题模式分段：跟随系统/浅色/深色 → 同步 AppState.theme
             if (key === 'themeMode') {
               const mode = String(value);
@@ -3647,7 +3662,7 @@ async function tryMagnetCloudPlay(
 ): Promise<import('./api').PlayResult | null> {
   const s = store.state?.settings;
   const acc = store.state?.xunleiAccount;
-  if (!s?.magnetPreferThunder || !acc?.enabled || !acc.accessToken) return null;
+  if (!(s?.downloadBackend === 'thunder' || s?.magnetPreferThunder) || !acc?.enabled || !acc.accessToken) return null;
   if (!/^magnet:/i.test(magnet)) return null;
   showToast('磁力已提交迅雷云盘离线下载，云端完成后将自动播放…');
   try {

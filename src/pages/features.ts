@@ -786,13 +786,14 @@ async function spiderDialog() {
   } catch (e) { result.textContent = `检测失败：${String(e)}`; }
 }
 
-function epgDialog() {
+function epgDialog(handlers: FeatureHandlers = {}) {
+  const savedUrl = handlers.settings?.epgUrl ?? '';
   const el = dialog('EPG 节目单', `
-    <p>填写 XMLTV 格式的 EPG 地址（http/https）或直接粘贴 XML 内容。</p>
-    <input id="epg-url" class="dialog-input" placeholder="https://…/epg.xml" />
+    <p>填写 XMLTV 格式的 EPG 地址（http/https）并加载一次，直播页频道卡即可查看节目单与回看（对齐上游 live/epg_service.dart + catchup.dart）。</p>
+    <input id="epg-url" class="dialog-input" value="${esc(savedUrl)}" placeholder="https://…/epg.xml" />
     <input id="epg-channel" class="dialog-input" placeholder="频道过滤关键字（可选）" style="margin-top:8px" />
     <div id="epg-result" style="margin-top:14px;max-height:300px;overflow:auto;font-size:12px"></div>
-    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-go>加载</button></div>
+    <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" data-go>加载并保存</button></div>
   `);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
   el.querySelector('[data-go]')?.addEventListener('click', async () => {
@@ -803,6 +804,7 @@ function epgDialog() {
     result.textContent = '加载中…';
     try {
       const list = url.startsWith('<') ? [] : await (await import('../api')).epgFetch(url, channel || undefined);
+      if (!url.startsWith('<')) handlers.onSetting?.('epgUrl', url);
       result.innerHTML = list.length
         ? list.slice(0, 100).map((p) => `
             <div class="list-row" style="padding:8px 10px">
@@ -980,7 +982,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'bt': btDialog(); break;
         case 'relay': relayDialog(); break;
         case 'spider': void spiderDialog(); break;
-        case 'epg': epgDialog(); break;
+        case 'epg': epgDialog(handlers); break;
         case 'syncplay':
         case 'syncplay-join': void syncplayDialog(handlers); break;
         case 'device-name': void deviceNameDialog(); break;
@@ -1038,7 +1040,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     case 'bt': btDialog(); break;
     case 'relay': relayDialog(); break;
     case 'spider': void spiderDialog(); break;
-    case 'epg': epgDialog(); break;
+    case 'epg': epgDialog(handlers); break;
     case 'syncplay':
     case 'syncplay-join': void syncplayDialog(handlers); break;
     case 'device-name': deviceNameDialog(); break;

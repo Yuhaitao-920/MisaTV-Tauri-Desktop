@@ -1788,6 +1788,77 @@ pub fn epg_parse(
     services::epg::parse_xmltv(&xml, channel.as_deref())
 }
 
+// ---------- 在线字幕（对齐上游 lib/services/subtitle/*）----------
+
+#[tauri::command]
+pub async fn subtitle_search(
+    store: State<'_, StateStore>,
+    query: services::subtitle::SubtitleQuery,
+) -> Result<Vec<services::subtitle::SubtitleCandidate>, String> {
+    let settings = store.snapshot().settings;
+    Ok(services::subtitle::search_subtitles(
+        query,
+        &settings.asrt_token,
+        &settings.custom_sub_api,
+    )
+    .await)
+}
+
+#[tauri::command]
+pub async fn subtitle_download(
+    store: State<'_, StateStore>,
+    app: tauri::AppHandle,
+    candidate: services::subtitle::SubtitleCandidate,
+) -> Result<services::subtitle::SubtitleDownloadResult, String> {
+    let settings = store.snapshot().settings;
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    services::subtitle::download_subtitle(
+        &candidate,
+        &settings.asrt_token,
+        &settings.custom_sub_api,
+        &dir,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn subtitle_select_cached(
+    app: tauri::AppHandle,
+    candidate: services::subtitle::SubtitleCandidate,
+    choice_name: String,
+) -> Result<services::subtitle::SubtitleDownloadResult, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    services::subtitle::select_cached_subtitle(&candidate, &choice_name, &dir)
+}
+
+// ---------- 直播回看（对齐上游 live/catchup.dart）----------
+
+#[tauri::command]
+pub fn live_catchup_url(
+    live_url: String,
+    catchup_source: String,
+    catchup_type: String,
+    start_ms: i64,
+    end_ms: i64,
+    tz_offset_sec: i64,
+) -> Option<services::catchup::CatchupResult> {
+    services::catchup::build_catchup_url(
+        &live_url,
+        &catchup_source,
+        &catchup_type,
+        services::catchup::CatchupProgram { start_ms, end_ms },
+        chrono_ms_now(),
+        tz_offset_sec,
+    )
+}
+
+fn chrono_ms_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// 抓取远程直播订阅并解析成频道列表（对齐上游 live_service.fetch）。
 #[tauri::command]
 pub async fn fetch_live_subscription(
