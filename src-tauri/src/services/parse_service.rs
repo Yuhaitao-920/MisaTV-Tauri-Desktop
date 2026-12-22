@@ -41,6 +41,9 @@ pub struct ParseResolution {
     pub headers: HashMap<String, String>,
     #[serde(default)]
     pub via: String,
+    /// 嗅探确认的媒体类型（video/hls/dash），无后缀 HLS 也能识别。
+    #[serde(default)]
+    pub web_media_kind: Option<String>,
 }
 
 impl ParseResolution {
@@ -248,6 +251,7 @@ pub fn extract_parse_result(text: &str) -> Option<ParseResolution> {
         url,
         headers,
         via: String::new(),
+        ..Default::default()
     })
 }
 
@@ -425,7 +429,7 @@ fn scan_html(html: &str, base: &str) -> Option<ParseResolution> {
         r#"(?i)(?:https?:)?//[^\s"'<>]+?\.(?:m3u8|mp4|flv|m4s|ts)(?:\?[^\s"'<>]*)?"#,
     )
     .ok()?;
-    let mut best: Option<(String, i32)> = None;
+    let mut best: Option<(String, i32, super::web_media::WebMediaKind)> = None;
     for mat in re.find_iter(html) {
         let mut url = mat.as_str().to_string();
         if url.starts_with("//") {
@@ -434,21 +438,30 @@ fn scan_html(html: &str, base: &str) -> Option<ParseResolution> {
         if is_error_video_url(&url) || is_junk_url(&url) {
             continue;
         }
-        let rank = if url.to_ascii_lowercase().contains(".m3u8") {
-            3
-        } else {
-            2
+        // 对齐上游 73f58a9aa6 classifyWebMedia：HTML 嗅探只认播放清单或完整
+        // 视频，单个 ts/m4s 分片不能当独立播放目标（否则 mpv 只播几秒的碎片）。
+        // 注意这里 mime 来自页面文本、不可信，故只用 path 判定：清单/视频后缀放行，
+        // 分片后缀（.ts/.m4s/init/segment…）一律拒绝，与 web_media.rs 口径一致。
+        let kind = match super::web_media::classify_web_media(&url, "", false) {
+            Some(k) => k,
+            None => continue,
         };
-        if best.as_ref().map(|(_, r)| rank > *r).unwrap_or(true) {
-            best = Some((url, rank));
+        let rank = match kind {
+            super::web_media::WebMediaKind::Hls => 3,
+            super::web_media::WebMediaKind::Dash => 3,
+            super::web_media::WebMediaKind::Video => 2,
+        };
+        if best.as_ref().map(|(_, r, _)| rank > *r).unwrap_or(true) {
+            best = Some((url, rank, kind));
         }
     }
-    let (url, _) = best?;
+    let (url, _, kind) = best?;
     let _ = base;
     Some(ParseResolution {
         url,
         headers: HashMap::new(),
         via: "http-sniff".into(),
+        web_media_kind: Some(kind.as_str().to_string()),
     })
 }
 
@@ -491,5 +504,20 @@ mod tests {
         assert!(is_media_url("https://v.test/a.m3u8?token=1"));
         assert!(!is_media_url("https://v.test/watch/1.html"));
         assert!(!is_media_url("https://v.test/error.mp4"));
+    }
+
+    #[test]
+    fn html_sniff_rejects_single_fragments() {
+        // 对齐上游 73f58a9aa6：HTML 嗅探时单个分片不能当播放目标。
+        let only_fragments = r#"<video><source src="https://cdn.test/seg-013.ts"></video>
+            <script>window.u="https://cdn.test/init.mp4"</script>"#;
+        assert!(scan_html(only_fragments, "https://p.test/").is_none());
+        // 有清单时优先选清单，忽略分片。
+        let mixed = r#"<script>"https://cdn.test/seg-013.ts","https://cdn.test/a.m3u8"</script>"#;
+        let hit = scan_html(mixed, "https://p.test/").expect("应识别清单");
+        assert_eq!(hit.url, "https://cdn.test/a.m3u8");
+        // 完整 mp4 仍可识别。
+        let mp4 = r#"<video src="https://cdn.test/movie.mp4"></video>"#;
+        assert_eq!(scan_html(mp4, "https://p.test/").map(|h| h.url).as_deref(), Some("https://cdn.test/movie.mp4"));
     }
 }

@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { parseQualityChoices, variantName } from './quality-rules';
+import { classifyWebMedia, type WebMediaKind } from './web-media';
 
 // 供外部（播放器清晰度切换）复用；types 层只导出类型，避免运行期循环依赖。
 export type { EpisodeQualities } from './quality-rules';
@@ -417,6 +418,8 @@ export interface ParseResolution {
   url: string;
   headers: Record<string, string>;
   via: string;
+  /** 嗅探确认的媒体类型（无后缀 HLS/DASH 也能识别），对齐上游 webMediaKind。 */
+  webMediaKind?: 'video' | 'hls' | 'dash';
 }
 
 /** 按订阅 parses[] 执行 VIP / 网页解析。 */
@@ -718,6 +721,8 @@ export interface PlayResult {
   alternatives?: PlayResult[];
   /** 本条流的清晰度标签（如 4K / 1080P），用于清晰度切换与去重。 */
   qualityLabel?: string;
+  /** 网页嗅探确认的媒体类型（无后缀 HLS/DASH/视频也可识别），对齐上游 webMediaKind。 */
+  webMediaKind?: 'video' | 'hls' | 'dash';
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -925,7 +930,11 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
 
   const parts = splitUrlHeaders(target);
   const headers = { ...parts.headers, ...parseHeaders(map['header'] ?? map['headers']) };
-  const common = { parse, flag, headers, message };
+  // 上游可透传嗅探确认的媒体类型（无后缀 HLS/DASH 识别）。
+  const rawKind = map['webMediaKind'] ?? map['web_media_kind'];
+  const webMediaKind: WebMediaKind | undefined =
+    rawKind === 'video' || rawKind === 'hls' || rawKind === 'dash' ? rawKind : undefined;
+  const common = { parse, flag, headers, message, webMediaKind };
 
   if (/^magnet:/i.test(parts.url) || /^ed2k:\/\//i.test(parts.url)) {
     return playResult({ ...common, url: '', externalLink: parts.url, message: message || '磁力/电驴链接，请使用系统播放器或 BT 引擎' });
@@ -936,7 +945,8 @@ export function normalizeSpiderPlay(input: unknown, flag = ''): PlayResult {
   if (parts.url.startsWith('proxy://')) {
     return playResult({ ...common, url: parts.url, message: message || '该源需要蜘蛛本地代理路由' });
   }
-  if (parse !== 0 || isLikelyVideoPage(parts.url)) {
+  // 上游 play_page_unwrap：嗅探已确认媒体类型（尤其无后缀 HLS）时，不再当网页抓取。
+  if (parse !== 0 || (!webMediaKind && isLikelyVideoPage(parts.url))) {
     return playResult({ ...common, url: parts.url, parse: 1, message: message || '该线路需要网页解析' });
   }
   if (!isPlayableMediaUrl(parts.url)) {

@@ -29,6 +29,7 @@ pub mod syncplay;
 pub mod tv_assist;
 pub mod uc_tv;
 pub mod vod_parse;
+pub mod web_media;
 pub mod webdav;
 pub mod web_login;
 pub mod xunlei;

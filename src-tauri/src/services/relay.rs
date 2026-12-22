@@ -46,6 +46,9 @@ pub fn start() {
             let referer = params.get("referer").cloned();
             let cookie = params.get("cookie").cloned();
             let rewrite_m3u8 = params.get("m3u8").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+            // 对齐上游 73f58a9aa6：嗅探确认的 HLS 有时无后缀、响应仅 text/plain。
+            // hls=1 仅用于本地路由判定，不修改带签名的源地址，也不传给分片。
+            let hls_hint = params.get("hls").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
             let no_ad = params.get("noad").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
 
             let mut builder = client.get(&target);
@@ -82,9 +85,11 @@ pub fn start() {
             let body = response.bytes().unwrap_or_default().to_vec();
 
             // m3u8 改写：把相对分片/密钥地址改成走本中继，保证鉴权头不丢。
-            let is_m3u8 = content_type.contains("mpegurl")
+            let looks_m3u8 = hls_hint
+                || content_type.contains("mpegurl")
                 || target.to_ascii_lowercase().ends_with(".m3u8")
                 || String::from_utf8_lossy(&body[..body.len().min(64)]).starts_with("#EXTM3U");
+            let is_m3u8 = looks_m3u8;
             let final_body = if rewrite_m3u8 && is_m3u8 {
                 rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params)
                     .into_bytes()

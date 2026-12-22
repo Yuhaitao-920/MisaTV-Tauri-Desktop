@@ -1207,6 +1207,7 @@ pub async fn resolve_parse<R: tauri::Runtime>(
                             } else {
                                 hit.via
                             },
+                            ..Default::default()
                         })
                     }
                     _ => services::parse_service::http_sniff(&url, &h).await,

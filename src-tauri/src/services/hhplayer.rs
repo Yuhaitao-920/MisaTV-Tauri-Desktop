@@ -199,6 +199,7 @@ pub async fn resolve(
             url: direct.to_string(),
             headers: headers.clone(),
             via: "hhplayer:native".into(),
+            ..Default::default()
         });
     }
     if let Some(hit) = extract_parse_result(&text) {

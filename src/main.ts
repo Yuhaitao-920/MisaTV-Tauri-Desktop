@@ -3751,15 +3751,18 @@ async function doEnterPlayer(
  *  本机中继用 reqwest 带频道 UA / Referer 取清单并递归改写分片，且容忍证书问题；
  *  直连时 mpv 的 curl 可能报 HTTP 660（SSL 证书）或防盗链失败，界面只剩
  *  「使用系统播放器打开」——直播必须留在应用内，所以这里统一走内置中继。 */
-function liveRelayUrl(raw: string, ua: string, referer: string): string {
+function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' | 'hls' | 'dash'): string {
   try {
     const u = new URL(raw);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return raw;
     if (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1') return raw;
-    if (!u.pathname.toLowerCase().endsWith('.m3u8')) return raw;
+    const isHls = kind === 'hls' || u.pathname.toLowerCase().endsWith('.m3u8');
+    // 对齐上游 73f58a9aa6：嗅探确认的无后缀 HLS 也走本机中继并带 hls=1 提示。
+    if (!isHls) return raw;
     const q = new URLSearchParams();
     q.set('url', raw);
     q.set('m3u8', '1');
+    if (kind === 'hls') q.set('hls', '1');
     if (ua.trim()) q.set('ua', ua.trim());
     if (referer.trim()) q.set('referer', referer.trim());
     return `http://127.0.0.1:9978/?${q.toString()}`;
