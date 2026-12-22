@@ -205,11 +205,29 @@ input { outline: none; }
 .updating-row__spin svg { width: 15px; height: 15px; animation: spin 2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* 分类条：分类横滑、筛选按钮固定右侧；胶囊参数对齐上游 _Chip。 */
+/* 首页续播架（对齐上游 9b9b `_ScreeningShelf._resumeCard`）：紧凑横排、只展示真实进度。 */
+.resume-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; padding: 0 0 10px; }
+.resume-card {
+  display: flex; align-items: center; gap: 10px; min-height: 79px; padding: 0 10px 0 8px;
+  background: var(--card); border: 1px solid var(--divider); border-radius: 12px;
+  color: var(--text); text-align: left; cursor: pointer; font-family: var(--font-body); overflow: hidden;
+}
+.resume-card:hover { border-color: var(--accent); }
+.resume-card__cover { width: 42px; height: 63px; flex: 0 0 42px; border-radius: 6px; object-fit: cover; background: var(--card-2); }
+.resume-card__cover--ph { display: grid; place-items: center; font-size: 18px; font-weight: 800; color: var(--accent); }
+.resume-card__body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
+.resume-card__title { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resume-card__info { font-size: 11px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.resume-card__progress { display: block; height: 3px; border-radius: 3px; background: var(--divider); margin-top: 3px; overflow: hidden; }
+.resume-card__progress > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.resume-card__cta { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 12px; font-weight: 600; }
+.resume-card__cta svg { width: 32px; height: 32px; }
+
+/* 上游 9b9b：抵消首项 labelPadding，使「推荐」与海报网格左缘对齐。 */
 .category-bar { display: flex; align-items: center; gap: 10px; padding: 0 0 10px; }
 .chips {
   display: flex; gap: 8px; overflow-x: auto; min-width: 0; flex: 1;
-  scrollbar-width: none; align-items: center; padding: 0;
+  scrollbar-width: none; align-items: center; padding: 0; margin-left: -16px;
 }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
@@ -1138,20 +1156,27 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .lib-seg svg { width: 17px; height: 17px; }
 .lib-seg small { font-size: 11px; font-weight: 600; opacity: .7; }
 .lib-seg.is-active { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); font-weight: 700; }
+/* 追片页紧凑网格（对齐上游 9b9b library_entry.dart LibraryEntryGrid / LibraryEntryCard） */
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
 .lib-row {
-  position: relative; display: flex; align-items: center; gap: 6px;
-  background: var(--card); border: 1px solid var(--divider); border-radius: var(--r-card);
-  padding: 10px 12px; margin-bottom: 10px;
+  position: relative; display: flex; align-items: center; min-height: 122px;
+  background: var(--card); border: 1px solid var(--divider); border-radius: 12px;
+  padding: 10px; overflow: hidden;
 }
 .lib-row__open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 0; text-align: left; background: none; border: 0; color: inherit; }
-.lib-row__thumb { width: 52px; height: 68px; flex: 0 0 52px; border-radius: 9px; object-fit: cover; background: var(--card-2); }
-.lib-row__thumb--ph { display: grid; place-items: center; font-size: 24px; font-weight: 800; color: var(--accent); }
-.lib-row__body { flex: 1; min-width: 0; display: block; }
-.lib-row__title { display: block; font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-row__sub { display: block; font-size: 11px; color: var(--text-faint); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lib-row__progress { display: block; height: 3px; border-radius: 3px; background: var(--divider); margin-top: 10px; overflow: hidden; }
+.lib-row__thumb { width: 68px; height: 102px; flex: 0 0 68px; border-radius: 7px; object-fit: cover; background: var(--card-2); }
+.lib-row__thumb--ph { display: grid; place-items: center; font-size: 26px; font-weight: 800; color: var(--accent); }
+.lib-row__body { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 3px; padding-right: 30px; }
+.lib-row__title { display: flex; align-items: center; gap: 8px; font-size: 16px; font-weight: 600; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-row__badge { flex: 0 0 auto; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.lib-row__sub { display: block; font-size: 13px; line-height: 1.35; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-row__status { display: flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.35; color: var(--text-faint); margin-top: 2px; }
+.lib-row__status-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-row__play { display: inline-flex; color: var(--accent); }
+.lib-row__play svg { width: 16px; height: 16px; }
+.lib-row__progress { display: block; height: 3px; border-radius: 3px; background: var(--divider); margin-top: 4px; overflow: hidden; }
 .lib-row__progress > span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
-.lib-row__del { flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; color: var(--text-faint); font-size: 12px; background: none; border: 0; }
+.lib-row__del { position: absolute; top: 8px; right: 8px; width: 30px; height: 30px; border-radius: 50%; color: var(--text-faint); font-size: 12px; background: none; border: 0; }
 .lib-row__del:hover { background: var(--accent-soft); color: var(--danger); }
 
 /* ============================================================

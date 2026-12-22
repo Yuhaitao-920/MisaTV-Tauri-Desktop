@@ -234,6 +234,7 @@ pub fn run() {
             commands::xunlei_login_refresh,
             commands::xunlei_logout,
             commands::xunlei_set_enabled,
+            commands::xunlei_open_magnet,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

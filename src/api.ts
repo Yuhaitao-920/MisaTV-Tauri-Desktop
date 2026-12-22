@@ -842,7 +842,7 @@ function parseHeaders(raw: unknown): Record<string, string> {
   return out;
 }
 
-function playResult(options: Partial<PlayResult> & Pick<PlayResult, 'url'>): PlayResult {
+export function playResult(options: Partial<PlayResult> & Pick<PlayResult, 'url'>): PlayResult {
   return {
     parse: 0,
     flag: '',
@@ -2425,4 +2425,17 @@ export async function xunleiLoginRefresh(refreshToken: string): Promise<XunleiAc
 export async function xunleiLogout(): Promise<XunleiAccount> { return invoke<XunleiAccount>('xunlei_logout'); }
 export async function xunleiSetEnabled(enabled: boolean): Promise<XunleiAccount> {
   return invoke<XunleiAccount>('xunlei_set_enabled', { enabled });
+}
+
+/** 迅雷云盘离线下载结果（对齐上游 XunleiCloudPlay）。 */
+export interface XunleiCloudPlay {
+  url: string;
+  title: string;
+  fileName: string;
+  infoHash: string;
+  headers: Record<string, string>;
+}
+
+export async function xunleiOpenMagnet(magnet: string, title = ''): Promise<XunleiCloudPlay> {
+  return invoke<XunleiCloudPlay>('xunlei_open_magnet', { magnet, title });
 }

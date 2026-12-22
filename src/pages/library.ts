@@ -14,8 +14,12 @@ type Row = {
   title: string;
   cover?: string;
   progress: number;
+  /** 副标题（集名 / 来源，对齐上游 LibraryEntryCard.subtitle）。 */
   sub: string;
+  /** 状态行（观看至 / 更新提示 / 备注，对齐上游 LibraryEntryCard.status）。 */
+  status: string;
   source: string;
+  hasUpdate?: boolean;
 };
 
 export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history'): string {
@@ -26,16 +30,21 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
         title: h.title,
         cover: h.cover,
         progress: h.progress,
-        sub: `观看至 ${formatTime(h.progress)}`,
-        source: extractSource(h.title),
+        sub: [h.episodeName || h.remarks || '', h.sourceName || extractSource(h.title)].filter(Boolean).join(' · '),
+        status: h.progress > 0 ? `观看至 ${formatTime(h.progress)}` : '开始观看',
+        source: h.sourceName || extractSource(h.title),
       }))
     : memberFavorites(state).map((f) => ({
         id: f.id,
-        title: f.title,
+        title: f.displayTitle || f.title,
         cover: f.cover,
         progress: 0,
-        sub: '已收藏',
+        sub: [extractSource(f.title), f.remarks].filter(Boolean).join(' · '),
+        status: f.hasUpdate && f.updateNote
+          ? f.updateNote
+          : (f.note || f.remarks || '已收藏'),
         source: extractSource(f.title),
+        hasUpdate: !!f.hasUpdate,
       }));
 
   const sourceCounts = new Map<string, number>();
@@ -78,7 +87,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
           : ''
       }
 
-      <div id="lib-list">
+      <div id="lib-list" class="lib-grid">
         ${renderRows(raw)}
       </div>
       ${
@@ -93,20 +102,26 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
     </div>`;
 }
 
+/**
+ * 紧凑片库卡片（对齐上游 9b9b `library_entry.dart` LibraryEntryCard）：
+ * 68×102 封面左置 + 标题 16px / 副标题 13px / 状态 12px 右置 + 操作按钮，
+ * 外层由 `.lib-grid` 按 minWidth 320 / gap 14 自适应 1..6 列。
+ */
 function renderRows(items: Row[]): string {
   return items
     .map(
       (item) => `
-        <div class="lib-row" data-id="${escapeHtml(item.id)}" data-source="${escapeHtml(item.source)}" data-search="${escapeHtml((item.title + ' ' + item.source + ' ' + item.sub).toLowerCase())}">
+        <div class="lib-row" data-id="${escapeHtml(item.id)}" data-source="${escapeHtml(item.source)}" data-search="${escapeHtml((item.title + ' ' + item.source + ' ' + item.sub + ' ' + item.status).toLowerCase())}">
           <button class="lib-row__open" data-open="${escapeHtml(item.id)}" data-title="${escapeHtml(item.title)}">
-            ${relayImageUrl(item.cover) ? `<img class="lib-row__thumb" src="${escapeHtml(relayImageUrl(item.cover))}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="lib-row__thumb lib-row__thumb--ph">${escapeHtml(item.title.slice(0, 1) || '?')}</div>`}
+            ${relayImageUrl(item.cover) ? `<img class="lib-row__thumb" src="${escapeHtml(relayImageUrl(item.cover))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : `<div class="lib-row__thumb lib-row__thumb--ph">${escapeHtml(item.title.slice(0, 1) || '?')}</div>`}
             <span class="lib-row__body">
-              <span class="lib-row__title">${escapeHtml(item.title)}</span>
-              <span class="lib-row__sub">${item.source ? escapeHtml(item.source) + ' · ' : ''}${escapeHtml(item.sub)}</span>
+              <span class="lib-row__title">${escapeHtml(item.title)}${item.hasUpdate ? '<span class="lib-row__badge">有更新</span>' : ''}</span>
+              ${item.sub ? `<span class="lib-row__sub">${escapeHtml(item.sub)}</span>` : ''}
+              <span class="lib-row__status">${item.progress > 0 ? `<span class="lib-row__play">${icons.play}</span>` : ''}<span class="lib-row__status-text">${escapeHtml(item.status)}</span></span>
               ${item.progress > 0 ? renderProgress(item.progress) : ''}
             </span>
           </button>
-          <button class="lib-row__del" data-del="${escapeHtml(item.id)}" title="移除">✕</button>
+          <button class="lib-row__del" data-del="${escapeHtml(item.id)}" title="移除" aria-label="移除">✕</button>
         </div>`,
     )
     .join('');

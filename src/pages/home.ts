@@ -21,6 +21,16 @@ export function coverHtml(cover: string | null | undefined, title: string, lazy 
 const quoteTimers = new WeakMap<HTMLElement, number>();
 const quoteUnsubs = new WeakMap<HTMLElement, () => void>();
 
+/** 首页「继续观看」紧凑横排续播卡（对齐上游 9b9b `_ScreeningShelf._resumeCard`）。 */
+export interface ResumePick {
+  key: string;
+  title: string;
+  cover?: string;
+  info: string;
+  /** 0..1 真实观看进度。 */
+  progress: number;
+}
+
 export interface HomeRenderState {
   /** 当前选中的站点名；不传则回退到 siteNames[0]。 */
   activeSiteName?: string;
@@ -45,6 +55,8 @@ export interface HomeRenderState {
   loadError?: string;
   /** 分类下钻路径（上游 _folders），非空时显示「返回」条。 */
   folderPath?: string[];
+  /** 真实历史续播条；只展示有进度的条目，不用推荐海报补位（对齐 _compactHome）。 */
+  resumePicks?: ResumePick[];
 }
 
 export function renderHome(
@@ -106,6 +118,23 @@ export function renderHome(
             : `<button class="icon-btn" data-action="add-source" title="导入配置">${icons.addCircle}</button>`
         }
       </div>
+
+      ${
+        !loading && !loadError && !folderPath.length && activeCat === '' && (state.resumePicks?.length ?? 0)
+          ? `<div class="resume-shelf">${state.resumePicks!.map((p) => `
+              <button class="resume-card" data-resume="${escapeHtml(p.key)}" title="继续观看">
+                ${relayImageUrl(p.cover)
+                  ? `<img class="resume-card__cover" src="${escapeHtml(relayImageUrl(p.cover))}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">`
+                  : `<span class="resume-card__cover resume-card__cover--ph">${escapeHtml(p.title.slice(0, 1) || '?')}</span>`}
+                <span class="resume-card__body">
+                  <span class="resume-card__title">${escapeHtml(p.title)}</span>
+                  <span class="resume-card__info">${escapeHtml(p.info)}</span>
+                  <span class="resume-card__progress"><span style="width:${Math.max(2, Math.min(100, Math.round(p.progress * 100)))}%"></span></span>
+                </span>
+                <span class="resume-card__cta">${icons.play}<span>继续观看</span></span>
+              </button>`).join('')}</div>`
+          : ''
+      }
 
       <div class="category-bar">
         <div class="chips">
@@ -208,6 +237,8 @@ export interface HomeHandlers {
   onPage?: (delta: number) => void;
   onRetry?: () => void;
   onFolderBack?: () => void;
+  /** 首页续播架点击（历史条目 key）。 */
+  onResume?: (key: string) => void;
 }
 
 export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
@@ -244,6 +275,9 @@ export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
   });
   root.querySelectorAll<HTMLButtonElement>('[data-title]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.openDetail(btn.dataset.id ?? '', btn.dataset.title ?? ''));
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-resume]').forEach((btn) => {
+    btn.addEventListener('click', () => handlers.onResume?.(btn.dataset.resume ?? ''));
   });
   root.querySelectorAll<HTMLButtonElement>('[data-action="push-play"]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onPushPlay?.());

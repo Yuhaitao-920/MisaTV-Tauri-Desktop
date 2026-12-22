@@ -2898,6 +2898,16 @@ pub fn xunlei_set_enabled(
     Ok(services::xunlei::set_enabled(&store, enabled))
 }
 
+/// 磁力提交迅雷云盘离线下载，完成后返回可直接播放的地址与请求头（对齐上游 openMagnet）。
+#[tauri::command]
+pub async fn xunlei_open_magnet(
+    store: State<'_, StateStore>,
+    magnet: String,
+    title: String,
+) -> Result<services::xunlei::CloudPlay, String> {
+    services::xunlei::open_magnet(&store, &magnet, &title).await
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

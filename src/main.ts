@@ -47,6 +47,8 @@ import {
   xunleiLoginRefresh,
   xunleiLogout,
   xunleiSetEnabled,
+  xunleiOpenMagnet,
+  playResult,
   type LanDevice,
   type LanFlowPayload,
   type LanFlowProgress,
@@ -113,7 +115,7 @@ import {
 import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
-import { bindHome, renderHome } from './pages/home';
+import { bindHome, renderHome, type ResumePick } from './pages/home';
 import {
   resolveFilterConfig, filterActive, blocksVod, blocksCategory,
   type ContentFilterConfig,
@@ -1223,8 +1225,38 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
     pageCount: list.pageCount,
     hasMore: !!list.pageCount && list.page < list.pageCount,
     hiddenCount,
+    resumePicks: collectHomeResumePicks(),
   });
   bindHome(host, homeHandlers(host, filtered));
+}
+
+/**
+ * 首页真实续播条（对齐上游 9b9b `_compactHome`：只展示真实进度，不用推荐海报补位）。
+ * 按最近观看降序取前 3 条，同一影片去重，进度优先按 durationMs / positionMs 计算。
+ */
+function collectHomeResumePicks(): ResumePick[] {
+  const hist = [...memberHistory(store.state)]
+    .filter((h) => h.progress > 0)
+    .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  const picks: ResumePick[] = [];
+  const seen = new Set<string>();
+  for (const h of hist) {
+    const identity = h.vodId || h.title;
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    const ratio = h.durationMs && h.durationMs > 0
+      ? Math.min(1, (h.positionMs ?? h.progress * 1000) / h.durationMs)
+      : Math.min(0.98, (h.progress % 2700) / 2700);
+    picks.push({
+      key: h.id,
+      title: h.title,
+      cover: h.cover,
+      info: [h.episodeName, h.sourceName].filter(Boolean).join(' · '),
+      progress: Math.max(0.02, ratio),
+    });
+    if (picks.length >= 3) break;
+  }
+  return picks;
 }
 
 /**
@@ -1543,8 +1575,44 @@ function ensureDefaultSite() {
 }
 
 /** 首页统一的事件绑定，缓存渲染与实时渲染共用。 */
+/** 打开历史/收藏条目（追片页与首页续播架共用，续播定位口径一致）。 */
+function openLibraryEntry(id: string, title: string, fromHistory: boolean) {
+  const all = [...memberHistory(store.state), ...memberFavorites(store.state)];
+  const found = all.find((h) => h.id === id);
+  // 历史续播（对齐上游 resolveHistoryResume）：仅历史条目带续播元数据，
+  // 详情就绪后按精确集身份安全定位；冲突/缺集/歧义由纯规则拒绝，不猜集。
+  pendingHistoryResume = null;
+  if (fromHistory && found && 'progress' in found) {
+    const h = found as typeof found & {
+      flag?: string; episodeName?: string; rawUrl?: string; url?: string;
+      positionMs?: number; progress?: number;
+    };
+    pendingHistoryResume = {
+      id,
+      flag: h.flag,
+      episodeName: h.episodeName,
+      rawUrl: h.rawUrl || h.url,
+      resumeSec: h.positionMs ? h.positionMs / 1000 : (h.progress ?? 0),
+    };
+  }
+  const hFound = found as (typeof found & {
+    sourceName?: string; sourceKey?: string; vodId?: string;
+  });
+  openDetail(id, title, found ? {
+    id: hFound.vodId || id,
+    name: title,
+    cover: found.cover,
+    source: hFound.sourceName || hFound.sourceKey || undefined,
+    sourceKeyFallback: hFound.sourceKey,
+  } as Vod & { sourceKeyFallback?: string } : null);
+}
+
 function homeHandlers(host: HTMLElement, list?: VodList) {
   return {
+    onResume: (key: string) => {
+      const h = memberHistory(store.state).find((x) => x.id === key);
+      openLibraryEntry(key, h?.title ?? '', true);
+    },
     onHomeSearch: () => { currentTab = 'search'; void renderTab(); },
     onPage: (delta: number) => {
       const cur = list?.page ?? 1;
@@ -3065,36 +3133,7 @@ async function renderTab() {
           libraryTab = tab;
           void renderTab();
         },
-        onOpen: (id, title) => {
-          const all = [...memberHistory(store.state), ...memberFavorites(store.state)];
-          const found = all.find((h) => h.id === id);
-          // 历史续播（对齐上游 resolveHistoryResume）：仅历史条目带续播元数据，
-          // 详情就绪后按精确集身份安全定位；冲突/缺集/歧义由纯规则拒绝，不猜集。
-          pendingHistoryResume = null;
-          if (libraryTab === 'history' && found && 'progress' in found) {
-            const h = found as typeof found & {
-              flag?: string; episodeName?: string; rawUrl?: string; url?: string;
-              positionMs?: number; progress?: number;
-            };
-            pendingHistoryResume = {
-              id,
-              flag: h.flag,
-              episodeName: h.episodeName,
-              rawUrl: h.rawUrl || h.url,
-              resumeSec: h.positionMs ? h.positionMs / 1000 : (h.progress ?? 0),
-            };
-          }
-          const hFound = found as (typeof found & {
-            sourceName?: string; sourceKey?: string; vodId?: string;
-          });
-          openDetail(id, title, found ? {
-            id: hFound.vodId || id,
-            name: title,
-            cover: found.cover,
-            source: hFound.sourceName || hFound.sourceKey || undefined,
-            sourceKeyFallback: hFound.sourceKey,
-          } as Vod & { sourceKeyFallback?: string } : null);
-        },
+        onOpen: (id, title) => openLibraryEntry(id, title, libraryTab === 'history'),
         onCleared: () => void renderTab(),
         onOpenFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
         // 单条删除修复：历史走 removeHistory（带墓碑防复活），收藏走取消收藏；
@@ -3601,6 +3640,32 @@ async function enterPlayer(title: string, url: string, allowLogin = true, extraH
   }
 }
 
+/** 磁力优先提交迅雷云盘离线下载（对齐上游 torrent_play.dart / xunlei_cloud.dart::openMagnet）。 */
+async function tryMagnetCloudPlay(
+  magnet: string,
+  title: string,
+): Promise<import('./api').PlayResult | null> {
+  const s = store.state?.settings;
+  const acc = store.state?.xunleiAccount;
+  if (!s?.magnetPreferThunder || !acc?.enabled || !acc.accessToken) return null;
+  if (!/^magnet:/i.test(magnet)) return null;
+  showToast('磁力已提交迅雷云盘离线下载，云端完成后将自动播放…');
+  try {
+    const cloud = await xunleiOpenMagnet(magnet, title);
+    showToast(`迅雷云盘已完成：${cloud.fileName || cloud.title}`);
+    return playResult({
+      url: cloud.url,
+      flag: 'xunlei-cloud',
+      headers: cloud.headers ?? {},
+      playable: true,
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    showToast(`迅雷云盘离线下载失败：${msg}，已回退系统播放器`);
+    return null;
+  }
+}
+
 async function doEnterPlayer(
   title: string,
   url: string,
@@ -3627,13 +3692,20 @@ async function doEnterPlayer(
     try {
       const resolved = await resolvePlay(key, flag, url);
       play = normalizeSpiderPlay(resolved, flag);
-      if (play.externalLink) {
-        // 磁力/电驴：内置 mpv 不处理，交给系统播放器。
-        void openExternal(play.externalLink);
-        return;
-      }
     } catch (e) {
       resolveError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  // 磁力/电驴：开关开启且迅雷云盘已登录时先提交云端离线下载，拿直链进内置播放器；
+  // 未登录 / 关闭 / 失败一律回退系统播放器（对齐上游 torrent_play.dart）。
+  if (play.externalLink) {
+    const cloud = await tryMagnetCloudPlay(play.externalLink, title);
+    if (cloud) {
+      play = cloud;
+    } else {
+      void openExternal(play.externalLink);
+      return;
     }
   }
 

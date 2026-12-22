@@ -668,3 +668,308 @@ pub fn set_enabled(store: &StateStore, enabled: bool) -> XunleiAccount {
     });
     store.snapshot().xunlei_account
 }
+
+// ---------- 磁力提交迅雷云盘离线下载（对齐上游 xunlei_cloud.dart::openMagnet） ----------
+
+const DOWNLOAD_UA: &str =
+    "Dalvik/2.1.0 (Linux; U; Android 12; M2004J7AC Build/SP1A.210812.016)";
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CloudPlay {
+    pub url: String,
+    pub title: String,
+    pub file_name: String,
+    pub info_hash: String,
+    pub headers: std::collections::HashMap<String, String>,
+}
+
+#[derive(Clone, Debug)]
+struct CloudFile {
+    id: String,
+    name: String,
+    size: u64,
+    kind: String,
+    web_content_link: String,
+    media_urls: Vec<String>,
+}
+
+impl CloudFile {
+    fn from_json(json: &Value) -> Self {
+        let mut media_urls = Vec::new();
+        if let Some(medias) = json.get("medias").and_then(|v| v.as_array()) {
+            for item in medias {
+                if let Some(url) = item.get("link").and_then(|l| l.get("url")).and_then(|u| u.as_str()) {
+                    let url = url.trim();
+                    if !url.is_empty() {
+                        media_urls.push(url.to_string());
+                    }
+                }
+            }
+        }
+        Self {
+            id: text(json.get("id")),
+            name: text(json.get("name")),
+            size: text(json.get("size")).parse().unwrap_or(0),
+            kind: text(json.get("kind")),
+            web_content_link: text(json.get("web_content_link")),
+            media_urls,
+        }
+    }
+
+    fn is_folder(&self) -> bool {
+        self.kind == "drive#folder"
+    }
+}
+
+/// 按片名线索优先、其次最大视频挑正片（对齐上游 `_pickCloudVideo`）。
+fn pick_cloud_video(files: &[CloudFile], prefer_name: &str) -> Option<CloudFile> {
+    let mut videos: Vec<&CloudFile> = files
+        .iter()
+        .filter(|f| !f.is_folder() && f.size > 0 && crate::services::local_media::is_video_file(&f.name))
+        .collect();
+    if videos.is_empty() {
+        return None;
+    }
+    let hint = stem_key(prefer_name);
+    if !hint.is_empty() {
+        for file in &videos {
+            let key = stem_key(&file.name);
+            if !key.is_empty() && (key.contains(&hint) || hint.contains(&key)) {
+                return Some((*file).clone());
+            }
+        }
+    }
+    videos.sort_by(|a, b| b.size.cmp(&a.size));
+    videos.first().map(|f| (*f).clone())
+}
+
+fn stem_key(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower
+        .rsplit_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or(lower.as_str());
+    stem.chars()
+        .filter(|c| c.is_alphanumeric() || c.is_alphabetic())
+        .collect()
+}
+
+async fn cloud_api(
+    client: &reqwest::Client,
+    headers: &reqwest::header::HeaderMap,
+    method: reqwest::Method,
+    path: &str,
+    query: &[(&str, &str)],
+    body: Option<Value>,
+) -> Result<Value, String> {
+    let url = format!("{}{}", API_BASE, path);
+    let mut req = client.request(method, url).headers(headers.clone()).query(query);
+    if let Some(body) = body {
+        req = req.json(&body);
+    }
+    let response = req.send().await.map_err(|e| format!("迅雷云盘请求失败：{}", e))?;
+    let status = response.status();
+    let raw = response.text().await.map_err(|e| e.to_string())?;
+    let value: Value = serde_json::from_str(&raw)
+        .map_err(|_| format!("迅雷云盘返回异常（HTTP {}）", status.as_u16()))?;
+    if let Some(err) = api_error(&value) {
+        let code = text(value.get("error_code").or_else(|| value.get("errorCode")));
+        if code == "9" {
+            return Err("迅雷云盘触发安全验证（错误码 9），请稍后重试".into());
+        }
+        return Err(format!("迅雷云盘：{}", err));
+    }
+    Ok(value)
+}
+
+async fn cloud_file_by_id(
+    client: &reqwest::Client,
+    headers: &reqwest::header::HeaderMap,
+    id: &str,
+) -> Result<CloudFile, String> {
+    let path = format!("/files/{}", id);
+    let json = cloud_api(client, headers, reqwest::Method::GET, &path, &[], None).await?;
+    let file = json.get("file").unwrap_or(&json);
+    Ok(CloudFile::from_json(file))
+}
+
+async fn collect_cloud_videos(
+    client: &reqwest::Client,
+    headers: &reqwest::header::HeaderMap,
+    folder_id: &str,
+    depth: u8,
+    out: &mut Vec<CloudFile>,
+) -> Result<(), String> {
+    if depth > 3 || out.len() >= 200 {
+        return Ok(());
+    }
+    let filter = r#"{"phase":{"eq":"PHASE_TYPE_COMPLETE"},"trashed":{"eq":false}}"#;
+    let query = [
+        ("space", ""),
+        ("__type", "drive"),
+        ("refresh", "true"),
+        ("__sync", "true"),
+        ("parent_id", folder_id),
+        ("with_audit", "true"),
+        ("limit", "100"),
+        ("filters", filter),
+    ];
+    let listed = cloud_api(client, headers, reqwest::Method::GET, "/files", &query, None).await?;
+    if let Some(files) = listed.get("files").and_then(|v| v.as_array()) {
+        for item in files {
+            let file = CloudFile::from_json(item);
+            if file.id.is_empty() {
+                continue;
+            }
+            if file.is_folder() {
+                Box::pin(collect_cloud_videos(client, headers, &file.id, depth + 1, out)).await?;
+            } else if file.size > 0 && crate::services::local_media::is_video_file(&file.name) {
+                out.push(file);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 磁力链接提交到迅雷云盘并等待云端完成，返回可直接播放的地址与请求头。
+pub async fn open_magnet(
+    store: &StateStore,
+    magnet: &str,
+    title: &str,
+) -> Result<CloudPlay, String> {
+    let account = store.snapshot().xunlei_account;
+    if !account.enabled || account.access_token.trim().is_empty() {
+        return Err("迅雷云盘未登录或已关闭".into());
+    }
+    let uri = magnet.trim();
+    if !uri.to_ascii_lowercase().starts_with("magnet:") {
+        return Err("不是有效的磁力链接".into());
+    }
+    let device = ensure_device(store).await;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut headers = base_headers(&device.0);
+    if let (Ok(k), Ok(v)) = (
+        reqwest::header::HeaderName::from_bytes(b"Authorization"),
+        reqwest::header::HeaderValue::from_str(&format!("{} {}", account.token_type, account.access_token)),
+    ) {
+        headers.insert(k, v);
+    }
+
+    let add = cloud_api(
+        &client,
+        &headers,
+        reqwest::Method::POST,
+        "/files",
+        &[],
+        Some(json!({
+            "kind": "drive#file",
+            "name": "",
+            "parent_id": "",
+            "upload_type": "UPLOAD_TYPE_URL",
+            "url": { "url": uri },
+        })),
+    )
+    .await?;
+    let task_id = text(add.get("task").and_then(|t| t.get("id")));
+    if task_id.is_empty() {
+        return Err(format!("迅雷云盘未返回任务：{}", api_error(&add).unwrap_or_default()));
+    }
+
+    let mut task = add.get("task").cloned().unwrap_or(Value::Null);
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let listed = cloud_api(
+            &client,
+            &headers,
+            reqwest::Method::GET,
+            "/tasks",
+            &[("type", "offline"), ("limit", "10000")],
+            None,
+        )
+        .await?;
+        if let Some(tasks) = listed.get("tasks").and_then(|v| v.as_array()) {
+            for item in tasks {
+                if text(item.get("id")) == task_id {
+                    task = item.clone();
+                    break;
+                }
+            }
+        }
+        let phase = text(task.get("phase"));
+        if phase == "PHASE_TYPE_ERROR" {
+            return Err(format!("迅雷云盘任务失败：{}", text(task.get("message"))));
+        }
+        if phase == "PHASE_TYPE_COMPLETE" {
+            break;
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("迅雷云盘离线下载超时（任务仍在云端继续）".into());
+        }
+    }
+
+    let file_id = text(task.get("file_id"));
+    if file_id.is_empty() {
+        return Err("迅雷云盘任务完成但没有文件信息".into());
+    }
+    let file = cloud_file_by_id(&client, &headers, &file_id).await?;
+    let mut videos = Vec::new();
+    if file.is_folder() {
+        collect_cloud_videos(&client, &headers, &file.id, 0, &mut videos).await?;
+    } else {
+        videos.push(file);
+    }
+    let picked = pick_cloud_video(&videos, title)
+        .ok_or_else(|| "迅雷云盘里没有找到视频文件".to_string())?;
+    let detail = if picked.web_content_link.is_empty() {
+        cloud_file_by_id(&client, &headers, &picked.id).await?
+    } else {
+        picked.clone()
+    };
+    let mut url = detail.web_content_link.trim().to_string();
+    if url.is_empty() {
+        url = detail.media_urls.first().cloned().unwrap_or_default();
+    }
+    if url.is_empty() {
+        return Err("迅雷云盘没有返回可播放地址（可能需要会员）".into());
+    }
+    let info_hash = crate::services::bt::parse_magnet(uri)
+        .ok()
+        .and_then(|info| info.info_hash)
+        .unwrap_or_else(|| sha1_hex(uri));
+    let mut req_headers = std::collections::HashMap::new();
+    req_headers.insert("User-Agent".to_string(), DOWNLOAD_UA.to_string());
+    Ok(CloudPlay {
+        url,
+        title: if title.trim().is_empty() {
+            picked.name.clone()
+        } else {
+            title.trim().to_string()
+        },
+        file_name: picked.name,
+        info_hash,
+        headers: req_headers,
+    })
+}
+
+#[cfg(test)]
+mod cloud_play_tests {
+    use super::{pick_cloud_video, stem_key, CloudFile};
+
+    #[test]
+    fn picks_video_by_name_hint_then_size() {
+        let files = vec![
+            CloudFile { id: "1".into(), name: "sample.mp4".into(), size: 100, kind: "drive#file".into(), web_content_link: "".into(), media_urls: vec![] },
+            CloudFile { id: "2".into(), name: "庆余年.S01E01.4K.mkv".into(), size: 1000, kind: "drive#file".into(), web_content_link: "".into(), media_urls: vec![] },
+            CloudFile { id: "3".into(), name: "封面.jpg".into(), size: 99999, kind: "drive#file".into(), web_content_link: "".into(), media_urls: vec![] },
+        ];
+        let picked = pick_cloud_video(&files, "庆余年").expect("should pick");
+        assert_eq!(picked.id, "2");
+        let largest = pick_cloud_video(&files, "").expect("should pick");
+        assert_eq!(largest.id, "2");
+        assert_eq!(stem_key("庆余年.S01E01.4K.mkv"), "庆余年s01e014k");
+    }
+}
