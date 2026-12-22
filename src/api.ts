@@ -223,6 +223,12 @@ export interface AppSettings {
   liveUaPolicy?: LiveUaPolicy;
   /** 启动时自动检查更新（对齐上游 checkUpdatesOnStartup，默认开；关闭后仍可手动检查）。 */
   checkUpdatesOnStartup?: boolean;
+  /** DoH 防 DNS 污染解析（对齐上游 core/net/doh_client_io.dart）。 */
+  dohEnabled?: boolean;
+  /** TMDB v3 API Key（对齐上游 PlayerSettings.tmdbApiKey）。 */
+  tmdbApiKey?: string;
+  /** TMDB v4 Read Access Token（对齐上游 PlayerSettings.tmdbReadToken，优先于 v3 Key）。 */
+  tmdbReadToken?: string;
 }
 
 /** 一条「接口 → UA」规则（对齐上游 LiveUaRule）。 */
@@ -544,6 +550,9 @@ export const defaultSettings: AppSettings = {
   immersiveFontScale: 1,
   liveUaPolicy: { defaultUa: '', rules: [] },
   checkUpdatesOnStartup: true,
+  dohEnabled: false,
+  tmdbApiKey: '',
+  tmdbReadToken: '',
 };
 
 const fallback: AppState = {
@@ -2543,4 +2552,47 @@ export interface XunleiCloudPlay {
 
 export async function xunleiOpenMagnet(magnet: string, title = ''): Promise<XunleiCloudPlay> {
   return invoke<XunleiCloudPlay>('xunlei_open_magnet', { magnet, title });
+}
+
+/** DoH 防 DNS 污染状态（对齐上游 `doh_client_io.dart`）。 */
+export interface DohStatus {
+  enabled: boolean;
+  servers: string[];
+  cached: number;
+  proxyActive: boolean;
+}
+
+export interface DohDiagnosis {
+  host: string;
+  enabled: boolean;
+  systemAddresses: string[];
+  dohAddress: string | null;
+  poisonedSystem: boolean;
+  message: string;
+}
+
+export async function dohStatus(): Promise<DohStatus> { return invoke<DohStatus>('doh_status'); }
+export async function dohDiagnose(host = 'api.themoviedb.org'): Promise<DohDiagnosis> {
+  return invoke<DohDiagnosis>('doh_diagnose', { host });
+}
+
+/** 直播导出结果（对齐上游 `live/live_export.dart`）。 */
+export interface LiveExportResult {
+  content: string;
+  filename: string;
+  format: string;
+  channels: number;
+  savedPath: string;
+}
+
+export async function liveExport(format: 'txt' | 'm3u', name?: string, date?: string, save = true): Promise<LiveExportResult> {
+  return invoke<LiveExportResult>('live_export', { format, name, date, save });
+}
+
+/** 按片名搜索 TMDB 横图（对齐上游 `artwork_service.dart`）。 */
+export async function tmdbBackdrop(title: string, year?: string): Promise<string | null> {
+  return invoke<string | null>('tmdb_backdrop', { title, year });
+}
+export async function tmdbCredentialLabel(apiKey?: string, readToken?: string): Promise<string> {
+  return invoke<string>('tmdb_credential_label', { apiKey, readToken });
 }

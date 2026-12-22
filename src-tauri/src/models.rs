@@ -610,6 +610,16 @@ pub struct AppSettings {
     /// 默认开；关闭后仍可在「关于」里手动检查。
     #[serde(default = "default_true")]
     pub check_updates_on_startup: bool,
+    /// DoH 防 DNS 污染解析（对齐上游 core/net/doh_client_io.dart）：
+    /// 开启后取文本请求优先用 DoH 查真实 A 记录，代理生效时自动跳过。
+    #[serde(default)]
+    pub doh_enabled: bool,
+    /// TMDB v3 API Key（对齐上游 PlayerSettings.tmdbApiKey）。
+    #[serde(default)]
+    pub tmdb_api_key: String,
+    /// TMDB v4 Read Access Token（对齐上游 PlayerSettings.tmdbReadToken，优先于 v3 Key）。
+    #[serde(default)]
+    pub tmdb_read_token: String,
 }
 
 /// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
@@ -840,6 +850,9 @@ impl Default for AppSettings {
             immersive_font_scale: 1.0,
             live_ua_policy: LiveUaPolicy::default(),
             check_updates_on_startup: true,
+            doh_enabled: false,
+            tmdb_api_key: String::new(),
+            tmdb_read_token: String::new(),
         }
     }
 }
@@ -991,6 +1004,9 @@ pub struct LiveChannel {
     pub url: String,
     #[serde(default)]
     pub group: Option<String>,
+    /// 台标地址（来自 #EXTINF 的 tvg-logo，导出 M3U 时保留）。
+    #[serde(default)]
+    pub logo: String,
     /// 频道专属 UA（来自 #EXTINF 的 http-user-agent，如 AptvPlayer-UA）。
     /// 直播聚合源 live.php 必须用此 UA 请求才会 302 到真实 m3u8。
     #[serde(default)]

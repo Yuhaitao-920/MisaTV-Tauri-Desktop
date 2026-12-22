@@ -135,6 +135,7 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     let mut channels = Vec::new();
     let mut pending_name: Option<String> = None;
     let mut pending_group: Option<String> = None;
+    let mut pending_logo: Option<String> = None;
     let mut pending_ua: Option<String> = None;
     let mut pending_referer: Option<String> = None;
     let mut pending_origin: Option<String> = None;
@@ -155,6 +156,7 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
                     pending_group = Some(gt);
                 }
             }
+            pending_logo = extract_attr(name, "tvg-logo");
             // 关键：APTV / Kimentanm 频道在 #EXTINF 里带 http-user-agent / http-referer /
             // http-origin。live.php 这类聚合地址必须用频道 UA 请求才 302 到真实 m3u8，
             // 否则播放器拿到 404。上游 live_player_page 用这些属性拼 httpHeaders。
@@ -198,6 +200,7 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
             name,
             url,
             group: pending_group.take(),
+            logo: pending_logo.take().unwrap_or_default(),
             ua: pending_ua.take().unwrap_or_default(),
             referer: pending_referer.take().unwrap_or_default(),
             origin: pending_origin.take().unwrap_or_default(),

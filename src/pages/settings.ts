@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.89';
+export const APP_VERSION = 'v2.90';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -56,6 +56,8 @@ export interface SettingsHandlers {
   netdiskSummary?: string;
   /** 自定义直播 UA 摘要（对齐上游 _liveUaSubtitle） */
   liveUaSummary?: string;
+  /** TMDB 封面凭证摘要（对齐上游 TmdbCredential.label） */
+  tmdbLabel?: string;
   webdavCount?: number;
   bossKeyLabel?: string;
   appVersion?: string;
@@ -389,6 +391,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${segmentRow('immersiveFontScale', '沉浸模式字号', ['标准', '大', '特大'], (({ 1: '标准', 1.1: '大', 1.2: '特大' } as Record<string, string>)[String(s.immersiveFontScale ?? 1)] ?? '标准'), '沉浸观影模式的大屏字号倍率：标准 1.0 / 大 1.1 / 特大 1.2（对齐上游沉浸式字号）')}
         ${toggleRow('immersiveSubtitleCycle', '首页台词轮换', s.immersiveSubtitleCycle ?? true, '首页顶部每 30 秒轮换一句影视台词，点击可按片名搜索；关闭后连 LOGO 与档案名一起收起，导入按钮下移到「N 个可用站点」那一行')}
         ${toggleRow('playerStandalone', '内置播放器独立窗口', s.playerStandalone ?? false, '在软件主界面之外打开独立播放器窗口，主界面保持可见；关闭则像现在一样在软件主界面内播放')}
+        ${actionRow('feature:tmdb', 'TMDB 封面', handlers.tmdbLabel ?? '未配置（可在 TMDB 后台申请免费 API 密钥）')}
       `, true, `主题色 ● · 横条${({ compact: '紧凑', standard: '标准', large: '较大', xlarge: '超大' } as Record<string, string>)[s.barSize ?? 'standard'] ?? '标准'} · ${s.bottomBarMode === 'auto' ? '自动隐藏' : '常驻'}`)}
       ${section('界面与首页', 'widgets', s.immersiveMode ? '沉浸观影' : '标准布局', `
         ${segmentRow('categoryBrowse', '分类浏览方式', ['换页', '瀑布'], s.categoryBrowse === 'waterfall' ? '瀑布' : '换页', '换页：底部上一页 / 下一页；瀑布：滚到底自动加载下一页')}
@@ -449,6 +452,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       `, false, '追剧中心 · 多端同步 · 媒体服务器 · 本地目录')}
       ${section('网络', 'dns', proxySummary, `
         ${navRow('feature:proxy', '网络代理', proxySummary)}
+        ${toggleRow('dohEnabled', 'DoH 防 DNS 污染', s.dohEnabled ?? false, '开启后取文本请求优先用 DoH 查真实 A 记录；已走代理时自动跳过')}
+        ${actionRow('feature:doh-diag', 'DNS 污染诊断', '检测 api.themoviedb.org 的实际解析与 DoH 结果')}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
         ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
@@ -475,6 +480,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${navRow('page:dav', 'WebDAV', `${handlers.webdavCount ?? 0} 个服务器`)}
       </div>
       ${section('数据', 'download', '', `
+        ${actionRow('feature:annual-report', '年度观看报告', '实际播放时长、观看天数与作品分布（按成员隔离）')}
+        ${actionRow('feature:line-stats', '近期线路质量', '本次运行内最近线路样本；按成员隔离，仅当前窗口')}
         ${actionRow('backup-export', '备份导出')}
         ${actionRow('backup-import', '备份导入')}
         ${actionRow('log-view', '运行日志查看', '最近日志')}

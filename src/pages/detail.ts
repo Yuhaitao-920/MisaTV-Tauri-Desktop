@@ -1,4 +1,5 @@
 import { icons } from '../components/icons';
+import { tmdbBackdrop } from '../api';
 import { windowMinimize, windowClose } from '../api';
 import { relayImageUrl, type Vod } from '../api';
 import { canonicalEpisodeTokenForName } from '../matching-rules';
@@ -204,6 +205,20 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
           : ''
       }
     </div>`;
+}
+
+/**
+ * 详情页 TMDB 横图（对齐上游 `artwork_service.dart`：凭证归一 + DoH + 三图床镜像回退）。
+ * 仅在用户已配置 TMDB 凭证时调用；取到横图后异步替换 hero 背景，不阻塞首屏。
+ */
+export async function applyTmdbBackdrop(title: string, year: string): Promise<void> {
+  const url = await tmdbBackdrop(title, year).catch(() => null);
+  if (!url) return;
+  const bg = document.querySelector<HTMLElement>('#page-detail .detail-hero__bg');
+  const headline = document.querySelector<HTMLElement>('#page-detail .detail-hero__title');
+  if (!bg || !headline || headline.textContent?.trim() !== title.trim()) return;
+  const proxied = relayImageUrl(url);
+  if (proxied) bg.style.backgroundImage = `url('${proxied.replace(/'/g, '%27')}')`;
 }
 
 export function bindDetail(

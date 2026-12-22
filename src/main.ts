@@ -101,6 +101,11 @@ import {
   type Vod,
   type VodCategory,
   type VodList,
+  dohStatus,
+  dohDiagnose,
+  tmdbBackdrop,
+  tmdbCredentialLabel,
+  liveExport,
 } from './api';
 import { fetchText } from './api';
 import { EpisodeQualities } from './quality-rules';
@@ -109,6 +114,9 @@ import { classifyFailure, failureText } from './play-rules';
 import { loadQuotes } from './quote-store';
 import { normalizeDanmakuBlockWords } from './danmaku-rules';
 import { showSpecialThanksSheet } from './special-thanks';
+import { parseTmdbCredential, resolveTmdbCredential, tmdbCredentialLabel as tmdbLabel } from './tmdb-rules';
+import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
+import { lineStats } from './line-stats';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
@@ -145,7 +153,7 @@ import {
 } from './family-rules';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
-import { bindDetail, lineBlockKey, parseLines, renderDetail } from './pages/detail';
+import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
 import { bindPlayer, renderPlayer, setSyncplayActive, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
   renderDavBrowse, bindDavBrowse,
@@ -2655,6 +2663,211 @@ function openHeroFontDialog() {
   render();
 }
 
+/** DoH 防 DNS 污染诊断（对齐上游 `tmdb_network.dart::describeTmdbDns`）。 */
+function renderDohDiagnoseDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide">
+    <h2>DNS 污染诊断</h2>
+    <p>正在检测 api.themoviedb.org 的系统解析与 DoH 解析…</p>
+    <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  void Promise.all([dohStatus(), dohDiagnose('api.themoviedb.org')]).then(([status, diag]) => {
+    if (!el.isConnected) return;
+    el.querySelector('.dialog')!.innerHTML = `
+      <h2>DNS 污染诊断</h2>
+      <div class="set-group">
+        <div class="set-row"><span>DoH 防污染</span><b>${status.enabled ? '已开启' : '未开启'}</b></div>
+        <div class="set-row"><span>网络代理</span><b>${status.proxyActive ? '已走代理（域名由代理远端解析）' : '直连'}</b></div>
+        <div class="set-row"><span>DoH 端点</span><small>${status.servers.map((s) => escapeHtml(s)).join('<br>')}</small></div>
+        <div class="set-row"><span>系统解析</span><b>${diag.systemAddresses.length ? diag.systemAddresses.map(escapeHtml).join('、') : '无结果'}</b></div>
+        <div class="set-row"><span>DoH 解析</span><b>${diag.dohAddress ? escapeHtml(diag.dohAddress) : '未获取'}</b></div>
+      </div>
+      <p style="margin-top:12px;line-height:1.6">${escapeHtml(diag.message)}</p>
+      <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div>`;
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  }).catch((e) => {
+    if (!el.isConnected) return;
+    el.querySelector('p')!.textContent = `诊断失败：${String(e)}`;
+  });
+}
+
+/** TMDB 封面凭证设置（对齐上游 `artwork/tmdb_auth.dart` + 设置页 `_openArtworkSettings`）。 */
+function renderTmdbDialog() {
+  const s = store.state?.settings ?? ({} as AppSettings);
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide">
+    <h2>TMDB 封面</h2>
+    <p>填入 TMDB 后台的 v3 API Key 或 v4 Read Access Token，用于详情页横图封面。v4 Token 走请求头、不进 URL，二者同时填写时优先使用 v4。</p>
+    <div class="setting-item"><span class="setting-item__label">v3 API Key（32 位十六进制）</span>
+      <input id="tmdb-key" type="text" value="${escapeHtml(s.tmdbApiKey ?? '')}" placeholder="0123456789abcdef0123456789abcdef" /></div>
+    <div class="setting-item"><span class="setting-item__label">v4 Read Access Token（eyJ 开头）</span>
+      <input id="tmdb-token" type="text" value="${escapeHtml(s.tmdbReadToken ?? '')}" placeholder="eyJhbGciOiJIUzI1NiJ9…" /></div>
+    <div class="set-mini-hint" id="tmdb-status">${escapeHtml(tmdbLabel(s.tmdbApiKey, s.tmdbReadToken))}</div>
+    <div class="dialog__actions">
+      <button class="btn-ghost" id="tmdb-diag">DNS 诊断</button>
+      <button class="btn-ghost" data-close>取消</button>
+      <button class="btn-primary" data-save>保存</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  const keyEl = el.querySelector<HTMLInputElement>('#tmdb-key')!;
+  const tokenEl = el.querySelector<HTMLInputElement>('#tmdb-token')!;
+  const statusEl = el.querySelector<HTMLElement>('#tmdb-status')!;
+  const refresh = () => { statusEl.textContent = tmdbLabel(keyEl.value, tokenEl.value); };
+  keyEl.addEventListener('input', refresh);
+  tokenEl.addEventListener('input', refresh);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('#tmdb-diag')?.addEventListener('click', () => renderDohDiagnoseDialog());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    const apiKey = keyEl.value.trim();
+    const readToken = tokenEl.value.trim();
+    const keyCheck = parseTmdbCredential(apiKey);
+    const tokenCheck = parseTmdbCredential(readToken);
+    if ((apiKey && keyCheck.kind === 'none') || (readToken && tokenCheck.kind === 'none')) {
+      showToast(keyCheck.problem || tokenCheck.problem || 'TMDB 凭证格式不正确');
+      return;
+    }
+    const next = { ...s, tmdbApiKey: apiKey, tmdbReadToken: readToken };
+    void tmdbCredentialLabel(apiKey, readToken).catch(() => '');
+    void store.patch({ settings: next }).then(() => {
+      showToast(resolveTmdbCredential(apiKey, readToken).kind === 'none' ? '已清除 TMDB 凭证' : 'TMDB 封面凭证已保存');
+      el.remove();
+      void renderTab();
+    });
+  });
+}
+
+/** 年度观看报告（对齐上游 `viewing_stats/viewing_stats.dart` + `viewing_stats_page.dart`）。 */
+function renderAnnualReportDialog() {
+  const st = store.state;
+  const memberId = st?.activeViewerId || 'default';
+  const events = st?.viewingEvents ?? [];
+  const years = viewingYears(events, memberId);
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide" style="max-height:86vh;overflow:auto">
+    <h2>年度观看报告</h2>
+    <p>只统计实际播放经过的时长；无痕、重复与非法记录不计入，按成员隔离。</p>
+    <div id="annual-body"></div>
+    <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const body = el.querySelector<HTMLElement>('#annual-body')!;
+  if (!years.length) {
+    body.innerHTML = '<div class="set-mini-hint">当前成员还没有可统计的观看记录。播放影片并开始计时后即可生成年度报告。</div>';
+    return;
+  }
+  let selectedYear = years[0];
+  const titleOf = (workId: string): string => {
+    const fav = st?.favorites?.find((f) => `${f.sourceKey}|${f.vodId}` === workId);
+    if (fav) return fav.displayTitle || fav.title;
+    const hit = st?.history?.find((h) => `${h.sourceKey}|${h.vodId}` === workId);
+    return hit?.title || '受限或已删除的作品';
+  };
+  const render = () => {
+    const sum = summarizeViewingYear(events, memberId, selectedYear);
+    const dayMap = new Map(sum.days.map((d) => [`${d.year}-${d.month}-${d.day}`, d.activeMs]));
+    const top = sum.workTotals.slice(0, 10);
+    body.innerHTML = `
+      <div class="setting-chips" style="margin-bottom:10px">
+        ${years.map((y) => `<button class="setting-chip${y === selectedYear ? ' is-active' : ''}" data-year="${y}">${y}</button>`).join('')}
+      </div>
+      <div class="set-group">
+        <div class="set-row"><span>有效观看时长</span><b>${formatViewingDuration(sum.totalActiveMs)}</b></div>
+        <div class="set-row"><span>观看天数</span><b>${sum.activeDays} 天</b></div>
+        <div class="set-row"><span>观看作品数</span><b>${sum.workTotals.length} 部</b></div>
+        <div class="set-row"><span>有效事件 / 无痕排除</span><b>${sum.countedEvents} / ${sum.excludedIncognito}</b></div>
+      </div>
+      ${sum.days.length ? `<div class="panel__title" style="margin:12px 0 6px">观看日历（${selectedYear}）</div>
+        <div class="annual-heat" style="display:flex;flex-wrap:wrap;gap:3px">
+          ${sum.days.map((d) => `<span class="annual-heat__cell heat-${dayHeatLevel(d.activeMs)}" title="${d.year}-${d.month}-${d.day} · ${formatViewingDuration(dayMap.get(`${d.year}-${d.month}-${d.day}`) ?? 0)}"></span>`).join('')}
+        </div>` : ''}
+      <div class="panel__title" style="margin:12px 0 6px">作品时长分布</div>
+      ${top.length ? `<div class="set-group">${top.map((w, i) => `<div class="set-row"><span>${i + 1}. ${escapeHtml(titleOf(w.workId))}</span><b>${formatViewingDuration(w.activeMs)}</b></div>`).join('')}</div>`
+        : '<div class="set-mini-hint">这一年暂无作品分布。</div>'}`;
+    body.querySelectorAll<HTMLElement>('[data-year]').forEach((b) =>
+      b.addEventListener('click', () => { selectedYear = Number(b.dataset.year); render(); }));
+  };
+  render();
+}
+
+/** 近期线路质量（对齐上游 `showRecentLineStatsDialog`）。 */
+function renderLineStatsDialog() {
+  const st = store.state;
+  const memberId = st?.activeViewerId || 'default';
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide" style="max-height:86vh;overflow:auto">
+    <h2>近期线路质量</h2>
+    <p>本次运行内最近线路样本；按成员隔离，仅当前窗口，不落盘、不含播放地址。</p>
+    <div id="line-stats-body"></div>
+    <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const body = el.querySelector<HTMLElement>('#line-stats-body')!;
+  const render = () => {
+    const summary = lineStats.stats(memberId);
+    const q = st?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+    const blocked = q.blockedLines ?? [];
+    body.innerHTML = `
+      <div class="set-group">
+        <div class="set-row"><span>样本数</span><b>${summary.sampleCount} / ${summary.capacity}</b></div>
+        <div class="set-row"><span>成功 / 失败 / 取消</span><b>${summary.successCount} / ${summary.failureCount} / ${summary.cancelledCount}</b></div>
+        <div class="set-row"><span>平均取链耗时</span><b>${summary.avgElapsedMs === null ? '—' : `${summary.avgElapsedMs} ms`}</b></div>
+      </div>
+      ${summary.byLine.length ? `<div class="panel__title" style="margin:12px 0 6px">按线路统计</div>
+        <div class="set-group">${summary.byLine.map((r) => `<div class="set-row"><span>${escapeHtml(r.lineKey)}</span><b>${r.success}/${r.total} 成功 · ${r.avgElapsedMs} ms</b></div>`).join('')}</div>`
+        : '<div class="set-mini-hint">本次运行还没有取链样本；播放一次影片后即可看到线路成功率。</div>'}
+      <div class="panel__title" style="margin:12px 0 6px">屏蔽的线路（${blocked.length}）</div>
+      ${blocked.length ? `<div class="setting-chips">${blocked.map((line) => `<button class="setting-chip" data-unblock="${escapeHtml(line)}">${escapeHtml(line)} ✕</button>`).join('')}</div>`
+        : '<div class="set-mini-hint">未屏蔽任何线路。</div>'}`;
+    body.querySelectorAll<HTMLElement>('[data-unblock]').forEach((b) =>
+      b.addEventListener('click', () => {
+        const target = b.dataset.unblock ?? '';
+        void store.patch({ sourceQuality: { ...q, blockedLines: blocked.filter((x) => x !== target) } }).then(() => {
+          showToast(`已解除屏蔽 ${target}`);
+          render();
+        });
+      }));
+  };
+  render();
+}
+
+/** 直播线路导出（对齐上游 `live/live_export.dart`：TXT / M3U）。 */
+function renderLiveExportDialog() {
+  const count = store.state?.liveChannels?.length ?? 0;
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog">
+    <h2>导出直播线路</h2>
+    <p>当前共 ${count} 个频道。纯本地格式化，不发起网络请求；导出文件保存到应用数据目录 exports 下。</p>
+    <div class="dialog__actions">
+      <button class="btn-ghost" data-close>取消</button>
+      <button class="btn-tonal" data-format="txt">导出 TXT（分组格式）</button>
+      <button class="btn-primary" data-format="m3u">导出 M3U</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelectorAll<HTMLElement>('[data-format]').forEach((btn) =>
+    btn.addEventListener('click', () => {
+      const format = btn.dataset.format === 'txt' ? 'txt' : 'm3u';
+      const date = new Date();
+      const today = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+      void liveExport(format, '直播源', today, true).then((res) => {
+        el.remove();
+        if (!res.content) { showToast('没有可导出的直播频道'); return; }
+        showToast(res.savedPath ? `已导出 ${res.channels} 个频道：${res.filename}` : `已导出 ${res.channels} 个频道（未能写入文件）`);
+      }).catch((e) => { el.remove(); showToast(`导出失败：${String(e)}`); });
+    }));
+}
+
 function openFeatureFromSettings(feature: string) {
   // 二级独立页入口（对齐上游设置页 Navigator.push）。
   if (feature.startsWith('page:')) {
@@ -2680,6 +2893,18 @@ function openFeatureFromSettings(feature: string) {
     return store.patch({ settings: { ...s, [key]: value } });
   };
   switch (feature) {
+    case 'doh-diag':
+      renderDohDiagnoseDialog();
+      return;
+    case 'tmdb':
+      renderTmdbDialog();
+      return;
+    case 'annual-report':
+      renderAnnualReportDialog();
+      return;
+    case 'line-stats':
+      renderLineStatsDialog();
+      return;
     case 'xunlei-login':
       xunleiLoginDialog();
       return;
@@ -3097,6 +3322,10 @@ async function renderTab() {
   if (overlay === 'detail') {
     const blockedLines = store.state?.sourceQuality?.blockedLines ?? [];
     host.innerHTML = renderDetail(currentTitle, currentVod, blockedLines);
+    const sTmdb = store.state?.settings;
+    if (sTmdb && (sTmdb.tmdbApiKey || sTmdb.tmdbReadToken)) {
+      void applyTmdbBackdrop(currentTitle, currentVod?.year ?? '');
+    }
     bindDetail(
       host,
       (url) => openPlayer(currentTitle, url),
@@ -3287,7 +3516,7 @@ async function renderTab() {
           return list;
         },
         onRefresh: () => void renderTab(),
-        onExport: () => showToast('直播线路导出请使用设置中的备份导出'),
+        onExport: () => renderLiveExportDialog(),
         isFavorite: (key) => (store.state?.liveFavorites ?? []).includes(key),
         onToggleFavorite: async (key) => {
           const added = await toggleLiveFavorite(key);
@@ -3408,6 +3637,7 @@ async function renderTab() {
         sourceHealth: lastSourceHealth,
         isFavoriteSite,
         kazumiCount: kazumiRules().length,
+        tmdbLabel: tmdbLabel(st?.settings?.tmdbApiKey, st?.settings?.tmdbReadToken),
       }), 'setting');
       bindSettings(host, {
         page: settingsPage,
@@ -3890,11 +4120,16 @@ async function doEnterPlayer(
   let resolveError = '';
 
   if (key && url && !skipResolve) {
+    const startedAt = Date.now();
+    const memberId = store.state?.activeViewerId || 'default';
+    const lineKey = `${key}|${flag}`;
     try {
       const resolved = await resolvePlay(key, flag, url);
       play = normalizeSpiderPlay(resolved, flag);
+      lineStats.record({ memberId, lineKey, sourceKey: key, flag, elapsedMs: Date.now() - startedAt, outcome: play.url ? 'success' : 'failed', atMs: startedAt });
     } catch (e) {
       resolveError = e instanceof Error ? e.message : String(e);
+      lineStats.record({ memberId, lineKey, sourceKey: key, flag, elapsedMs: Date.now() - startedAt, outcome: 'failed', atMs: startedAt });
     }
   }
 

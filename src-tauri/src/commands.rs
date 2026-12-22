@@ -65,7 +65,39 @@ pub fn set_state(
 ) -> Result<AppState, String> {
     let next = store.patch(patch)?;
     services::proxy::apply_from_settings(&next.settings);
+    services::doh::apply_from_settings(&next.settings);
     Ok(next)
+}
+
+/// 按片名搜索 TMDB 横图（对齐上游 `artwork_service.dart`：凭证归一 + DoH + 镜像回退）。
+#[tauri::command]
+pub async fn tmdb_backdrop(
+    store: State<'_, StateStore>,
+    title: String,
+    year: Option<String>,
+) -> Result<Option<String>, String> {
+    let state = store.snapshot();
+    Ok(services::tmdb::backdrop(&title, year.as_deref().unwrap_or(""), &state.settings).await)
+}
+
+/// 设置页用的一行脱敏凭证说明（对齐上游 `TmdbCredential.label`）。
+#[tauri::command]
+pub fn tmdb_credential_label(
+    api_key: Option<String>,
+    read_token: Option<String>,
+) -> String {
+    services::tmdb::credential_label(api_key.as_deref().unwrap_or(""), read_token.as_deref().unwrap_or(""))
+}
+
+/// DoH 防 DNS 污染状态与诊断（对齐上游 `doh_client_io.dart` / `tmdb_network.dart`）。
+#[tauri::command]
+pub fn doh_status() -> serde_json::Value {
+    services::doh::status()
+}
+
+#[tauri::command]
+pub async fn doh_diagnose(host: String) -> services::doh::DohDiagnosis {
+    services::doh::diagnose(&host).await
 }
 
 /// 代理诊断状态（对齐上游 ProxyRuntime.summary / bridgePort）。
@@ -211,6 +243,12 @@ fn subscription_request(client: &reqwest::Client, url: &str) -> reqwest::Request
 /// 通过公共 DoH 解析域名。国内网络对部分订阅域名 DNS 污染/劫持时，直连会失败，
 /// 但用解析出的真实 IP + 原域名 SNI 往往可以正常完成 TLS 请求。
 async fn resolve_via_doh(host: &str) -> Vec<std::net::IpAddr> {
+    // 优先用对齐上游 `doh_client_io.dart` 的三端点解析器（含污染地址过滤与缓存）。
+    if let Some(ip) = crate::services::doh::resolve_host_direct(host).await {
+        let addr = std::net::IpAddr::V4(ip);
+        log::info!("DoH(上游端点) {} 解析 -> {}", host, addr);
+        return vec![addr];
+    }
     let client = match crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(8))
         .build()
@@ -1882,6 +1920,50 @@ pub async fn fetch_live_subscription(
     services::live::fetch_subscription(&url).await
 }
 
+/// 导出当前直播频道为 TXT / M3U（对齐上游 `live/live_export.dart`）。
+/// 纯本地格式化，不发请求；文件名由前端传本地日期，避免引入时区依赖。
+#[tauri::command]
+pub fn live_export(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    format: String,
+    name: Option<String>,
+    date: Option<String>,
+    save: Option<bool>,
+) -> serde_json::Value {
+    let state = store.snapshot();
+    let is_m3u = format.eq_ignore_ascii_case("m3u");
+    let content = if is_m3u {
+        services::live_export::render_m3u(&state.live_channels)
+    } else {
+        services::live_export::render_txt(&state.live_channels)
+    };
+    let ext = if is_m3u { "m3u" } else { "txt" };
+    let filename = services::live_export::suggested_name(
+        name.as_deref().unwrap_or("直播源"),
+        date.as_deref().unwrap_or(""),
+        ext,
+    );
+    let mut saved_path = String::new();
+    if save.unwrap_or(false) {
+        if let Ok(dir) = app.path().app_data_dir().map(|d| d.join("exports")) {
+            if std::fs::create_dir_all(&dir).is_ok() {
+                let path = dir.join(&filename);
+                if std::fs::write(&path, content.as_bytes()).is_ok() {
+                    saved_path = path.to_string_lossy().into_owned();
+                }
+            }
+        }
+    }
+    serde_json::json!({
+        "content": content,
+        "filename": filename,
+        "format": if is_m3u { "m3u" } else { "txt" },
+        "channels": state.live_channels.len(),
+        "savedPath": saved_path,
+    })
+}
+
 /// 播放前解析直播频道最终地址（跟随 302 到真实 m3u8），对齐上游 _resolveFinalUrl。
 #[tauri::command]
 pub async fn resolve_live_url(
@@ -2021,19 +2103,11 @@ pub fn export_report(
 /// 拉取用户自行配置的弹幕接口文本（XML / JSON / 纯文本），供播放器本地解析。
 #[tauri::command]
 pub async fn fetch_text(url: String) -> Result<String, String> {
-    let client = crate::services::proxy::client_builder()
-        .user_agent("MisaTV-Desktop/2.45")
-        .build()
-        .map_err(|e| e.to_string())?;
-    let resp = client.get(&url).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
-    }
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > 2 * 1024 * 1024 {
+    let text = crate::services::doh::get_text(&url, "MisaTV-Desktop/2.90").await?;
+    if text.len() > 2 * 1024 * 1024 {
         return Err("弹幕接口返回内容超过 2MB".to_string());
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(text)
 }
 
 // ---------- 媒体服务器（Emby / Jellyfin）----------

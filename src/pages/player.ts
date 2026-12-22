@@ -10,6 +10,11 @@ import {
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
 import { isDanmakuBlocked } from '../danmaku-rules';
 import { copyableText } from '../shortcuts';
+import {
+  SLEEP_TIMER_OFF, isSleepTimerActive, sleepRemainingMs, formatSleepDuration,
+  startSleepForDuration, startSleepAtEndOfVideo, checkSleepExpired, handleSleepVideoEnded,
+  type SleepTimerState,
+} from '../sleep-timer';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -445,55 +450,95 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => (toastEl.style.display = 'none'), 1500);
   };
-  // ---- 睡眠定时（对齐上游 player_page.dart SleepTimer）：到点暂停播放 ----
-  let sleepTimerId = 0;
-  let sleepDeadline = 0;
+  // ---- 睡眠定时（对齐上游 player/sleep_timer.dart）：固定时长 / 播完当前视频 ----
   const sleepBtn = root.querySelector<HTMLButtonElement>('#btn-sleep');
-  const clearSleep = () => {
-    if (sleepTimerId) window.clearInterval(sleepTimerId);
-    sleepTimerId = 0;
-    sleepDeadline = 0;
-    sleepBtn?.classList.remove('is-active');
+  let sleepState: SleepTimerState = { ...SLEEP_TIMER_OFF };
+  const syncSleepUi = () => {
+    const active = isSleepTimerActive(sleepState);
+    sleepBtn?.classList.toggle('is-active', active);
+    const leftEl = sheet.querySelector<HTMLElement>('#sleep-left');
+    if (leftEl) {
+      const left = sleepRemainingMs(sleepState, Date.now());
+      leftEl.textContent = left === null
+        ? '已设为「播完当前视频后暂停」，不会自动连播下一集'
+        : `剩余 ${formatSleepDuration(left)}，到点自动暂停`;
+    }
+    const label = sleepBtn?.querySelector<HTMLElement>('.player-text-btn__label');
+    if (label) {
+      const left = sleepRemainingMs(sleepState, Date.now());
+      label.textContent = left === null
+        ? (active ? '播完暂停' : '睡眠')
+        : (active ? formatSleepDuration(left) : '睡眠');
+    }
   };
-  const armSleep = (minutes: number) => {
-    clearSleep();
-    if (minutes <= 0) { toast('已关闭睡眠定时'); return; }
-    sleepDeadline = Date.now() + minutes * 60_000;
-    sleepBtn?.classList.add('is-active');
-    sleepTimerId = window.setInterval(() => {
-      const left = Math.max(0, sleepDeadline - Date.now());
-      if (left === 0) {
-        clearSleep();
-        void mpv.pause().catch(() => {});
-        toast('睡眠定时已到点，播放已暂停');
-      }
-    }, 1000);
-    toast(`${minutes} 分钟后自动暂停`);
+  const armSleep = (mode: 'off' | 'endOfVideo' | number) => {
+    if (mode === 'off') {
+      sleepState = { ...SLEEP_TIMER_OFF };
+      toast('已关闭睡眠定时');
+    } else if (mode === 'endOfVideo') {
+      sleepState = startSleepAtEndOfVideo();
+      toast('播完当前视频后自动暂停，不连播下一集');
+    } else {
+      sleepState = startSleepForDuration(mode * 60_000, Date.now());
+      toast(`${mode} 分钟后自动暂停`);
+    }
+    syncSleepUi();
+  };
+  const sleepExpiredPause = () => {
+    const res = checkSleepExpired(sleepState, Date.now());
+    sleepState = res.state;
+    if (!res.expired) return;
+    syncSleepUi();
+    void mpv.pause().catch(() => {});
+    toast('睡眠定时已到点，播放已暂停');
+  };
+  /** 视频播完时由片尾跳过 / 自动连播调用：返回 true 表示暂停且不切下一集。 */
+  const sleepEndedPause = (): boolean => {
+    const res = handleSleepVideoEnded(sleepState);
+    sleepState = res.state;
+    if (!res.shouldPause) return false;
+    syncSleepUi();
+    void mpv.pause().catch(() => {});
+    toast('睡眠定时：已播完当前视频，暂停播放');
+    return true;
   };
   const openSleepSheet = () => {
-    const opts = [
-      { m: 0, label: '关闭' },
+    const opts: Array<{ m: 'off' | 'endOfVideo' | number; label: string }> = [
+      { m: 'off', label: '关闭' },
       { m: 15, label: '15 分钟' },
       { m: 30, label: '30 分钟' },
       { m: 45, label: '45 分钟' },
       { m: 60, label: '60 分钟' },
       { m: 90, label: '90 分钟' },
+      { m: 'endOfVideo', label: '播完当前视频' },
     ];
+    const left = sleepRemainingMs(sleepState, Date.now());
     sheet.innerHTML = `<div class="player-sheet__head">睡眠定时 <button data-sheet-close>✕</button></div>
       <div class="setting-chips">
-        ${opts.map((o) => `<button class="setting-chip" data-sleep-min="${o.m}">${o.label}</button>`).join('')}
+        ${opts.map((o) => {
+          const selected = o.m === 'off'
+            ? !isSleepTimerActive(sleepState)
+            : o.m === 'endOfVideo'
+              ? sleepState.mode === 'endOfVideo'
+              : sleepState.mode === 'duration' && sleepState.totalMs === Number(o.m) * 60_000;
+          return `<button class="setting-chip${selected ? ' is-active' : ''}" data-sleep-mode="${o.m}">${o.label}</button>`;
+        }).join('')}
       </div>
-      ${sleepDeadline ? `<div class="panel__title" id="sleep-left">剩余 ${fmt(Math.round((sleepDeadline - Date.now()) / 1000))}，到点自动暂停</div>` : ''}`;
+      ${isSleepTimerActive(sleepState) ? `<div class="panel__title" id="sleep-left">${left === null ? '已设为「播完当前视频后暂停」，不会自动连播下一集' : `剩余 ${formatSleepDuration(left)}，到点自动暂停`}</div>` : ''}`;
     sheet.style.display = 'block';
     sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
-    sheet.querySelectorAll<HTMLElement>('[data-sleep-min]').forEach((b) =>
+    sheet.querySelectorAll<HTMLElement>('[data-sleep-mode]').forEach((b) =>
       b.addEventListener('click', () => {
-        armSleep(Number(b.dataset.sleepMin ?? 0));
+        const raw = b.dataset.sleepMode ?? 'off';
+        armSleep(raw === 'off' || raw === 'endOfVideo' ? raw : Number(raw));
         sheet.style.display = 'none';
       }),
     );
   };
   sleepBtn?.addEventListener('click', (e) => { e.stopPropagation(); openSleepSheet(); });
+  window.setInterval(sleepExpiredPause, 1000);
+  window.addEventListener('focus', sleepExpiredPause);
+  syncSleepUi();
 
   const setLabel = (btn: HTMLElement | null, text: string) => {
     const label = btn?.querySelector<HTMLElement>('.player-text-btn__label');
@@ -818,6 +863,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     return posSec >= point;
   };
   const fireOutroSkip = () => {
+    if (sleepEndedPause()) return;
     if (looksLive || outroFired || !shouldSkipOutro(lastPos, duration, skipState.outro, outroFired)) return;
     outroFired = true;
     const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
@@ -1942,8 +1988,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           await recordHistory(ctx.vod, ratio).catch(() => {});
         }
       }
-      // 自动连播
+      // 自动连播（睡眠定时「播完当前视频」优先：暂停且不切下一集）
       if (s.autoPlay && duration > 0 && st.eofReached) {
+        if (sleepEndedPause()) return;
         const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
         if (ctx.onPlayNext && idx >= 0 && idx < (ctx.episodes?.length ?? 0) - 1) {
           toast('自动播放下一集'); ctx.onPlayNext(idx + 1); return;
@@ -2295,7 +2342,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (viewingActiveMs > 0) ctx.onViewingEvent?.(viewingActiveMs);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeyDown);
-    clearSleep();
+    sleepState = { ...SLEEP_TIMER_OFF };
+    syncSleepUi();
     danmaku.stop();
     // 对齐上游 dispose：置顶/小窗只在本次播放会话内有效，离开播放器一律复位，
     // 否则回到首页/详情后窗口仍置顶、尺寸仍是 480×300 小窗（上游 5002-5004）。

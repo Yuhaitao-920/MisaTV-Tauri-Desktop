@@ -52,44 +52,54 @@ pub fn fetch_image(url: &str, referer: &str, cache_dir: &Path) -> (String, Vec<u
             return (bad_gateway(), Vec::new());
         }
     };
-    let mut req = client.get(url).header("User-Agent", DESKTOP_UA);
-    if !referer.trim().is_empty() {
-        req = req.header("Referer", referer.trim());
-    }
-    let resp = match req.send() {
-        Ok(r) => r,
-        Err(e) => {
-            log::warn!("[image-proxy] 抓取封面失败 {}: {e}", truncate(url, 90));
-            return (bad_gateway(), Vec::new());
-        }
+    // TMDB 图床按顺序回退（对齐上游 `tmdbImageMirrors`）：官方 → 公共镜像 → 备用域名。
+    let mirrors = crate::services::tmdb::tmdb_image_mirrors(url);
+    let candidates: Vec<&str> = if mirrors.is_empty() {
+        vec![url]
+    } else {
+        mirrors.iter().map(|s| s.as_str()).collect()
     };
-    if !resp.status().is_success() {
-        log::warn!("[image-proxy] 上游状态 {} {}", resp.status(), truncate(url, 90));
-        return (bad_gateway(), Vec::new());
-    }
-    let ctype = resp
-        .headers()
-        .get(reqwest::header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if !ctype.starts_with("image/") {
-        // 站点返回的可能是 HTML 反盗链页，直接拒绝，不缓存。
-        log::warn!("[image-proxy] 非图片响应 {ctype} {}", truncate(url, 90));
-        return (bad_gateway(), Vec::new());
-    }
-    let bytes = match resp.bytes() {
-        Ok(b) => b.to_vec(),
-        Err(e) => {
-            log::warn!("[image-proxy] 读取封面字节失败: {e}");
-            return (bad_gateway(), Vec::new());
+    for candidate in candidates {
+        let mut req = client.get(candidate).header("User-Agent", DESKTOP_UA);
+        if !referer.trim().is_empty() {
+            req = req.header("Referer", referer.trim());
         }
-    };
-    if bytes.is_empty() {
-        return (bad_gateway(), Vec::new());
+        let resp = match req.send() {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("[image-proxy] 抓取封面失败 {}: {e}", truncate(candidate, 90));
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            log::warn!("[image-proxy] 上游状态 {} {}", resp.status(), truncate(candidate, 90));
+            continue;
+        }
+        let ctype = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !ctype.starts_with("image/") {
+            // 站点返回的可能是 HTML 反盗链页，直接换下一个镜像，不缓存。
+            log::warn!("[image-proxy] 非图片响应 {ctype} {}", truncate(candidate, 90));
+            continue;
+        }
+        let bytes = match resp.bytes() {
+            Ok(b) => b.to_vec(),
+            Err(e) => {
+                log::warn!("[image-proxy] 读取封面字节失败: {e}");
+                continue;
+            }
+        };
+        if bytes.is_empty() {
+            continue;
+        }
+        let _ = fs::write(&cache_file, &bytes);
+        return (ok_head(&content_type(&ext), bytes.len()), bytes);
     }
-    let _ = fs::write(&cache_file, &bytes);
-    (ok_head(&content_type(&ext), bytes.len()), bytes)
+    (bad_gateway(), Vec::new())
 }
 
 fn content_type(ext: &str) -> &'static str {
