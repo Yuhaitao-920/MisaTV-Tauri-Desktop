@@ -1276,6 +1276,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.87，2026-12-22，第四十二轮：对齐上游 9b9b 紧凑片库/首页续播架 + 磁力优先迅雷云盘真闭环）
+- **同步与审计**：`git fetch origin main && git reset --hard origin/main` 后 `HEAD...origin/main = 0 0`（tree `355c914e7e`）；已读「接续开发须知」。上游 12-22 新增 `9b9bd213ad`（compact home and library cards, align category tabs and restore window controls），筛出 Windows 桌面适用项；另审计全部 136 个后端命令与前端调用，确认 100% 闭环，并锁定「磁力优先使用迅雷云盘」设置只落盘不执行的空头承诺。
+- **修复**：①追片页历史/收藏改上游 `LibraryEntryGrid` + `LibraryEntryCard` 紧凑横排卡片（minWidth 320 / gap 14 / 68×102 封面 / 16-13-12px 三行 / 有更新徽标 / 历史集名缺失回退 remarks）；②首页分类 tab 负边距抵消首项 labelPadding，使「推荐」与海报网格左缘对齐；③首页新增真实历史续播架（`_ScreeningShelf._resumeCard`：42×63 封面 + 标题/集名/进度 + 32px 继续观看，只展示真实进度、不用推荐补位，复用精确续播链路）；④移植上游 `xunlei_cloud.dart::openMagnet` 到 Rust `services/xunlei.rs`（POST `/files` → GET `/tasks` 轮询 3 分钟 → 递归收集视频 → 按片名/体积挑正片 → 返回直链与 Download UA），新增 `xunlei_open_magnet` 命令并在 `doEnterPlayer` 接入，开关开启且迅雷登录时离线下载后直链进内置播放器，失败回退系统播放器；⑤修正设置页虚假 aria2 文案；四处版本统一 v2.87。
+- **本地校验**：13 页静态渲染逐页核对（首页续播架与紧凑片库对齐上游）；`npm run build` 41 模块无错；Rust `cargo test --offline` 115 项单测全绿（新增迅雷云盘选片单测）。
+- **CI**：Desktop `50999498279` success（head `40b68bfaab`）。**Release**：v2.87（id `492433890`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.87
+- 全内置 MSI `MisaTV-Tauri-v2.87-full.msi` 182,341,793 B，SHA256 `237cc99ad0e1bf3e69143c12d1aa42535d8139162090e92ec88a1c80697ebf1b`
+- 瘦包 MSI `MisaTV-Tauri-v2.87-thin.msi` 7,905,280 B，SHA256 `165fa757e3c16bd5caaacf7d3d078035b962e641203d06cb2610d667c41d0a61`
+- 便携 ZIP `MisaTV-Tauri-v2.87-portable.zip` 12,971,236 B，SHA256 `0372b6a0eadffd98e7f2ce503a9bbb3932637e2bf0602436347e7b1b0f809169`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过，Release 资产 digest 与本地一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v287\`。**待真机验证**：首页续播架「继续观看」真实进度与续播、追片页紧凑卡片、磁力链接在迅雷云盘登录后走云端离线下载。影子提交源码 tree `2d2ab307c4`、远端 commit `40b68bfaab`。
+
 ### 交付校验（v2.86，2026-12-22，第四十一轮：全页面逐页对齐上游 + 全局按钮图标尺寸根治）
 - **同步与根因**：远端 main `b2acea2f61`（tree `30a9fb9897`）与本地一致；已读「接续开发须知」。用户要求「每个页面都这样改，对齐，没偷懒」，遂用无头浏览器把 13 个页面逐一静态渲染比对，并复扫 `styles.css` 全部 981 个选择器，锁定跨页通病（详见版本脉络行 v2.85 / v2.86）。
 - **修复**：①v2.85 订阅配置区块整体对齐上游（`.sub-actions--upstream` 精确复刻 `TextButton.icon` + `Wrap(4/4)`；`.sub-grid .sub-card` 与 `#page-sync .sub-card` 限定作用域，恢复设置页浅绿横排 `_ProfileTile`；新增 `playlistCheck` / `radioChecked` 图标）；②v2.86 `.btn-primary`/`.btn-ghost` 全局 `inline-flex + 16px svg`，根治多端同步页 60px 巨图；③`.site-row` 限定到 `.site-list`/`.live-list`；④`#page-sync .sub-actions` 左对齐；⑤站点按钮组 `Wrap(2)+TextButton.icon`、源审计与关于页 `Wrap(10/8)+FilledButton.tonalIcon`（新增 `link`/`group` 图标）、直播源导入图标 `playlistAdd`；四处版本统一 v2.86。
