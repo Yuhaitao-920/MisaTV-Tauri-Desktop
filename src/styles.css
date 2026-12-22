@@ -890,10 +890,11 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .dl-agree { margin-top: 18px; font-size: 10px; color: var(--text-faint); }
 .dl-agree a { color: #4a7bd6; text-decoration: none; }
 /* 原生内嵌登录 WebView（对齐上游 InAppWebView 弹窗：顶部标题 + 内嵌页 + 底部工具条） */
-.dl-card--web { width: 720px; max-width: calc(100vw - 32px); height: 88vh; max-height: 920px; }
+/* 百度/夸克等官方登录页最小宽度约 820px，720px 会出现横向滚动条；加宽到 860px 对齐上游内嵌页 */
+.dl-card--web { width: 860px; max-width: calc(100vw - 32px); height: 88vh; max-height: 920px; }
 .dl-card--web .dl-card__body { padding: 0; overflow: hidden; background: #fff; }
 .dl-card--web .dl-scan { height: 100%; }
-.dl-webview-host { width: 100%; height: 100%; min-height: 480px; background: #fff; }
+.dl-webview-host { width: 100%; height: 100%; min-height: 480px; overflow: hidden; background: #fff; }
 .dl-card__foot {
   flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 20px; border-top: 1px solid var(--divider);

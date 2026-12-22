@@ -1480,9 +1480,16 @@ pub fn netdisk_web_login_reload(app: tauri::AppHandle, provider: String) -> Resu
 }
 
 /// 从内嵌登录 WebView2 读取该网盘全部 Cookie（含 HttpOnly）。
+/// 与 open 同理必须在独立线程执行：同步命令占住主消息循环时，
+/// WebView2 CookieManager 的异步回调无法及时泵送，会让 1.5s 轮询永久卡住。
 #[tauri::command]
-pub fn netdisk_web_login_cookies(app: tauri::AppHandle, provider: String) -> Result<String, String> {
-    services::web_login::read_cookies(&app, &provider)
+pub async fn netdisk_web_login_cookies(
+    app: tauri::AppHandle,
+    provider: String,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || services::web_login::read_cookies(&app, &provider))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// 关闭内嵌登录 WebView（只关登录页，不影响主窗）。

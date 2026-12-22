@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.82';
+export const APP_VERSION = 'v2.83';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 

@@ -1835,27 +1835,45 @@ export async function promptDriveLogin(
         webSlotObserver = new ResizeObserver(() => syncBounds());
         webSlotObserver.observe(host);
       }
+      // 单次读取超时保护：任一轮 COM 读取卡住只放弃该轮，绝不让 webPolling 永久为 true。
+      const withTimeout = async <T>(p: Promise<T>, ms: number): Promise<T> => {
+        let timer = 0;
+        try {
+          return await Promise.race([
+            p,
+            new Promise<T>((_, reject) => {
+              timer = window.setTimeout(() => reject(new Error('read timeout')), ms);
+            }),
+          ]);
+        } finally {
+          if (timer) window.clearTimeout(timer);
+        }
+      };
       // 读取登录态：静默轮询，登录成功后自动落盘（对齐上游 _poll）。
       const readWebLogin = async () => {
         if (webPolling) return;
         webPolling = true;
         try {
-          const cookies = await netdiskWebLoginCookies(provider);
+          const cookies = await withTimeout(netdiskWebLoginCookies(provider), 8000);
           if (!cookies) return;
           // 校验登录态 Cookie 是否齐全（对齐上游 authCookies / readyCookies）。
           // 百度等登录页一打开就下发访客 Cookie，只看 authCookies 会误判——
           // 必须同时具备 readyCookies（百度 STOKEN）才认作真实登录。
-          const cfg = await netdiskWebLoginConfig(provider);
+          const cfg = await withTimeout(netdiskWebLoginConfig(provider), 4000);
           const needed = cfg?.authCookies ?? [];
           const ready = cfg?.readyCookies ?? [];
           const has = (n: string) => cookies.includes(`${n}=`);
           if (needed.length && !needed.some(has)) return;
-          if (ready.length && !ready.every(has)) return;
+          if (ready.length && !ready.every(has)) {
+            // 对齐上游 drive_web_login_dialog._poll：已扫到登录态但会话 Cookie 未齐。
+            statusEl.textContent = '已检测到登录，请在手机确认登录…';
+            return;
+          }
+          statusEl.textContent = '登录成功，正在继续播放…';
           await saveNetdisk({ provider, cookie: cookies, nickname: config.name });
-          statusEl.textContent = '登录成功';
           done(true);
         } catch {
-          // 内嵌 WebView2 尚未就绪或仍在加载，静默重试。
+          // 内嵌 WebView2 尚未就绪或读取超时，下一轮继续，静默重试。
         } finally {
           webPolling = false;
         }
