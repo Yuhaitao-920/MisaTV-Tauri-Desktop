@@ -1447,7 +1447,8 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .btn-ghost--sm svg { width: 14px; height: 14px; }
 
 /* 订阅卡片 */
-.sub-actions { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 4px 0 12px; }
+/* 对齐上游 settings_page.dart 的 Column(start) + Wrap(spacing:4)：入口栏从左起、紧凑换行 */
+.sub-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px 10px; padding: 4px 0 12px; }
 .sub-actions--stack { flex-direction: column; gap: 2px; }
 .sub-action {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none;
@@ -1679,7 +1680,8 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .sub-field label { font-size: 12px; color: var(--text-dim); min-width: 84px; }
 .sub-field .dialog-input { flex: 1 1 140px; min-width: 0; width: 100%; }
 .sub-field code { font-size: 12px; color: var(--accent); background: var(--card-2); padding: 6px 10px; border-radius: 8px; }
-.sub-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+/* 仅 .sub-card 内的操作按钮组保持右对齐，不覆盖订阅配置入口栏的左对齐 */
+.sub-card .sub-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 
 .sub-page--live .sub-body { padding: 0; }
 .live-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; height: 100%; padding: 30px; }
