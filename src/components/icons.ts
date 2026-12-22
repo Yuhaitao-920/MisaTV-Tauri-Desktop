@@ -28,6 +28,7 @@ export const icons = {
   list: wrap('<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>'),
   // 对齐上游 settings_page.dart：订阅配置标题 Icons.playlist_add_check_rounded
   playlistCheck: wrap('<path d="m3 5 1.8 1.8L8 3.6"/><path d="m3 12 1.8 1.8L8 10.6"/><path d="M12 6h9M12 13h9M3 19h18"/>'),
+  playlistAdd: wrap('<path d="M3 6h13M3 12h13M3 18h9"/><path d="M17 15v6M14 18h6"/>'),
   // 对齐上游 source_widgets.dart：_ProfileTile 的 radio_button_checked_rounded
   radioChecked: wrap('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/>'),
   radioUnchecked: wrap('<circle cx="12" cy="12" r="9"/>'),

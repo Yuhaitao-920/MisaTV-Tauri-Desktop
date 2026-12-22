@@ -441,6 +441,11 @@ input { outline: none; }
 .detail-tag--score { background: var(--accent-strong); color: var(--text); }
 .detail-desc { font-size: 12px; color: var(--text-dim); line-height: 1.7; margin: 10px 0; overflow-wrap: anywhere; }
 .detail-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+.btn-primary, .btn-ghost {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  white-space: nowrap; vertical-align: middle;
+}
+.btn-primary svg, .btn-ghost svg { width: 16px; height: 16px; flex: 0 0 auto; }
 .btn-primary {
   background: var(--accent); color: #10160e;
   border-radius: var(--r-chip); padding: 9px 20px;
@@ -1381,9 +1386,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .set-about__meta b { font-size: 14px; }
 .set-about__meta small { font-size: 11px; color: var(--text-faint); }
 .set-about__desc { font-size: 11px; line-height: 1.7; color: var(--text-faint); padding: 4px 0 10px; }
-.set-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 0; }
-.set-actions .btn-ghost { font-size: 12px; padding: 7px 10px; display: inline-flex; align-items: center; gap: 5px; }
-.set-actions .btn-ghost svg { width: 15px; height: 15px; }
+/* 对齐上游 Wrap(spacing:10, runSpacing:8) + FilledButton.tonalIcon */
+.set-actions { display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 10px 0; }
+.set-actions .btn-ghost, .set-actions .btn-tonal { font-size: 13px; padding: 9px 16px; gap: 7px; }
+.set-actions .btn-ghost svg, .set-actions .btn-tonal svg { width: 16px; height: 16px; }
 .set-hint { font-size: 11px; line-height: 1.7; color: var(--text-faint); padding: 10px 0; }
 .set-foot { font-size: 11px; color: var(--text-faint); text-align: center; padding: 20px 12px; }
 
@@ -1457,11 +1463,13 @@ body:has(.player-page[data-ready="true"]) .page-host {
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none;
   color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; font-family: var(--font-body);
 }
-.sub-actions--upstream .sub-action {
+.sub-actions--upstream .sub-action,
+.sub-actions--stack .sub-action {
   padding: 8px 16px; font-size: 14px; font-weight: 500; border-radius: 8px;
 }
 .sub-action svg { width: 15px; height: 15px; }
-.sub-actions--upstream .sub-action svg { width: 18px; height: 18px; }
+.sub-actions--upstream .sub-action svg,
+.sub-actions--stack .sub-action svg { width: 18px; height: 18px; }
 .sub-action:disabled { color: var(--text-dim); cursor: not-allowed; opacity: .6; }
 .sub-actions--upstream .sub-action:disabled { opacity: 1; }
 /* 对齐上游 source_widgets.dart _ProfileTile：Row(居中) + 主色 10% 底色 + 圆角 14 + padding 12 */
@@ -1480,8 +1488,8 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .sub-card__ops button, .site-row__ops button, .live-row__ops button {
   border: 0; background: none; color: var(--text-faint); cursor: pointer; padding: 3px; display: inline-grid; place-items: center;
 }
-.sub-card__ops button svg, .site-row__ops button svg, .live-row__ops button svg { width: 16px; height: 16px; }
 .sub-card__ops button svg { width: 18px; height: 18px; }
+.site-row__ops button svg, .live-row__ops button svg { width: 16px; height: 16px; }
 .sub-card__ops button:hover, .site-row__ops button:hover, .live-row__ops button:hover { color: var(--accent); }
 .site-row__ops button.is-on, .live-row__ops button.is-on { color: var(--accent); }
 /* 站点收藏夹：未收藏的 ♡ 淡化，收藏后高亮（对齐上游收藏心形） */
@@ -1490,15 +1498,20 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .choice-item small { color: var(--text-faint); font-size: 12px; margin-left: 6px; }
 
 /* 站点列表 */
-.site-ops { display: flex; gap: 10px; padding: 4px 0 10px; }
-.site-ops .btn-ghost { font-size: 11px; padding: 6px 10px; display: inline-flex; align-items: center; gap: 5px; }
-.site-ops .btn-ghost svg { width: 14px; height: 14px; }
+/* 对齐上游 source_widgets.dart：Wrap(spacing:2) + TextButton.icon（绿色文字按钮） */
+.site-ops { display: flex; flex-wrap: wrap; gap: 2px; padding: 2px 0 8px; }
+.site-ops .btn-ghost {
+  background: none; color: var(--accent); font-size: 14px; font-weight: 500;
+  padding: 8px 12px; gap: 6px; border-radius: 8px;
+}
+.site-ops .btn-ghost svg { width: 16px; height: 16px; }
 .site-list, .live-list { max-height: 320px; overflow-y: auto; border: 1px solid var(--divider); border-radius: 12px; }
-.site-row, .live-row {
+/* 限定在设置页列表内，避免覆盖首页站点选择条 .site-row */
+.site-list .site-row, .live-list .live-row {
   display: flex; align-items: center; gap: 10px; padding: 11px 12px; border-bottom: 1px solid var(--divider);
 }
-.site-row:last-child, .live-row:last-child { border-bottom: 0; }
-.site-row.is-disabled { opacity: .55; }
+.site-list .site-row:last-child, .live-list .live-row:last-child { border-bottom: 0; }
+.site-list .site-row.is-disabled { opacity: .55; }
 .site-row__name { font-size: 13px; font-weight: 700; flex: 0 0 auto; }
 .site-row__sub { font-size: 10px; color: var(--text-faint); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-row__ops, .live-row__ops { display: flex; gap: 6px; flex: 0 0 auto; }
@@ -1516,9 +1529,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .set-empty .btn-primary svg { width: 15px; height: 15px; }
 
 /* 审计操作 */
-.audit-actions { display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 0; }
-.audit-actions button { font-size: 12px; padding: 8px 14px; display: inline-flex; align-items: center; gap: 6px; }
-.audit-actions button svg { width: 15px; height: 15px; }
+/* 对齐上游 Wrap(spacing:10, runSpacing:8) + FilledButton.tonalIcon */
+.audit-actions { display: flex; flex-wrap: wrap; gap: 8px 10px; padding: 8px 0; }
+.audit-actions button { font-size: 13px; padding: 9px 16px; display: inline-flex; align-items: center; gap: 7px; }
+.audit-actions button svg { width: 16px; height: 16px; }
 
 /* 运行时组件 */
 .runtime-row { display: flex; align-items: center; gap: 12px; padding: 13px 0; border-bottom: 1px solid var(--divider); }
@@ -1692,7 +1706,8 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .sub-field label { font-size: 12px; color: var(--text-dim); min-width: 84px; }
 .sub-field .dialog-input { flex: 1 1 140px; min-width: 0; width: 100%; }
 .sub-field code { font-size: 12px; color: var(--accent); background: var(--card-2); padding: 6px 10px; border-radius: 8px; }
-#page-sync .sub-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 0; }
+/* 对齐上游 Wrap：从左起排列，紧凑换行 */
+#page-sync .sub-actions { display: flex; justify-content: flex-start; flex-wrap: wrap; gap: 8px; margin-top: 8px; padding: 0; }
 
 .sub-page--live .sub-body { padding: 0; }
 .live-placeholder { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; height: 100%; padding: 30px; }
