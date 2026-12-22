@@ -1282,6 +1282,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.93，2026-12-22，第四十八轮：一次补齐上游五个新提交里的七项 Windows 桌面真缺口）
+- **同步与审计**：`git fetch origin main` 确认 `HEAD...origin/main = 0 0`；已读「接续开发须知」。上游 `9fbfdd675f` / `dd4ba44d6c` / `69b8fd5cbf` / `4c8bdbf6c9` / `cd5a11d505` 五个提交一次筛分与补齐（详见版本脉络行 v2.93）。
+- **本地校验**：TS 纯规则自检 15/15、独立 Rust crate 单测 24/24、`npm run build` 58 模块通过、163 个后端命令全注册。
+- **CI**：首轮 `51074707718` 报 12 处 Rust 编译错误（纯规则私有可见性 / `path_segments` 类型 / async 命令需返回 `Result` / `relay.rs` 部分移动），同版修复；随后 `51077481007` 修 `format` 所有权转移、`51078709546` / `51079540087` 修 WebDAV `allowed` 闭包捕获 `State` 引用的 `'static` 问题（解引用后克隆 `StateStore`），最终 Desktop CI `51080578012` success（head `937bb3d`）。Android APK workflow 仍为非主线失败，交付以 Windows Desktop CI 为准。
+- **Release**：v2.93（id `493045881`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.93
+- 全内置 MSI `MisaTV-Tauri-v2.93-full.msi` 183,021,729 B，SHA256 `47482812745168012e3ca005ffc2f6c8bbf94077ab0dd3d01d41349056dc8a12`
+- 瘦包 MSI `MisaTV-Tauri-v2.93-thin.msi` 8,601,600 B，SHA256 `1f26ae7b98f2d872523528000ab755f6faa354c262e1efbd68098dfab735de11`
+- 便携 ZIP `MisaTV-Tauri-v2.93-portable.zip` 14,186,548 B，SHA256 `baf5cfaf9b1bc315e37070be77e56250d8807deb677b55067ddbe0a027f5ddf4`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\1\Desktop\MisaTV-v2.93\`。**待真机验证**：随片字幕自动发现与挂载、本地媒体库文件夹分组与同目录连播、停止搜索并保留结果、中继 Range 断流补取、惰性弹幕排轨与缓冲卡死重连、二级路由工具栏拖拽。**推送方式**：功能提交 `36d5b32` 常规 push 成功，后续 CI 修复因 git schannel 502 / 超时改走 GitHub Data API 影子提交（最终远端 tree `a8fe3cbe` 与本地一致，`HEAD...origin/main = 0 0`）。
+
 ### 交付校验（v2.92，2026-12-22，第四十七轮：一次补齐上游搜索 / 弹幕 / EPG / 中继八项真缺口）
 - **同步与审计**：远端 main tree `3986d840` 与本地一致（git schannel 502 抖动期间以 GitHub API tree SHA 为准，等效 `0 0`）；已读「接续开发须知」。上游最新仍 `9b9bd213ad`，对照 212 个 dart 服务快照与 76 个 AppSettings 字段真实消费，锁定 8 项真缺口并一次补齐（详见版本脉络行 v2.92）。
 - **本地校验**：新 TS 规则自检 17/17、独立 Rust crate 单测 15/15、`npm run build` 54 模块通过、156 个后端命令全注册。首轮 CI `51059650478` 两处编译错误（relay 头名 `AsciiString` / `epg_status` 泛型推断）同版修复后 CI `51060503257` success（head `89a6f23`）。
