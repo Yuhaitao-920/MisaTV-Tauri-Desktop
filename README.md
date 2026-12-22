@@ -1271,6 +1271,16 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.82，2026-12-22，第三十七轮：修复 v2.81 启动卡死）
+- **同步与日志定位**：远端 main `53d95842cf`（tree `55b1520722`）与本地一致；已读「接续开发须知」。用户日志 `C:\Users\Administrator\AppData\Roaming\com.misatv.rust\logs\misatv-2026-12-22.log` 铁证：`11:36:18 检测到版本变化 2.80.0 -> 2.81.0` / `WebView 缓存已清除: main` / `入口已按版本刷新: about:blank?v=2.81.0`，此后无任何 `首页缓存命中` 或蜘蛛加载；`11:37:15` 二次启动再次停在 `入口已按版本刷新: about:blank?v=2.81.0`。根因是 `.setup()` 阶段主窗口 URL 仍为 `about:blank`，`main.navigate()` 二次导航打断了 Tauri 初始加载 `tauri://localhost/`。
+- **修复**（详见版本脉络行 v2.82）：移除 `lib.rs` setup 内所有 `navigate()`，只保留版本变化清缓存；入口 query 改由 `tauri.conf.json` 的 `app.windows[0].url`（`tauri://localhost/?v=2.82.0`）直接携带；四处版本统一 v2.82。
+- **本地校验**：`npm run build` 通过（41 模块，tsc 无错）；Rust `cargo test --offline` 114 项单测全绿。
+- **CI**：Desktop `50965394324` success（head `2eb87ea2cd`）。**Release**：v2.82（id `492228621`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.82
+- 全内置 MSI `MisaTV-Tauri-v2.82-full.msi` 182,263,969 B，SHA256 `c96e0121f0c8f84c4a3b5267cda39dc381816859505ca4409981d5047704cc15`
+- 瘦包 MSI `MisaTV-Tauri-v2.82-thin.msi` 7,847,936 B，SHA256 `3ed8573490c8908b1bc5beea6fbe1695e3cc9f0a9d5aa8403b164cc7d4d93040`
+- 便携 ZIP `MisaTV-Tauri-v2.82-portable.zip` 12,895,451 B，SHA256 `0be69afa44c564d540fcc5ca6e886db6fbf19e1dd16a1851de3041e7cf716481`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v282\`。**待真机验证**：启动不再卡死、首页正常加载、关于页显示 v2.82、订阅入口栏新图标生效、百度网盘登录内嵌扫码页正常。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，源码 tree `25bb3e67ef` 与本地一致。
+
 ### 交付校验（v2.81，2026-12-22，第三十六轮：缓存根治 + 百度登录真正内嵌）
 - **同步与日志定位**：远端 main `abe50bf335`（tree `43a5155c5e`）与本地一致；上游 `yagami-hue/MisaTV` 无新提交。用户日志 `misatv-2026-12-22.log` 铁证：`10:55:57 检测到版本变化 2.78.0 -> 2.80.0，清除 WebView 缓存` / `WebView 缓存已清除: main`，说明二进制已是 v2.80.0，但界面仍显示旧版——WebView2 对 `tauri://localhost/index.html` 的磁盘缓存未被 `clear_all_browsing_data()` 清掉；独立登录窗口 `登录 百度网盘 · MisaTV` 白屏（非上游内嵌形态）。已读「接续开发须知」。
 - **补齐 2 项**（详见版本脉络行 v2.81）：①入口 URL 强制带 `?v=<version>` 根治旧缓存；②启用 `tauri/unstable` + `Window::add_child` 原生子 WebView 真正内嵌于登录弹窗（async + spawn_blocking 防死锁，UA 与页面加载日志，bounds/reload/close 命令，CookieManager 自动轮询）。
