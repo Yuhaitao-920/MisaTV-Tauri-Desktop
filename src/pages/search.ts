@@ -5,6 +5,13 @@ import {
   rankSearchResults, applyClarityFilter, clarityOfItem, CLARITY_LABELS,
   type ClarityFilter,
 } from '../matching-rules';
+import {
+  parseSearchQuery, hasSearchFilters, searchFilterSummary, acceptsSearchResult,
+} from '../search-query';
+import { SearchRound, isSearchCancelled } from '../search-round';
+
+/** 全局搜索轮次：新搜索、离开搜索页都会作废旧轮次，避免旧请求回填污染与 JVM 积压。 */
+export const activeSearchRound = new SearchRound();
 
 export interface SearchSuggestionSource {
   title: string;
@@ -130,20 +137,39 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
 
   const run = async (keyword: string) => {
     if (!keyword) return;
+    // 对齐上游 search_query.dart：结构化条件只做结果就地过滤，关键词清洗后再发给源站。
+    const q = parseSearchQuery(keyword);
+    if (!q.keyword) {
+      results.innerHTML = '<div class="empty empty--guide"><div class="empty__title">请输入关键词</div><div class="empty__msg">年份 / 类型 / 地区 / 排除词需要与关键词一起使用</div></div>';
+      return;
+    }
+    const round = activeSearchRound.begin();
+    const summary = hasSearchFilters(q) ? searchFilterSummary(q) : '';
     if (input) input.value = keyword;
     syncClear();
-    results.innerHTML = '<div class="empty"><span class="home-loading__spinner"></span>搜索中…</div>';
+    results.innerHTML = `<div class="empty"><span class="home-loading__spinner"></span>搜索中…${summary ? `<div class="sub-hint" style="margin-top:8px">条件：${escapeHtml(summary)}</div>` : ''}</div>`;
     try {
-      let list = await searchVods(keyword);
+      let list = await searchVods(q.keyword);
+      // 对齐上游 search_round.dart：过期搜索（新搜索 / 取消 / 预算到期）直接丢弃，不回填旧 DOM。
+      if (!activeSearchRound.isCurrent(round)) return;
+      if (hasSearchFilters(q)) {
+        list = list.filter((v) => acceptsSearchResult(q, {
+          name: v.name,
+          year: v.year ?? undefined,
+          type: v.typeName ?? undefined,
+          area: v.area ?? undefined,
+        }));
+      }
       if (list.length) {
         // 内容过滤：命中屏蔽词的结果不展示（对齐上游 search_page.dart）。
         if (handlers.filterVods) list = handlers.filterVods(list);
         // v2.72：对齐上游 title_matching —— 标题相似度排序 + 跨源去重，
         // 季数/续作数字冲突的候选不会串到同一作品下。
-        list = rankSearchResults(keyword, list);
+        list = rankSearchResults(q.keyword, list);
       }
+      if (!activeSearchRound.isCurrent(round)) return;
       if (!list.length) {
-        results.innerHTML = '<div class="empty empty--guide"><div class="empty__title">没有找到相关内容</div><div class="empty__msg">试试更短的关键词，或检查站点是否可用</div></div>';
+        results.innerHTML = `<div class="empty empty--guide"><div class="empty__title">没有找到相关内容</div><div class="empty__msg">${summary ? `条件：${escapeHtml(summary)}；` : ''}试试更短的关键词，或检查站点是否可用</div></div>`;
         return;
       }
 
@@ -165,7 +191,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
         const sourceChips = Array.from(grouped.entries())
           .map(([name, items]) => `<button class="chip" data-search-source="${escapeHtml(name)}">${escapeHtml(name)} ${items.length}</button>`)
           .join('');
-        results.innerHTML = `<div class="section-title">找到 ${visible.length} 个结果${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}</div>
+        results.innerHTML = `<div class="section-title">找到 ${visible.length} 个结果${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}${summary ? `<span class="sub-hint" style="margin-left:10px;font-weight:400">条件：${escapeHtml(summary)}</span>` : ''}</div>
           <div class="search-source-filters">
             <button class="chip ${clarity === 'all' ? 'is-active' : ''}" data-search-clarity="all">全部 ${visible.length}</button>${clarityChips}
           </div>
@@ -220,6 +246,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
       };
       renderList();
     } catch (err) {
+      if (isSearchCancelled(err) || !activeSearchRound.isCurrent(round)) return;
       results.innerHTML = `<div class="empty">搜索失败：${escapeHtml(String(err))}</div>`;
     }
   };

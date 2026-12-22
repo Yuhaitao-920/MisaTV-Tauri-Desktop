@@ -2,13 +2,23 @@ import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
-  syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached,
+  syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
 import { isDanmakuBlocked } from '../danmaku-rules';
+import {
+  resolveDanmakuStyle, effectiveDanmakuFontSize, danmakuLaneY, danmakuSpeedFor,
+  type DanmakuStyle,
+} from '../danmaku-style';
+import { parseDanmakuResponse, type DanmakuItem } from '../danmaku-parse';
+import { channelGridColumns, channelGridOffsetFor } from '../channel-grid';
+import {
+  createDriveSlowSwitch, recordDriveSample, shouldSwitchToChunk, isDriveCdnUrl,
+  type DriveSlowSwitchState,
+} from '../drive-slow-switch';
 import { copyableText } from '../shortcuts';
 import {
   SLEEP_TIMER_OFF, isSleepTimerActive, sleepRemainingMs, formatSleepDuration,
@@ -67,6 +77,8 @@ export interface PlayerContext {
    * 看门狗换源重取已达上限仍卡住时调用；返回是否成功切换。
    */
   onAutoLineSwitch?: (resumeAt: number) => boolean;
+  /** 网盘直链持续低速时切换到本机净化代理取流（对齐上游 drive_slow_switch.dart）。 */
+  onSlowSwitch?: () => void | Promise<void>;
   /** 进入播放器时的续播起点（秒，换源重取用）；0 表示从头。对齐上游 startMs。 */
   resumeAt?: number;
   /** 跨源续播：同标题历史进度比例（0~1），在时长就绪后按近似时间点续播。 */
@@ -125,6 +137,9 @@ export interface LiveLine {
   ua?: string;
   referer?: string;
   origin?: string;
+  tvgId?: string;
+  tvgName?: string;
+  epg?: string;
 }
 
 /** 直播播放器上下文（对齐上游 LivePlayerPage 的构造参数）。 */
@@ -141,9 +156,10 @@ export interface LivePlayerInfo {
   lineIndex: number;
   /** 全部分组（换台菜单用），每组含频道列表 */
   groups: Array<{ name: string; channels: LiveLine[] }>;
-  /** EPG：正在播 / 下一档（可选） */
+  /** EPG：正在播 / 下一档 / 当前节目进度百分比（可选） */
   epgNow?: string;
   epgNext?: string;
+  epgProgress?: number;
   /** 切线路（顶栏「N 条线路」+ 菜单） */
   onSwitchLine?: (line: LiveLine) => void;
   /** 换台（底栏「换台」菜单） */
@@ -344,21 +360,21 @@ export function renderPlayer(ctx: PlayerContext): string {
     </div>`;
 }
 
-/** 极简弹幕：从右向左滚动的彩色文字层，不依赖外部弹幕服务。 */
+/** 弹幕层：对齐上游 danmaku_settings.dart 的字号/区域/速度/透明度与 danmaku_xml.dart 的时间轴。 */
 class DanmakuLayer {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D | null;
   private items: Array<{ text: string; x: number; y: number; speed: number; color: string; size: number }> = [];
   private raf = 0;
-  private scale = 1;
-  opacity = 1;
+  private lastFrame = 0;
+  private laneCursor = 0;
+  style: DanmakuStyle;
   blockWords: readonly string[] = [];
 
-  constructor(canvas: HTMLCanvasElement, scale = 1, opacity = 1, blockWords: readonly string[] = []) {
+  constructor(canvas: HTMLCanvasElement, style: DanmakuStyle, blockWords: readonly string[] = []) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
-    this.scale = scale;
-    this.opacity = opacity;
+    this.style = style;
     this.blockWords = blockWords;
     this.resize();
   }
@@ -369,32 +385,38 @@ class DanmakuLayer {
     this.canvas.height = Math.max(1, rect.height * dpr);
     if (this.ctx) this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  push(text: string) {
+  push(text: string, item?: Partial<DanmakuItem>) {
     if (isDanmakuBlocked(text, this.blockWords)) return;
     const rect = this.canvas.getBoundingClientRect();
-    const size = Math.max(18, 26 * this.scale);
+    const size = item?.size
+      ? Math.max(12, item.size * this.style.scale)
+      : effectiveDanmakuFontSize(this.style);
+    const lane = this.laneCursor++;
+    const y = danmakuLaneY(this.style, rect.height, lane);
     this.items.push({
       text,
-      x: rect.width,
-      y: 40 + Math.random() * Math.max(60, rect.height * 0.55),
-      speed: 90 + Math.random() * 70,
-      color: ['#ffffff', '#ffd76e', '#8be0ff', '#ff9ec7', '#a8d99b'][Math.floor(Math.random() * 5)],
+      x: item?.type === 'top' || item?.type === 'bottom' ? rect.width * 0.5 : rect.width,
+      y,
+      speed: danmakuSpeedFor(this.style, Math.random() * 0.2 - 0.1),
+      color: item?.color || ['#ffffff', '#ffd76e', '#8be0ff', '#ff9ec7', '#a8d99b'][Math.floor(Math.random() * 5)],
       size,
     });
-    if (this.items.length > 80) this.items.shift();
-    if (!this.raf) this.loop();
+    if (this.items.length > 120) this.items.shift();
+    if (!this.raf) { this.lastFrame = performance.now(); this.loop(); }
   }
   clear() { this.items = []; }
   private loop = () => {
     const ctx = this.ctx;
     if (!ctx) { this.raf = 0; return; }
+    const now = performance.now();
+    const dt = Math.min(0.1, Math.max(0, (now - this.lastFrame) / 1000));
+    this.lastFrame = now;
     const rect = this.canvas.getBoundingClientRect();
     ctx.clearRect(0, 0, rect.width, rect.height);
-    ctx.globalAlpha = this.opacity;
-    ctx.font = '600 20px system-ui, sans-serif';
+    ctx.globalAlpha = this.style.opacity;
     const alive: typeof this.items = [];
     for (const it of this.items) {
-      it.x -= it.speed / 30;
+      it.x -= it.speed * dt;
       ctx.font = `600 ${it.size}px system-ui, sans-serif`;
       ctx.fillStyle = 'rgba(0,0,0,.45)';
       ctx.fillText(it.text, it.x + 1, it.y + 1);
@@ -593,7 +615,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     }).catch(() => {});
     pdiag(`用户 seek(${note})，看门狗宽限 9s`);
   };
-  const danmaku = new DanmakuLayer(canvas, s.danmakuSize, s.danmakuOpacity, s.danmakuBlockWords ?? []);
+  const danmakuStyle = resolveDanmakuStyle(s);
+  const danmaku = new DanmakuLayer(canvas, danmakuStyle, s.danmakuBlockWords ?? []);
 
   const setPlayingIcon = () => {
     const icon = playing ? icons.pause : icons.play;
@@ -628,6 +651,12 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let overlayKbps = 0;
   // v2.72：对齐上游 NetworkSpeedSmoother —— 中位滤尖峰 + 不对称指数平滑。
   const netSmoother = new NetworkSpeedSmoother();
+  // 对齐上游 DriveSlowSwitchPolicy：网盘 CDN 直链持续低速时切到本机净化代理取流。
+  const slowSwitch: DriveSlowSwitchState = createDriveSlowSwitch({
+    isDriveCdn: isDriveCdnUrl(ctx.url),
+    isJarSpider: !ctx.live && (ctx.url.includes('127.0.0.1:19977') || ctx.url.includes('127.0.0.1:9978')
+      || ctx.url.includes('127.0.0.1:17890')),
+  });
 
   const applyOverlayStyle = () => {
     overlayRoot.style.display = overlayVisible ? 'block' : 'none';
@@ -693,7 +722,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       case 'status': return live ? '直播中' : null;
       case 'epg': return live ? (ctx.live?.epgNow || '') : null;
       case 'epg_next': return live ? (ctx.live?.epgNext || '') : null;
-      case 'epg_progress': return null; // 桌面端无 EPG 精确时长，留空对齐上游可缺省
+      case 'epg_progress': return live && ctx.live?.epgProgress !== undefined
+        ? `节目进度 ${Math.round(ctx.live.epgProgress)}%` : null;
       case 'volume': return `音量 ${Math.round(overlayVolume)}%`;
       case 'rate': return `${overlayRate.toFixed(overlayRate % 1 === 0 ? 0 : 2)}x`;
       default: return null;
@@ -1457,15 +1487,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const showChannelPicker = () => {
       const groups = li.groups;
       if (!groups.length) { toast('没有可换的频道'); return; }
+      // 对齐上游 _showChannelPicker + channel_grid.dart：默认展开当前频道所在分组，
+      // 打开时按网格几何粗定位到当前频道行，下一帧再精确居中。
+      let activeGroup = groups.findIndex((g) => g.channels.some((c) => c.name === li.channelName));
+      if (activeGroup < 0) activeGroup = 0;
+      const activeIndex = Math.max(0, groups[activeGroup].channels.findIndex((c) => c.name === li.channelName));
       sheet.innerHTML = `
         <div class="player-sheet__head">换台 <button data-sheet-close>✕</button></div>
         <div class="live-desktop">
           <div class="live-sidebar" id="picker-sidebar">
-            ${groups.map((g, i) => `<button class="live-group ${i === 0 ? 'is-active' : ''}" data-pgroup="${i}"><span class="live-group__name">${esc(g.name)}</span><span class="live-group__count">${g.channels.length}</span></button>`).join('')}
+            ${groups.map((g, i) => `<button class="live-group ${i === activeGroup ? 'is-active' : ''}" data-pgroup="${i}"><span class="live-group__name">${esc(g.name)}</span><span class="live-group__count">${g.channels.length}</span></button>`).join('')}
           </div>
           <div class="live-grid-wrap">
-            ${groups.map((g, i) => `<div class="live-grid" data-pgrid="${i}" style="display:${i === 0 ? 'grid' : 'none'}">${g.channels.map((c, j) => `
-              <button class="live-tile" data-pch="${i}:${j}" title="${esc(c.name)}">
+            ${groups.map((g, i) => `<div class="live-grid" data-pgrid="${i}" style="display:${i === activeGroup ? 'grid' : 'none'}">${g.channels.map((c, j) => `
+              <button class="live-tile ${i === activeGroup && j === activeIndex ? 'is-active' : ''}" data-pch="${i}:${j}" title="${esc(c.name)}">
                 <span class="live-tile__logo">${esc(Array.from(c.name.trim())[0] ?? '?')}</span>
                 <span class="live-tile__body"><span class="live-tile__name">${esc(c.name)}</span>
                 <span class="live-tile__sub">${esc(c.name === li.channelName ? '正在播放' : '点击换台')}</span></span>
@@ -1474,6 +1509,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           </div>
         </div>`;
       sheet.style.display = 'block';
+      const pickerWrap = sheet.querySelector<HTMLElement>('.live-grid-wrap');
+      const activeTile = sheet.querySelector<HTMLElement>(`[data-pch="${activeGroup}:${activeIndex}"]`);
+      if (pickerWrap && activeTile) {
+        requestAnimationFrame(() => {
+          const cols = channelGridColumns(pickerWrap.clientWidth);
+          const maxOffset = Math.max(0, pickerWrap.scrollHeight - pickerWrap.clientHeight);
+          pickerWrap.scrollTop = channelGridOffsetFor(activeIndex, cols, pickerWrap.clientHeight, maxOffset);
+          activeTile.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      }
       sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
       sheet.querySelectorAll<HTMLElement>('[data-pgroup]').forEach((b) =>
         b.addEventListener('click', () => {
@@ -1540,7 +1585,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           <div class="setting-item"><span class="setting-item__label">播放状态</span><span class="setting-item__value">${st.paused ? '已暂停' : '播放中'}</span></div>
           <div class="setting-item"><span class="setting-item__label">已播时长</span><span class="setting-item__value">${fmt(st.timePos)}</span></div>
           <div class="setting-item"><span class="setting-item__label">请求头</span><span class="setting-item__value">${Object.keys(ctx.headers ?? {}).length ? esc(Object.keys(ctx.headers ?? {}).join(', ')) : '无'}</span></div>
-          <div class="setting-item"><span class="setting-item__label">最终地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((st.path || ctx.url).slice(0, 160))}</span></div>`;
+          <div class="setting-item"><span class="setting-item__label">最终地址</span><span class="setting-item__value" style="max-width:60%;overflow-wrap:anywhere">${esc((st.path || ctx.url).slice(0, 160))}</span></div>
+          <div class="setting-item"><span class="setting-item__label">中继实时下行</span><span class="setting-item__value" id="diag-relay-speed">读取中…</span></div>`;
+        void relaySpeedStatus().then((r) => {
+          const el = sheet.querySelector('#diag-relay-speed');
+          if (el) el.textContent = r.text || (r.totalBytes > 0 ? '静止（无新流量）' : '未经过本机中继');
+        }).catch(() => {
+          const el = sheet.querySelector('#diag-relay-speed');
+          if (el) el.textContent = '读取失败';
+        });
         sheet.style.display = 'block';
         sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
         showControls();
@@ -1907,6 +1960,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           renderOverlay();
         }).catch(() => { renderOverlay(); });
       }
+      // 对齐上游 drive_slow_switch.dart：8s 宽限后每 2s 采样一次，连续低速 + 缓冲则切取流路径。
+      if (playing && ctx.onSlowSwitch && !slowSwitch.switched && slowSwitch.isDriveCdn && slowSwitch.isJarSpider) {
+        void mpv.getProperty('cache-speed').then((v) => {
+          const bps = Number(v);
+          const bytesPerSec = Number.isFinite(bps) && bps > 0 ? bps : 0;
+          recordDriveSample(slowSwitch, { atMs: Date.now(), stalled: bytesPerSec < 1024, bytesPerSec });
+          if (shouldSwitchToChunk(slowSwitch)) {
+            slowSwitch.switched = true;
+            toast('网盘直链持续低速，切换本机取流路径');
+            pdiag('drive slow switch: 4/3/3 样本触发，切到净化代理');
+            void ctx.onSlowSwitch?.();
+          }
+        }).catch(() => {});
+      }
       if (!progressRow || progressRow.style.display === 'none') return; // 直播不更新进度轴
       // time-pos 明确前进才刷新停滞计时：卡在 0.x 不动时不会重置，看门狗可据此换源。
       if (st.timePos > lastPos + 0.05) {
@@ -2142,48 +2209,57 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   window.addEventListener('keydown', onKeyDown);
 
-  // 弹幕：从用户在「设置 → 弹幕接口」配置的 URL 拉取（XML <d> / JSON 数组 / 纯文本）。
-  // 未配置时不再假装有弹幕，只在开启时提示一次去配置，避免「演示弹幕」冒充真实弹幕。
-  const remoteDanmaku: string[] = [];
+  // 弹幕：从用户在「设置 → 弹幕接口」配置的 URL 拉取（B 站 XML <d p> / JSON {comments} / 纯文本）。
+  // 对齐上游 danmaku_xml.dart + danmaku_settings.dart：保留时间轴、字号、颜色，
+  // 让 danmakuOffset（秒）、danmakuFontSize、danmakuArea、danmakuSpeed、danmakuOpacity 真正生效。
+  const remoteDanmaku: DanmakuItem[] = [];
   let dmIndex = 0;
+  let dmLastPollAt = 0;
   let dmHinted = false;
   try {
     const raw = localStorage.getItem('misatv.danmakuUrls') ?? '';
     const urls = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
       .slice(0, Math.max(1, s.danmakuApiCount ?? 1));
-    const parseDanmaku = (text: string): string[] => {
-      const trimmed = text.trim();
-      if (!trimmed) return [];
-      const xml = [...trimmed.matchAll(/<d\b[^>]*>([\s\S]*?)<\/d>/gi)].map((m) => m[1].trim());
-      if (xml.length) return xml;
-      try {
-        const json = JSON.parse(trimmed) as unknown;
-        const arr = Array.isArray(json) ? json : [];
-        return arr.map((x) => (typeof x === 'string' ? x : String((x as { content?: unknown; text?: unknown })?.content ?? (x as { text?: unknown })?.text ?? '')).trim()).filter(Boolean);
-      } catch {
-        return trimmed.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 2000);
-      }
-    };
-    // 不阻塞起播：弹幕接口慢/不可达时播放器照常初始化，拉到后再滚动。
+    // 不阻塞起播：弹幕接口慢/不可达时播放器照常初始化，拉到后再按时间轴滚动。
     void Promise.all(urls.map(async (u) => {
       try {
-        remoteDanmaku.push(...parseDanmaku(await fetchText(u)));
+        remoteDanmaku.push(...parseDanmakuResponse(await fetchText(u)));
       } catch (e) {
         pdiag(`弹幕接口拉取失败 ${u.slice(0, 80)}: ${String(e)}`);
       }
-    })).catch(() => {});
+    })).then(() => {
+      if (remoteDanmaku.length && remoteDanmaku[0].timed) {
+        remoteDanmaku.sort((a, b) => a.time - b.time);
+        dmIndex = 0;
+      }
+    }).catch(() => {});
   } catch (e) {
     pdiag(`弹幕配置读取失败: ${String(e)}`);
   }
   const dmTimer = window.setInterval(() => {
     if (!dmOn || !playing) return;
     if (remoteDanmaku.length) {
-      danmaku.push(remoteDanmaku[dmIndex++ % remoteDanmaku.length]);
-    } else if (!dmHinted) {
+      if (remoteDanmaku[0].timed) {
+        // 用户 seek 回退时重置游标，避免跳回开头后不再出弹幕。
+        if (dmIndex > 0 && remoteDanmaku[dmIndex - 1].time + danmakuStyle.offsetSec > lastPos + 3) {
+          dmIndex = 0;
+        }
+        let guard = 0;
+        while (dmIndex < remoteDanmaku.length && guard++ < 60
+          && danmakuStyle.offsetSec + remoteDanmaku[dmIndex].time <= lastPos) {
+          const item = remoteDanmaku[dmIndex++];
+          danmaku.push(item.text, item);
+        }
+      } else if (Date.now() - dmLastPollAt >= 3000) {
+        dmLastPollAt = Date.now();
+        danmaku.push(remoteDanmaku[dmIndex++ % remoteDanmaku.length].text);
+      }
+    } else if (!dmHinted && Date.now() - dmLastPollAt >= 3000) {
       dmHinted = true;
+      dmLastPollAt = Date.now();
       danmaku.push('未配置弹幕接口：请到 设置 → 弹幕接口 添加');
     }
-  }, 3000);
+  }, 250);
 
   // 初始化 mpv
   try {

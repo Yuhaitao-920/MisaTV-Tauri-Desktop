@@ -25,6 +25,7 @@ pub fn start() {
                 return;
             }
         };
+        let token = super::relay_access::access_token().to_string();
 
         for request in server.incoming_requests() {
             let uri = match reqwest::Url::parse(&format!("http://relay.local{}", request.url())) {
@@ -42,6 +43,35 @@ pub fn start() {
                 let _ = request.respond(Response::from_string("missing url").with_status_code(StatusCode(400)));
                 continue;
             };
+
+            // 对齐上游 relay_access.dart + relay_origin.dart：
+            // 浏览器请求必须带本进程随机令牌，且不允许借中继访问回环 / 内网；
+            // 原生播放器（mpv / FFmpeg）不带 Origin / Sec-Fetch-*，不受限制。
+            let headers: std::collections::HashMap<String, String> = request.headers().iter()
+                .map(|h| (h.field.as_str().to_ascii_lowercase(), h.value.as_str().to_string()))
+                .collect();
+            let origin = headers.get("origin").map(String::as_str);
+            let sec_fetch_site = headers.get("sec-fetch-site").map(String::as_str);
+            let sec_fetch_mode = headers.get("sec-fetch-mode").map(String::as_str);
+            if super::relay_access::is_browser_request(origin, sec_fetch_site, sec_fetch_mode) {
+                let provided = params.get("tk").map(String::as_str)
+                    .or_else(|| headers.get("x-misatv-token").map(String::as_str));
+                if !super::relay_access::token_matches(&token, provided) {
+                    let _ = request.respond(Response::from_string("relay access denied").with_status_code(StatusCode(403)));
+                    continue;
+                }
+                let verdict = super::relay_access::evaluate_origin(
+                    request.url(), origin, headers.get("host").map(String::as_str), sec_fetch_site,
+                );
+                if verdict == super::relay_access::RelayOriginVerdict::CrossSiteDenied {
+                    let _ = request.respond(Response::from_string("cross-site denied").with_status_code(StatusCode(403)));
+                    continue;
+                }
+                if super::relay_access::is_private_target(&target) {
+                    let _ = request.respond(Response::from_string("private target denied").with_status_code(StatusCode(403)));
+                    continue;
+                }
+            }
             let ua = params.get("ua").cloned();
             let referer = params.get("referer").cloned();
             let cookie = params.get("cookie").cloned();
@@ -99,11 +129,18 @@ pub fn start() {
                 body
             };
 
+            // 对齐上游 play_speed_meter.dart：中继是播放数据唯一必经之路，按实际转发字节计量。
+            super::play_speed_meter::global_add(final_body.len() as u64);
+
             let mut out = Response::from_data(final_body).with_status_code(StatusCode(status));
             if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
                 out.add_header(header);
             }
-            if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], &b"*"[..]) {
+            // 收紧 CORS：仅回写同源或已通过令牌校验的 Origin（对齐 relay_origin.dart）。
+            let allow_origin = origin
+                .filter(|o| !o.trim().is_empty() && !o.eq_ignore_ascii_case("null"))
+                .unwrap_or("*");
+            if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
                 out.add_header(header);
             }
             let _ = request.respond(out);
@@ -176,6 +213,7 @@ fn proxy_url(url: &str, params: &std::collections::HashMap<String, String>) -> S
     for key in ["ua", "referer", "cookie"] {
         if let Some(v) = params.get(key) { q.append_pair(key, v); }
     }
+    q.append_pair("tk", super::relay_access::access_token());
     format!("http://127.0.0.1:9978/?{}", q.finish())
 }
 

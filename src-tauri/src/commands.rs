@@ -1202,6 +1202,7 @@ pub async fn resolve_play<R: tauri::Runtime>(
                     enc.append_pair("url", url);
                     enc.append_pair("m3u8", "1");
                     enc.append_pair("noad", "1");
+                    enc.append_pair("tk", services::relay_access::access_token());
                     let relay_url = format!("http://127.0.0.1:9978/?{}", enc.finish());
                     log::info!("ad_skip 去广告: {url} -> {relay_url}");
                     map.insert("url".into(), serde_json::json!(relay_url));
@@ -1838,7 +1839,27 @@ pub fn epg_parse(
     xml: String,
     channel: Option<String>,
 ) -> Result<Vec<services::epg::Programme>, String> {
-    services::epg::parse_xmltv(&xml, channel.as_deref())
+    services::epg::parse_xmltv_legacy(&xml, channel.as_deref())
+}
+
+/// 对齐上游 EpgService.loadFor：按当前订阅的 EPG 地址 + 频道 tvg-id/tvg-name/name 加载
+/// 当前 / 下一档节目（6h 缓存 + 同日判定 + gzip/GBK + 多源合并 + 失败回退旧缓存）。
+#[tauri::command]
+pub async fn epg_status<R: tauri::Runtime>(
+    store: State<'_, StateStore>,
+    time_zone: Option<String>,
+    refresh: Option<bool>,
+) -> Result<std::collections::HashMap<String, services::epg::EpgEntry>, String> {
+    let state = store.snapshot();
+    let refs: Vec<services::epg::EpgChannelRef> = state.live_channels.iter()
+        .map(services::epg::EpgChannelRef::from_live)
+        .collect();
+    Ok(services::epg::load_entries_for(
+        &state.settings.epg_url,
+        time_zone.as_deref().unwrap_or(""),
+        &refs,
+        refresh.unwrap_or(false),
+    ).await)
 }
 
 // ---------- 在线字幕（对齐上游 lib/services/subtitle/*）----------
@@ -3108,6 +3129,29 @@ pub fn seek_probe_status() -> services::seek_probe::SeekProbeSnapshot {
 #[tauri::command]
 pub fn seek_probe_reset() {
     services::seek_probe::SeekProbe::global().reset();
+}
+
+/// 本机中继浏览器访问令牌（对齐 relay_access.dart，切集/直播中继 URL 自动附带）。
+#[tauri::command]
+pub fn relay_access_token() -> String {
+    services::relay_access::access_token().to_string()
+}
+
+/// 中继实际下行速率（对齐上游 play_speed_meter.dart）。
+#[tauri::command]
+pub fn relay_speed_status() -> services::play_speed_meter::RelaySpeedStatus {
+    services::play_speed_meter::global_status()
+}
+
+#[tauri::command]
+pub fn relay_speed_reset() {
+    services::play_speed_meter::global_reset();
+}
+
+/// 把直链包装成本机流净化代理地址（对齐上游 drive_slow_switch 的换路动作）。
+#[tauri::command]
+pub fn chunk_proxy_url(url: String) -> String {
+    services::chunk_proxy::proxy_url(&url)
 }
 
 #[cfg(test)]

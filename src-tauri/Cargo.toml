@@ -1,6 +1,6 @@
 [package]
 name = "misatv-rust"
-version = "2.91.0"
+version = "2.92.0"
 description = "Rust + Tauri 2 + libmpv client, ported from yagami-hue/MisaTV"
 authors = ["Yuhaitao-920"]
 edition = "2021"
@@ -39,6 +39,7 @@ log = { version = "0.4", features = ["std", "alloc"] }
 sha2 = "0.10"
 md5 = "0.7"
 flate2 = "1"
+encoding_rs = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]

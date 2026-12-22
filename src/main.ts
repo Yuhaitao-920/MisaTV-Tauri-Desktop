@@ -67,6 +67,10 @@ import {
   clearPlayCache,
   searchVods,
   epgFetch,
+  epgStatus,
+  relayAccessToken,
+  chunkProxyUrl,
+  type EpgEntry,
   tvAssistActionResult,
   type TvAssistAction,
   downloadStart,
@@ -144,7 +148,7 @@ import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
 import { ctrlDigitTabIndex, isFindShortcut, isPlainEscape } from './shortcuts';
 import { episodeSignature, matchEpisodeIndex, nextLineCandidates } from './line-match';
 import { resolveLoginProvider } from './drive-provider';
-import { bindSearch, renderSearch } from './pages/search';
+import { bindSearch, renderSearch, activeSearchRound } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
 import { bindFollow, renderFollow, buildFollowWorks, type FollowView } from './pages/follow';
@@ -253,6 +257,47 @@ let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: str
 let currentLive: LivePlayerInfo | null = null;
 /** 直播订阅源名称（顶栏副标题「线路 · 订阅源」的订阅源部分）。 */
 let currentLiveSourceName = '';
+/** EPG 当前/下一档映射（对齐上游 EpgService.loadFor：tvg-id / tvg-name / 频道名任一命中）。 */
+let epgEntries: Record<string, EpgEntry> = {};
+let epgLoading = false;
+
+/** 按 tvg-id → tvg-name → 频道名 顺序取当前/下一档，并填进直播播放器上下文与顶栏浮层。 */
+function applyLiveEpg(): void {
+  const live = currentLive;
+  if (!live) return;
+  const ch = live.groups.flatMap((g) => g.channels)
+    .find((c) => c.name === live.channelName || c.url === live.lines[live.lineIndex]?.url);
+  const keys = [ch?.tvgId, ch?.tvgName, live.channelName].filter(Boolean) as string[];
+  let entry: EpgEntry | undefined;
+  for (const key of keys) {
+    if (epgEntries[key]) { entry = epgEntries[key]; break; }
+  }
+  if (!entry) return;
+  live.epgNow = entry.current?.title;
+  live.epgNext = entry.next?.title;
+  live.epgProgress = entry.current && entry.current.endTime > entry.current.startTime
+    ? Math.max(0, Math.min(100, ((Date.now() - entry.current.startTime) / (entry.current.endTime - entry.current.startTime)) * 100))
+    : undefined;
+  app.querySelectorAll<HTMLElement>('.player-top__epg:not(.player-top__epg--next)')
+    .forEach((el) => { el.textContent = live.epgNow ? `正在播 ${live.epgNow}` : ''; });
+  app.querySelectorAll<HTMLElement>('.player-top__epg--next')
+    .forEach((el) => { el.textContent = live.epgNext ? `下一档 ${live.epgNext}` : ''; });
+}
+
+/** 对齐上游 EpgService：6h 缓存由 Rust 侧承担，前端进直播时异步拉当前/下一档，不阻塞起播。 */
+async function refreshLiveEpg(force = false): Promise<void> {
+  const url = store.state?.settings?.epgUrl ?? '';
+  if (!url || (epgLoading && !force)) return;
+  epgLoading = true;
+  try {
+    epgEntries = await epgStatus(force);
+    applyLiveEpg();
+  } catch (e) {
+    console.warn('[EPG] 加载失败', e);
+  } finally {
+    epgLoading = false;
+  }
+}
 /** 当前页面影片列表，供打开详情时取回完整 Vod（含 source）。 */
 let listCache: Vod[] = [];
 /** 首页完整数据（未分类过滤），切换分类时本地即时过滤，避免重复联网。 */
@@ -1556,8 +1601,15 @@ function applyUiSettings(): void {
   root.dataset.bottomBar = s.bottomBarMode ?? 'fixed';
   root.dataset.navPosition = effectiveNavPosition(s.navBarPosition);
   root.dataset.barSize = s.barSize ?? 'standard';
-  root.dataset.coverCount = s.homeCoverCount ?? 'auto';
+  // 首页每行封面数：0 = 自动（按窗口宽度），4-8 = 固定列数；
+  // 兼容旧版遗留的 homeColumns 字段，两个字段统一走同一口径（对齐上游 local_store.dart）。
+  const rawCover = s.homeCoverCount ?? s.homeColumns ?? 0;
+  const coverCount = typeof rawCover === 'number' ? rawCover : (rawCover === 'auto' ? 0 : Number(rawCover));
+  root.dataset.coverCount = Number.isInteger(coverCount) && coverCount >= 4 && coverCount <= 8
+    ? String(coverCount) : 'auto';
   root.dataset.liveLayout = s.liveLayout ?? 'grid';
+  const wrap = String(s.immersiveLineWrap ?? '自动');
+  root.dataset.immersiveWrap = ['4', '6', '8'].includes(wrap) ? wrap : 'auto';
   root.dataset.categoryBrowse = s.categoryBrowse ?? 'page';
   // 沉浸模式字号倍率（对齐上游 immersiveFontScale / TextScaler.linear）：作用于整个沉浸界面。
   const imScale = [1, 1.1, 1.2].includes(s.immersiveFontScale ?? 1) ? (s.immersiveFontScale ?? 1) : 1;
@@ -3175,6 +3227,8 @@ function switchToNextLine(resumeAt: number): boolean {
 
 async function renderTab() {
   const host = app.querySelector<HTMLElement>('#page-host')!;
+  // 对齐上游 search_round.dart：切页/重渲染时作废在途搜索轮次，避免旧搜索回填与 JVM 积压。
+  activeSearchRound.cancel();
   applyUiSettings();
   renderBackButton();
   // 先同步导航再加载页面数据，底部栏始终立即可见（对齐上游常驻 NavigationBar）。
@@ -3200,6 +3254,23 @@ async function renderTab() {
       // 换源要绕过 enterPlayer 的 url 去重锁（源地址未变，锁可能仍在），
       // 直接走 doEnterPlayer 重新 resolve_play 拿新的 chunk id。
       void doEnterPlayer(currentTitle, src, false);
+    };
+    // 对齐上游 drive_slow_switch.dart：网盘直链持续低速时切到本机净化代理，保留进度。
+    const onSlowSwitch = () => {
+      const src = currentPlaySourceUrl || currentPlayUrl;
+      if (!src) return;
+      const old = host.querySelector<HTMLElement>('#page-player') as
+        | (HTMLElement & { _cleanup?: () => void }) | null;
+      old?._cleanup?.();
+      void mpv.getProperty('time-pos').catch(() => '').then((v) => {
+        pendingResumeAt = Math.max(0, Number(v) || 0);
+        void mpv.destroy().catch(() => {});
+        void chunkProxyUrl(src).then((proxy) => {
+          void doEnterPlayer(currentTitle, proxy, false, currentPlayHeaders, true);
+        }).catch(() => {
+          void doEnterPlayer(currentTitle, src, false, currentPlayHeaders, true);
+        });
+      });
     };
     const workKey = currentVod?.id || currentTitle;
     const playerCtx = {
@@ -3276,6 +3347,7 @@ async function renderTab() {
       onFlow: () => { void openFlowDialog(); },
       onPlayNext: (idx: number) => playEpisode(idx),
       onReload,
+      onSlowSwitch,
       onAutoLineSwitch: (resumeAt: number) => switchToNextLine(resumeAt),
       onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
         const bm = {
@@ -3541,6 +3613,7 @@ async function renderTab() {
         onEpg: async (channel) => {
           const url = store.state?.settings?.epgUrl ?? '';
           if (!url) return [];
+          void refreshLiveEpg(true);
           return epgFetch(url, channel.name);
         },
       }, store.state);
@@ -3733,7 +3806,13 @@ async function renderTab() {
             if (!s) return;
             const next = { ...s } as unknown as Record<string, boolean | string | number>;
             const cur = next[key as string];
-            if (key === 'homeColumns') next[key] = ((Number(cur) % 3) + 1) as number;
+            if (key === 'homeColumns' || key === 'homeCoverCount') {
+              // 0 = 自动，4-8 = 固定列数（对齐上游 homeColumns，修复旧版 1/2/3 无效值）。
+              const opts = [0, 4, 5, 6, 7, 8];
+              const picked = opts[(Math.max(0, opts.indexOf(Number(cur))) + 1) % opts.length];
+              next.homeColumns = picked;
+              next.homeCoverCount = picked === 0 ? 'auto' : String(picked);
+            }
             else if (key === 'accentIndex') next[key] = ((Number(cur) % 5) + 1) as number;
             else if (key === 'immersiveLineWrap') {
               const opts = ['自动', '4', '6', '8'];
@@ -4268,6 +4347,9 @@ async function doEnterPlayer(
   }
 }
 
+/** 本进程随机中继令牌（对齐上游 RelayAccessPolicy，浏览器跨站请求必须携带）。 */
+let relayToken = '';
+
 /** 直播专用：把远程 m3u8 经本机 127.0.0.1:9978 中继交给 mpv。
  *  本机中继用 reqwest 带频道 UA / Referer 取清单并递归改写分片，且容忍证书问题；
  *  直连时 mpv 的 curl 可能报 HTTP 660（SSL 证书）或防盗链失败，界面只剩
@@ -4286,6 +4368,7 @@ function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' |
     if (kind === 'hls') q.set('hls', '1');
     if (ua.trim()) q.set('ua', ua.trim());
     if (referer.trim()) q.set('referer', referer.trim());
+    if (relayToken) q.set('tk', relayToken);
     return `http://127.0.0.1:9978/?${q.toString()}`;
   } catch {
     return raw;
@@ -4378,6 +4461,9 @@ async function enterLivePlayer(
         void enterLivePlayer(title, url, ua, referer, origin, srcName, all);
       },
     };
+
+    // 对齐上游 EpgService.loadFor：异步加载当前/下一档并填进直播浮层与节目进度。
+    void refreshLiveEpg();
 
     currentTitle = title;
     currentPlaySourceUrl = url;
@@ -4724,6 +4810,7 @@ void bindVideoDownloadProgress();
 void bindTvAssistActions();
 void bindLanFlowEvents();
 void bindSyncplayState();
+void relayAccessToken().then((t) => { relayToken = t; }).catch(() => {});
 
 // 在线影视台词（对齐上游 QuoteService）：延迟 2 秒、仅轮换开启时拉取一言语句包，
 // 不抢首屏带宽；失败自动回落缓存/内置兜底（loadQuotes 内部处理）。

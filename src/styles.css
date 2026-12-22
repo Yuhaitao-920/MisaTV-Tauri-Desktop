@@ -1017,6 +1017,9 @@ body:has(.player-page[data-ready="true"]) .page-host {
 }
 /* TV 沉浸界面：更大的卡片与间距，焦点高亮 */
 [data-view="immersive"] .poster-grid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+html[data-immersive-wrap="4"][data-view="immersive"] .poster-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html[data-immersive-wrap="6"][data-view="immersive"] .poster-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+html[data-immersive-wrap="8"][data-view="immersive"] .poster-grid { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 [data-view="immersive"] .poster:focus-visible,
 [data-view="immersive"] .poster.is-focused {
   outline: 3px solid var(--accent); outline-offset: 2px; transform: scale(1.04);
@@ -1284,6 +1287,7 @@ body:has(.player-page[data-ready="true"]) .page-host {
 }
 .live-tile:active { transform: scale(.97); }
 .live-tile:hover { border-color: var(--accent); }
+.live-tile.is-active { border-color: var(--accent); background: var(--accent-soft, rgba(127,127,127,.12)); }
 .live-tile__main {
   display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; height: 100%;
   background: none; border: 0; color: inherit; text-align: left; cursor: pointer; padding: 0;

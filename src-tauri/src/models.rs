@@ -1010,6 +1010,15 @@ pub struct LiveChannel {
     /// 台标地址（来自 #EXTINF 的 tvg-logo，导出 M3U 时保留）。
     #[serde(default)]
     pub logo: String,
+    /// XMLTV 频道 ID（来自 #EXTINF 的 tvg-id，对齐上游 EpgChannelRef）。
+    #[serde(default)]
+    pub tvg_id: String,
+    /// XMLTV 频道显示名（来自 #EXTINF 的 tvg-name）。
+    #[serde(default)]
+    pub tvg_name: String,
+    /// 频道专属 EPG 地址（来自 #EXTINF 的 epg / url-tvg）。
+    #[serde(default)]
+    pub epg: String,
     /// 频道专属 UA（来自 #EXTINF 的 http-user-agent，如 AptvPlayer-UA）。
     /// 直播聚合源 live.php 必须用此 UA 请求才会 302 到真实 m3u8。
     #[serde(default)]

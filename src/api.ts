@@ -51,6 +51,12 @@ export interface LiveChannel {
   catchupSource?: string;
   /** #EXTINF catchup / catchup-type（对齐上游 LiveChannel.catchupType） */
   catchupType?: string;
+  /** #EXTINF tvg-id（对齐上游 EpgChannelRef.tvgId） */
+  tvgId?: string;
+  /** #EXTINF tvg-name */
+  tvgName?: string;
+  /** #EXTINF 频道专属 EPG 地址 */
+  epg?: string;
 }
 
 export interface VodCategory {
@@ -2106,9 +2112,25 @@ export interface SeekProbeStatus {
 }
 export async function seekProbeStatus(): Promise<SeekProbeStatus> { return invoke<SeekProbeStatus>('seek_probe_status'); }
 export async function seekProbeReset(): Promise<void> { return invoke<void>('seek_probe_reset'); }
+export interface RelaySpeedStatus { totalBytes: number; bytesPerSecond: number; text: string; flowing: boolean; }
+export async function relayAccessToken(): Promise<string> { return invoke<string>('relay_access_token'); }
+export async function relaySpeedStatus(): Promise<RelaySpeedStatus> { return invoke<RelaySpeedStatus>('relay_speed_status'); }
+export async function relaySpeedReset(): Promise<void> { return invoke<void>('relay_speed_reset'); }
+export async function chunkProxyUrl(url: string): Promise<string> { return invoke<string>('chunk_proxy_url', { url }); }
 export async function proxyStatus(): Promise<ProxyStatus> { return invoke<ProxyStatus>('proxy_status'); }
 export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
 export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }
+export interface EpgProgram {
+  title: string;
+  start: string;
+  end: string;
+  startTime: number;
+  endTime: number;
+}
+export interface EpgEntry { current?: EpgProgram; next?: EpgProgram; }
+export async function epgStatus(refresh = false, timeZone = ''): Promise<Record<string, EpgEntry>> {
+  return invoke<Record<string, EpgEntry>>('epg_status', { refresh, timeZone: timeZone || null });
+}
 export interface CatchupResult { url: string; kind: string; }
 export async function liveCatchupUrl(
   liveUrl: string,
