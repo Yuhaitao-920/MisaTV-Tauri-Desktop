@@ -1194,6 +1194,7 @@ impl Default for AppState {
             media_servers: Vec::new(),
             local_media_dirs: Vec::new(),
             local_media_excluded: Vec::new(),
+            local_media_snapshot: Vec::new(),
             download_records: Vec::new(),
             sync_settings: SyncSettings::default(),
             history_deleted_versions: std::collections::HashMap::new(),
