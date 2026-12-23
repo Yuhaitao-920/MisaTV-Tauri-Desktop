@@ -1,6 +1,8 @@
 //! 媒体服务器（Emby / Jellyfin）REST 客户端。
-//! 对齐上游 lib/services/media/media_server_service.dart：
-//! 测试连接、列媒体库、列项目、列剧集、拼图片与直链地址。
+//! 对齐上游 1.7.2 `lib/services/media/media_server_service.dart`：
+//! 测试连接、列媒体库、列项目、列剧集、拼图片与直链地址，
+//! 凭据只走请求头（Authorization + X-Emby-Token），不拼进 URL / 日志；
+//! 401/403 给出可操作中文提示，并支持把误填的用户名纠正为真实用户 ID。
 
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +25,14 @@ pub struct ServerInfo {
 pub struct MediaLibrary {
     pub id: String,
     pub name: String,
+}
+
+/// `open_libraries` 的返回值：可能把误填的用户名纠正为服务器真实用户 ID。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedLibraries {
+    pub server: MediaServer,
+    pub libraries: Vec<MediaLibrary>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +60,25 @@ pub struct MediaItem {
     pub is_playable: bool,
 }
 
+/// 带 HTTP 状态码的 API 失败，供 `open_libraries` 判定是否需要纠正用户 ID。
+#[derive(Debug, Clone)]
+pub struct ApiFailure {
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl ApiFailure {
+    fn message(message: impl Into<String>) -> Self {
+        Self { status: None, message: message.into() }
+    }
+}
+
+impl std::fmt::Display for ApiFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 fn client() -> Result<reqwest::Client, String> {
     crate::services::proxy::client_builder()
         .timeout(std::time::Duration::from_secs(30))
@@ -62,27 +91,122 @@ fn base(server: &MediaServer) -> String {
     server.base_url.trim_end_matches('/').to_string()
 }
 
-/// 统一带 api_key 参数的 GET JSON。
-async fn get_json(server: &MediaServer, path: &str) -> Result<serde_json::Value, String> {
-    let url = format!("{}{}", base(server), path);
-    let mut req = client()?.get(&url).header("User-Agent", "MisaTV/1.0");
-    if !server.api_key.trim().is_empty() {
-        req = req.query(&[("api_key", server.api_key.trim())]);
+/// 进程内稳定的设备身份（只用于 Authorization 头，不是凭据）。
+fn device_id() -> &'static str {
+    static DEVICE_ID: once_cell::sync::Lazy<String> = once_cell::sync::Lazy::new(random_device_id);
+    &DEVICE_ID
+}
+
+/// 校验令牌格式（对齐上游 `_token`）。
+fn token(server: &MediaServer) -> Result<String, ApiFailure> {
+    let token = server.api_key.trim();
+    if token.chars().any(|c| c == '"' || c == '\\' || (c as u32) < 0x20) {
+        return Err(ApiFailure::message("媒体服务器令牌格式错误，请重新登录"));
+    }
+    Ok(token.to_string())
+}
+
+/// 构造 Emby/Jellyfin 标准 Authorization 头（对齐上游 `_authorization`）。
+fn authorization(server: &MediaServer, device: &str) -> Result<String, ApiFailure> {
+    let token = token(server)?;
+    let scheme = if server.kind.eq_ignore_ascii_case("emby") { "Emby" } else { "MediaBrowser" };
+    let version = env!("CARGO_PKG_VERSION");
+    let mut value = format!(
+        "{} Client=\"MisaTV\", Device=\"MisaTV\", DeviceId=\"{}\", Version=\"{}\"",
+        scheme, device, version
+    );
+    if !token.is_empty() {
+        value.push_str(&format!(", Token=\"{}\"", token));
+    }
+    Ok(value)
+}
+
+/// 与登录使用同一设备身份的 API 请求头（对齐上游 `_apiHeaders`）：
+/// 同时携带标准 Authorization 与旧服务识别的 X-Emby-Token，部分 Jellyfin 已关闭旧认证。
+fn api_headers(server: &MediaServer) -> Result<Vec<(String, String)>, ApiFailure> {
+    let token = token(server)?;
+    let auth = authorization(server, device_id())?;
+    let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
+    if !token.is_empty() {
+        headers.push(("Authorization".to_string(), auth));
+        headers.push(("X-Emby-Token".to_string(), token));
+    }
+    Ok(headers)
+}
+
+/// 图片请求头（对齐上游 `imageHeaders`）：凭据只走请求头，不拼进地址。
+pub fn image_headers(server: &MediaServer) -> Result<Vec<(String, String)>, ApiFailure> {
+    let token = token(server)?;
+    let mut headers = vec![("Accept".to_string(), "image/*".to_string())];
+    if !token.is_empty() {
+        if server.kind.eq_ignore_ascii_case("jellyfin") {
+            headers.push(("Authorization".to_string(), format!("MediaBrowser Token=\"{token}\"")));
+        } else {
+            headers.push(("X-Emby-Token".to_string(), token));
+        }
+    }
+    Ok(headers)
+}
+
+/// 401 / 403 具体中文提示（对齐上游 `_httpFailure`）。
+fn http_failure(server: &MediaServer, status: u16) -> ApiFailure {
+    let kind = if server.kind.eq_ignore_ascii_case("emby") { "Emby" } else { "Jellyfin" };
+    let message = match status {
+        401 if !server.user_name.trim().is_empty() => {
+            format!("{kind} 认证失败（HTTP 401），请重新登录。")
+        }
+        401 => format!(
+            "{kind} 认证失败（HTTP 401）。请使用账号登录，或检查 API Key 和用户 ID。用户 ID 应填写服务器分配的标识。"
+        ),
+        403 => format!("{kind} 拒绝访问（HTTP 403）。请检查该账号的媒体库权限。"),
+        _ => format!("服务器返回 HTTP {status}"),
+    };
+    ApiFailure { status: Some(status), message }
+}
+
+/// 统一带认证头的 GET JSON；`path` 可自带查询串，`query` 追加额外参数。
+async fn get_json(
+    server: &MediaServer,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Result<serde_json::Value, ApiFailure> {
+    let mut url = reqwest::Url::parse(&format!("{}{}", base(server), path))
+        .map_err(|e| ApiFailure::message(format!("服务器地址无效: {e}")))?;
+    if !query.is_empty() {
+        let mut pairs = url.query_pairs_mut();
+        for (k, v) in query {
+            pairs.append_pair(k, v);
+        }
+    }
+    let mut req = client()
+        .map_err(|e| ApiFailure::message(e))?
+        .get(url)
+        .header("User-Agent", "MisaTV/1.0");
+    for (k, v) in api_headers(server)? {
+        req = req.header(k, v);
     }
     let resp = req
         .send()
         .await
-        .map_err(|e| format!("连接媒体服务器失败: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("媒体服务器返回 {}", resp.status()));
+        .map_err(|e| ApiFailure::message(format!("连接媒体服务器失败: {e}")))?;
+    let status = resp.status().as_u16();
+    if !(200..300).contains(&status) {
+        return Err(http_failure(server, status));
     }
     resp.json::<serde_json::Value>()
         .await
-        .map_err(|e| format!("解析媒体服务器响应失败: {e}"))
+        .map_err(|e| ApiFailure::message(format!("解析媒体服务器响应失败: {e}")))
 }
 
 fn strv(v: Option<&serde_json::Value>) -> String {
     v.and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn parse_library(v: &serde_json::Value) -> MediaLibrary {
+    MediaLibrary {
+        id: strv(v.get("Id")),
+        name: strv(v.get("Name")),
+    }
 }
 
 fn parse_item(v: &serde_json::Value) -> MediaItem {
@@ -111,38 +235,88 @@ fn parse_item(v: &serde_json::Value) -> MediaItem {
     }
 }
 
+fn items_of(v: &serde_json::Value) -> Vec<&serde_json::Value> {
+    if let Some(arr) = v.as_array() {
+        return arr.iter().collect();
+    }
+    v.get("Items")
+        .and_then(|x| x.as_array())
+        .map(|arr| arr.iter().collect())
+        .unwrap_or_default()
+}
+
 /// 测试连接：GET /System/Info。
 pub async fn test(server: &MediaServer) -> Result<ServerInfo, String> {
-    let v = get_json(server, "/System/Info").await?;
+    let v = get_json(server, "/System/Info", &[]).await.map_err(|e| e.message)?;
     Ok(ServerInfo {
         name: strv(v.get("ServerName")),
         version: strv(v.get("Version")),
     })
 }
 
-/// 列媒体库：Jellyfin /Library/SelectableMediaFolders，Emby 回退 /Library/VirtualFolders。
-pub async fn libraries(server: &MediaServer) -> Result<Vec<MediaLibrary>, String> {
+/// 列媒体库：有用户 ID 时优先 `/Users/{id}/Views`（对齐上游 `libraries`），
+/// 否则回退 Jellyfin `/Library/SelectableMediaFolders` 与 Emby `/Library/VirtualFolders`。
+pub async fn libraries(server: &MediaServer) -> Result<Vec<MediaLibrary>, ApiFailure> {
+    let uid = server.user_id.trim();
+    if !uid.is_empty() {
+        let v = get_json(server, &format!("/Users/{}/Views", enc(uid)), &[]).await?;
+        return Ok(items_of(&v).into_iter().map(parse_library).filter(|x| !x.id.is_empty()).collect());
+    }
     for path in [
         "/Library/SelectableMediaFolders",
         "/Library/VirtualFolders",
     ] {
-        if let Ok(v) = get_json(server, path).await {
-            if let Some(arr) = v.as_array() {
-                let list: Vec<MediaLibrary> = arr
-                    .iter()
-                    .map(|x| MediaLibrary {
-                        id: strv(x.get("Id")),
-                        name: strv(x.get("Name")),
-                    })
-                    .filter(|x| !x.id.is_empty())
-                    .collect();
-                if !list.is_empty() {
-                    return Ok(list);
-                }
+        if let Ok(v) = get_json(server, path, &[]).await {
+            let list: Vec<MediaLibrary> = items_of(&v)
+                .into_iter()
+                .map(parse_library)
+                .filter(|x| !x.id.is_empty())
+                .collect();
+            if !list.is_empty() {
+                return Ok(list);
             }
         }
     }
-    Err("未读取到媒体库".into())
+    Err(ApiFailure::message("未读取到媒体库"))
+}
+
+/// 仅在服务器拒绝手填的用户标识后，用当前令牌核对是否误填了用户名。
+/// 不枚举用户、不改用无用户限制的接口，也不使用 currentUser 的本地回退值。
+/// 对齐上游 `openLibraries`。
+pub async fn open_libraries(server: &MediaServer) -> Result<OpenedLibraries, String> {
+    match libraries(server).await {
+        Ok(list) => return Ok(OpenedLibraries { server: server.clone(), libraries: list }),
+        Err(err) => {
+            let entered = server.user_id.trim();
+            let is_rejected = matches!(err.status, Some(400) | Some(401) | Some(404));
+            let looks_like_username = !entered.is_empty()
+                && !server.api_key.trim().is_empty()
+                && server.user_name.trim().is_empty()
+                && !(entered.len() == 32 && entered.chars().all(|c| c.is_ascii_hexdigit()));
+            if !is_rejected || !looks_like_username {
+                return Err(err.message);
+            }
+            let me = get_json(server, "/Users/Me", &[]).await;
+            if let Ok(me) = me {
+                let name = strv(me.get("Name"));
+                let id = strv(me.get("Id"));
+                if name == entered
+                    && id != entered
+                    && !id.is_empty()
+                    && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    let corrected = MediaServer { user_id: id, ..server.clone() };
+                    match libraries(&corrected).await {
+                        Ok(list) => {
+                            return Ok(OpenedLibraries { server: corrected, libraries: list });
+                        }
+                        Err(err2) => return Err(err2.message),
+                    }
+                }
+            }
+            Err(err.message)
+        }
+    }
 }
 
 /// 列项目：GET /Items（可指定 ParentId 与 SearchTerm）。
@@ -151,69 +325,54 @@ pub async fn items(
     parent_id: &str,
     search: &str,
 ) -> Result<Vec<MediaItem>, String> {
-    let mut query: Vec<(String, String)> = vec![
-        ("Recursive".into(), "true".into()),
-        ("Limit".into(), "300".into()),
+    let mut query: Vec<(&str, String)> = vec![
+        ("Recursive", "true".into()),
+        ("Limit", "300".into()),
     ];
     if !search.is_empty() {
-        query.push(("SearchTerm".into(), search.to_string()));
+        query.push(("SearchTerm", search.to_string()));
     } else if !parent_id.is_empty() {
-        query.push(("ParentId".into(), parent_id.to_string()));
+        query.push(("ParentId", parent_id.to_string()));
     }
     if !server.user_id.trim().is_empty() {
-        query.push(("UserId".into(), server.user_id.trim().to_string()));
+        query.push(("UserId", server.user_id.trim().to_string()));
     }
-    let qs = query
-        .iter()
-        .map(|(k, v)| format!("{}={}", k, enc(v)))
-        .collect::<Vec<_>>()
-        .join("&");
-    let v = get_json(server, &format!("/Items?{qs}")).await?;
-    Ok(v.get("Items")
-        .and_then(|x| x.as_array())
-        .map(|arr| arr.iter().map(parse_item).collect())
-        .unwrap_or_default())
+    let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let v = get_json(server, "/Items", &pairs).await.map_err(|e| e.message)?;
+    Ok(items_of(&v).into_iter().map(parse_item).collect())
 }
 
 /// 列剧集：GET /Shows/{id}/Episodes。
 pub async fn episodes(server: &MediaServer, series_id: &str) -> Result<Vec<MediaItem>, String> {
-    let mut path = format!("/Shows/{}/Episodes?Recursive=true", enc(series_id));
+    let mut query: Vec<(&str, String)> = vec![("Recursive", "true".into())];
     if !server.user_id.trim().is_empty() {
-        path.push_str(&format!("&UserId={}", enc(server.user_id.trim())));
+        query.push(("UserId", server.user_id.trim().to_string()));
     }
-    let v = get_json(server, &path).await?;
-    Ok(v.get("Items")
-        .and_then(|x| x.as_array())
-        .map(|arr| arr.iter().map(parse_item).collect())
-        .unwrap_or_default())
+    let pairs: Vec<(&str, &str)> = query.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let v = get_json(server, &format!("/Shows/{}/Episodes", enc(series_id)), &pairs)
+        .await
+        .map_err(|e| e.message)?;
+    Ok(items_of(&v).into_iter().map(parse_item).collect())
 }
 
-/// 图片地址：GET /Items/{id}/Images/Primary。
+/// 图片地址：GET /Items/{id}/Images/Primary（认证由 `image_headers` 提供，不拼 api_key）。
 pub fn image_url(server: &MediaServer, item: &MediaItem) -> String {
     if item.id.is_empty() {
         return String::new();
     }
-    let mut url = format!(
+    format!(
         "{}/Items/{}/Images/Primary?MaxWidth=300&Quality=80",
         base(server),
         enc(&item.id)
-    );
-    if !server.api_key.trim().is_empty() {
-        url.push_str(&format!("&api_key={}", enc(server.api_key.trim())));
-    }
-    url
+    )
 }
 
-/// 直链播放地址：GET /Items/{id}/file。
+/// 直链播放地址：GET /Items/{id}/file（认证由 resolve_episode 的请求头提供）。
 pub fn stream_url(server: &MediaServer, item: &MediaItem) -> String {
-    let mut url = format!("{}/Items/{}/file", base(server), enc(&item.id));
-    if !server.api_key.trim().is_empty() {
-        url.push_str(&format!("?api_key={}", enc(server.api_key.trim())));
-    }
-    url
+    format!("{}/Items/{}/file", base(server), enc(&item.id))
 }
 
-/// 生成 16 字节十六进制随机设备 id（对齐上游 _randomId）。
+/// 生成 16 字节十六进制随机设备 id（对齐上游 `_randomId`）。
 fn random_device_id() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let nanos = SystemTime::now()
@@ -223,25 +382,6 @@ fn random_device_id() -> String {
     // 混合时间低位与进程地址，足够作为设备标识（非安全凭据）。
     let seed = nanos ^ (std::process::id() as u128).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     format!("{:032x}", seed as u128)
-}
-
-/// 构造 Emby/Jellyfin 标准 Authorization 头（对齐上游 _authorization）。
-/// 用标准头而非 api_key 查询串，取流中继跨域重定向到对象存储时可剥离凭据。
-fn authorization(server: &MediaServer, device_id: &str) -> Result<String, String> {
-    let token = server.api_key.trim();
-    if token.chars().any(|c| c == '"' || c == '\\' || (c as u32) < 0x20) {
-        return Err("媒体服务器令牌格式错误，请重新登录".into());
-    }
-    let scheme = if server.kind.eq_ignore_ascii_case("emby") { "Emby" } else { "MediaBrowser" };
-    let version = env!("CARGO_PKG_VERSION");
-    let mut value = format!(
-        "{} Client=\"MisaTV\", Device=\"MisaTV\", DeviceId=\"{}\", Version=\"{}\"",
-        scheme, device_id, version
-    );
-    if !token.is_empty() {
-        value.push_str(&format!(", Token=\"{}\"", token));
-    }
-    Ok(value)
 }
 
 /// 账号密码登录（对齐上游 signIn）：POST /Users/AuthenticateByName，
@@ -271,8 +411,7 @@ pub async fn sign_in(
     if name.is_empty() {
         return Err("请填写用户名".into());
     }
-    let device_id = random_device_id();
-    let auth = authorization(server, &device_id)?;
+    let auth = authorization(server, device_id()).map_err(|e| e.message)?;
     let url = format!("{}/Users/AuthenticateByName", base(server));
     // 账号密码只提交到用户指定的端点，不跟随重定向。
     let no_redirect = crate::services::proxy::client_builder()
@@ -292,17 +431,18 @@ pub async fn sign_in(
         .map_err(|_| "登录失败，请检查服务器地址、证书和网络".to_string())?;
     let status = resp.status();
     if !status.is_success() {
-        return Err(format!("登录失败，请核对服务器地址和账号（HTTP {status}）"));
+        let failure = http_failure(server, status.as_u16());
+        return Err(failure.message);
     }
     let data: serde_json::Value = resp
         .json()
         .await
         .map_err(|_| "登录响应不是有效的 JSON".to_string())?;
-    let token = strv(data.get("AccessToken"));
+    let access = strv(data.get("AccessToken"));
     let user = data.get("User");
     let user_id = user.map(|u| strv(u.get("Id"))).unwrap_or_default();
     let user_name = user.map(|u| strv(u.get("Name"))).unwrap_or_default();
-    if token.trim().is_empty() || user_id.is_empty() {
+    if access.trim().is_empty() || user_id.is_empty() {
         return Err("登录响应缺少有效的访问令牌或用户 ID".into());
     }
     Ok(MediaServer {
@@ -310,7 +450,7 @@ pub async fn sign_in(
         kind: server.kind.clone(),
         name: server.name.clone(),
         base_url: server.base_url.clone(),
-        api_key: token.trim().to_string(),
+        api_key: access.trim().to_string(),
         user_id,
         user_name: if user_name.is_empty() { name.to_string() } else { user_name },
     })
@@ -355,33 +495,33 @@ pub async fn resolve_episode(server: &MediaServer, entry_url: &str) -> Result<Re
         .filter(|s| !s.is_empty())
         .ok_or_else(|| "媒体服务器或条目标识无效，请重新选择".to_string())?;
 
-    let user_id = if !server.user_id.trim().is_empty() {
-        server.user_id.trim().to_string()
-    } else {
-        String::new()
-    };
+    let user_id = server.user_id.trim().to_string();
     let path = format!("/Items/{}/PlaybackInfo", enc(&item_id));
     // Emby 且无 userId 时用 POST（允许省略 UserId），绝不猜测其他用户 id。
     let info: serde_json::Value = if server.kind.eq_ignore_ascii_case("emby") && user_id.is_empty() {
         let url = format!("{}{}", base(server), path);
-        let auth = authorization(server, &random_device_id())?;
-        let resp = client()?
+        let auth = authorization(server, device_id()).map_err(|e| e.message)?;
+        let resp = client()
+            .map_err(|e| e)?
             .post(&url)
             .header("Authorization", auth)
+            .header("Accept", "application/json")
             .json(&serde_json::json!({ "IsPlayback": true }))
             .send()
             .await
             .map_err(|e| format!("请求 PlaybackInfo 失败: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("PlaybackInfo 返回 {}", resp.status()));
+        let status = resp.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(http_failure(server, status).message);
         }
         resp.json().await.map_err(|e| format!("解析 PlaybackInfo 失败: {e}"))?
     } else {
-        let mut query = String::new();
-        if !user_id.is_empty() {
-            query = format!("?UserId={}", enc(&user_id));
-        }
-        get_json(server, &format!("{path}{query}")).await?
+        let pairs: &[(&str, &str)] = if user_id.is_empty() {
+            &[]
+        } else {
+            &[("UserId", user_id.as_str())]
+        };
+        get_json(server, &path, pairs).await.map_err(|e| e.message)?
     };
 
     let mut source: Option<&serde_json::Value> = None;
@@ -419,9 +559,14 @@ pub async fn resolve_episode(server: &MediaServer, entry_url: &str) -> Result<Re
         .append_pair("Static", "true")
         .append_pair("MediaSourceId", &source_id)
         .append_pair("PlaySessionId", &session);
-    let auth = authorization(server, &random_device_id())?;
+    let auth = authorization(server, device_id()).map_err(|e| e.message)?;
     let mut headers = std::collections::HashMap::new();
     headers.insert("Authorization".to_string(), auth.clone());
+    if let Ok(token) = token(server) {
+        if !token.is_empty() {
+            headers.insert("X-Emby-Token".to_string(), token);
+        }
+    }
     let sidecars = super::subtitle_sidecar_rules::media_server_sidecars(
         &base(server), &item_id, source, &auth,
     );
@@ -431,6 +576,14 @@ pub async fn resolve_episode(server: &MediaServer, entry_url: &str) -> Result<Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(kind: &str) -> MediaServer {
+        MediaServer {
+            id: "m1".into(), kind: kind.into(), name: "J".into(),
+            base_url: "https://media.test".into(), api_key: "tok123".into(),
+            user_id: "u1".into(), user_name: "alice".into(),
+        }
+    }
 
     #[test]
     fn parse_item_kind() {
@@ -448,28 +601,69 @@ mod tests {
 
     #[test]
     fn authorization_header_format() {
-        let server = MediaServer {
-            id: "m1".into(), kind: "jellyfin".into(), name: "J".into(),
-            base_url: "https://media.test".into(), api_key: "tok123".into(),
-            user_id: "u1".into(), user_name: "alice".into(),
-        };
+        let server = sample("jellyfin");
         let auth = authorization(&server, "abcdef0123456789abcdef0123456789").unwrap();
         assert!(auth.starts_with("MediaBrowser Client=\"MisaTV\""), "{auth}");
         assert!(auth.contains("DeviceId=\"abcdef0123456789abcdef0123456789\""), "{auth}");
         assert!(auth.contains("Token=\"tok123\""), "{auth}");
         // Emby 用 Emby scheme。
-        let emby = MediaServer { kind: "emby".into(), ..server };
-        assert!(authorization(&emby, "d").unwrap().starts_with("Emby "));
+        assert!(authorization(&sample("emby"), "d").unwrap().starts_with("Emby "));
     }
 
     #[test]
     fn authorization_rejects_bad_token() {
-        let server = MediaServer {
-            id: "m1".into(), kind: "jellyfin".into(), name: "J".into(),
-            base_url: "https://media.test".into(), api_key: "bad\"token".into(),
-            user_id: String::new(), user_name: String::new(),
-        };
+        let server = MediaServer { api_key: "bad\"token".into(), ..sample("jellyfin") };
         assert!(authorization(&server, "d").is_err());
+    }
+
+    #[test]
+    fn api_headers_keep_both_auth_headers() {
+        let headers = api_headers(&sample("jellyfin")).unwrap();
+        assert!(headers.iter().any(|(k, v)| k == "Authorization" && v.contains("MediaBrowser")));
+        assert!(headers.iter().any(|(k, v)| k == "X-Emby-Token" && v == "tok123"));
+    }
+
+    #[test]
+    fn image_headers_follow_server_kind() {
+        let jellyfin = image_headers(&sample("jellyfin")).unwrap();
+        assert!(jellyfin.iter().any(|(k, v)| k == "Authorization" && v == "MediaBrowser Token=\"tok123\""));
+        assert!(!jellyfin.iter().any(|(k, _)| k == "X-Emby-Token"));
+        let emby = image_headers(&sample("emby")).unwrap();
+        assert!(emby.iter().any(|(k, v)| k == "X-Emby-Token" && v == "tok123"));
+        assert!(!emby.iter().any(|(k, _)| k == "Authorization"));
+    }
+
+    #[test]
+    fn urls_never_leak_api_key() {
+        let server = sample("jellyfin");
+        let item = MediaItem { id: "42".into(), name: "X".into(), ..default_item() };
+        assert!(!image_url(&server, &item).contains("tok123"));
+        assert!(!stream_url(&server, &item).contains("tok123"));
+    }
+
+    #[test]
+    fn http_failure_messages_are_actionable() {
+        let mut s = sample("jellyfin");
+        s.user_name.clear();
+        let m = http_failure(&s, 401).message;
+        assert!(m.contains("Jellyfin") && m.contains("用户 ID"), "{m}");
+        s.user_name = "alice".into();
+        let m = http_failure(&s, 401).message;
+        assert!(m.contains("请重新登录"), "{m}");
+        assert!(http_failure(&s, 403).message.contains("媒体库权限"));
+        assert_eq!(http_failure(&s, 500).status, Some(500));
+    }
+
+    #[test]
+    fn parse_library_items() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"Items":[{"Id":"lib1","Name":"电影"},{"Id":"","Name":"忽略"}]}"#,
+        )
+        .unwrap();
+        let list: Vec<MediaLibrary> = items_of(&v).into_iter().map(parse_library)
+            .filter(|x| !x.id.is_empty()).collect();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "电影");
     }
 
     #[test]
@@ -477,5 +671,14 @@ mod tests {
         let id = random_device_id();
         assert_eq!(id.len(), 32);
         assert!(id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(device_id().len(), 32);
+    }
+
+    fn default_item() -> MediaItem {
+        MediaItem {
+            id: String::new(), name: String::new(), subtitle: String::new(), kind: String::new(),
+            series_name: String::new(), season_number: 0, episode_number: 0,
+            played: false, position_ms: 0, is_series: false, is_playable: false,
+        }
     }
 }

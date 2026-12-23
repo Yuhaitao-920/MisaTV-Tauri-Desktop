@@ -13,7 +13,7 @@ import { icons } from '../components/icons';
 import {
   webdavList, webdavSync, webdavUploadSubscriptions, webdavReadSubscriptions, importSubscription, openExternal,
   type WebDavEntry,
-  mediaTest, mediaLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
+  mediaTest, mediaLibraries, mediaOpenLibraries, mediaItems, mediaEpisodes, mediaImageUrl, mediaStreamUrl,
   mediaSignIn, mediaResolveEpisode,
   type MediaServer, type MediaLibrary, type MediaItem,
   type AppState, type Programme,
@@ -206,7 +206,7 @@ function renderMediaServers(servers: MediaServer[]): string {
     return subEmpty(
       icons.dns,
       '还没有媒体服务器',
-      '支持 Emby 与 Jellyfin：填写服务器地址与 API Key 后即可浏览、搜索并原画直通播放。',
+      '支持 Emby 与 Jellyfin。使用账号登录或填写 API Key，即可浏览、搜索和播放。',
       `<button class="btn-primary" data-media-add>${icons.plus} 添加服务器</button>`,
     );
   }
@@ -256,23 +256,24 @@ export function bindMediaLibrary(
     btn.addEventListener('click', () => handlers.onTab(btn.dataset.mediaTab as MediaTab)),
   );
 
-  const addServer = () => {
+  const addServer = (existing?: MediaServer, login = false) => {
     const el = document.createElement('div');
     el.className = 'overlay';
     el.innerHTML = `<div class="dialog">
-      <h2>添加媒体服务器</h2>
+      <h2>${existing ? '编辑媒体服务器' : '添加媒体服务器'}</h2>
       <div class="sub-seg" style="margin:4px 0 12px">
-        <button class="sub-seg__btn is-active" data-kind="jellyfin">Jellyfin</button>
-        <button class="sub-seg__btn" data-kind="emby">Emby</button>
+        <button class="sub-seg__btn ${(existing?.kind ?? 'jellyfin') === 'jellyfin' ? 'is-active' : ''}" data-kind="jellyfin">Jellyfin</button>
+        <button class="sub-seg__btn ${existing?.kind === 'emby' ? 'is-active' : ''}" data-kind="emby">Emby</button>
       </div>
-      <input id="ms-name" class="dialog-input" placeholder="名称（可留空）" />
-      <input id="ms-url" class="dialog-input" placeholder="服务器地址，如 http://192.168.1.10:8096" style="margin-top:8px" />
-      <input id="ms-key" class="dialog-input" placeholder="API Key（或用下方账号登录）" style="margin-top:8px" />
-      <input id="ms-user" class="dialog-input" placeholder="用户 ID（可选）" style="margin-top:8px" />
+      <input id="ms-name" class="dialog-input" placeholder="名称（可留空）" value="${escapeHtml(existing?.name ?? '')}" />
+      <input id="ms-url" class="dialog-input" placeholder="服务器地址，如 http://192.168.1.10:8096" style="margin-top:8px" value="${escapeHtml(existing?.baseUrl ?? '')}" />
+      <input id="ms-key" class="dialog-input" placeholder="请填写服务器控制台创建的密钥，勿填密码" style="margin-top:8px" value="${escapeHtml(existing?.apiKey ?? '')}" />
+      <input id="ms-user" class="dialog-input" placeholder="用户 ID（服务器分配的 ID，可选）" style="margin-top:8px" value="${escapeHtml(existing?.userId ?? '')}" />
+      <div class="set-hint" style="margin-top:4px">请填写服务器分配的 ID。只有用户名和密码时请选择账号登录。</div>
       <div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--divider,rgba(127,127,127,.2))">
         <div class="set-hint" style="margin-bottom:6px">账号密码登录（对齐上游 signIn，需 HTTPS 或本机地址）</div>
         <div style="display:flex;gap:8px">
-          <input id="ms-username" class="dialog-input" placeholder="用户名" style="flex:1" />
+          <input id="ms-username" class="dialog-input" placeholder="用户名" style="flex:1" value="${escapeHtml(existing?.userName ?? '')}" />
           <input id="ms-password" class="dialog-input" placeholder="密码" type="password" style="flex:1" />
         </div>
       </div>
@@ -285,7 +286,7 @@ export function bindMediaLibrary(
       </div>
     </div>`;
     document.body.appendChild(el);
-    let kind = 'jellyfin';
+    let kind = existing?.kind === 'emby' ? 'emby' : 'jellyfin';
     el.querySelectorAll<HTMLElement>('[data-kind]').forEach((b) =>
       b.addEventListener('click', () => {
         kind = b.dataset.kind ?? 'jellyfin';
@@ -294,7 +295,7 @@ export function bindMediaLibrary(
       }),
     );
     const draft = (): MediaServer => ({
-      id: `${kind}-${(el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim()}`,
+      id: existing?.id ?? `${kind}-${(el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim()}`,
       kind,
       name: (el.querySelector<HTMLInputElement>('#ms-name')?.value ?? '').trim(),
       baseUrl: (el.querySelector<HTMLInputElement>('#ms-url')?.value ?? '').trim(),
@@ -321,8 +322,10 @@ export function bindMediaLibrary(
       const t = el.querySelector<HTMLElement>('#ms-test')!;
       t.textContent = '正在连接…';
       try {
-        const info = await mediaTest(draft());
-        t.textContent = `连接成功：${info.name || kind}${info.version ? ` · ${info.version}` : ''}`;
+        // 系统信息可读不代表能访问所填用户的媒体库，直接按当前凭据打开媒体库（对齐上游）。
+        const opened = await mediaOpenLibraries(draft());
+        (el.querySelector<HTMLInputElement>('#ms-user')!).value = opened.server.userId ?? '';
+        t.textContent = `连接成功，可访问 ${opened.libraries.length} 个媒体库`;
       } catch (e) { t.textContent = `连接失败：${String(e)}`; }
     });
     el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
@@ -339,7 +342,7 @@ export function bindMediaLibrary(
   };
 
   root.querySelectorAll<HTMLElement>('[data-media-add]').forEach((b) =>
-    b.addEventListener('click', addServer),
+    b.addEventListener('click', () => addServer()),
   );
 
   root.querySelectorAll<HTMLElement>('[data-media-server]').forEach((row) => {
@@ -348,11 +351,25 @@ export function bindMediaLibrary(
       if (!s) return;
       body.innerHTML = '<div class="sub-loading">正在读取媒体库…</div>';
       try {
-        const libs = await mediaLibraries(s);
-        openMediaBrowser(root, body, s, libs, handlers);
+        const opened = await mediaOpenLibraries(s);
+        let active = opened.server;
+        // 只保存已由当前凭据和媒体库读取共同确认的 ID（对齐上游 openLibraries）。
+        if (active.userId !== s.userId || active.userName !== s.userName) {
+          const list = (store.state?.mediaServers ?? []).map((x) => x.id === s.id ? active : x);
+          await store.patch({ mediaServers: list });
+        }
+        openMediaBrowser(root, body, active, opened.libraries, handlers);
       } catch (e) {
-        body.innerHTML = subEmpty(icons.cloud, '读取失败', String(e),
-          '<button class="btn-ghost" data-media-retry>重试</button>');
+        const msg = String(e);
+        const auth = msg.includes('401') || msg.includes('403');
+        body.innerHTML = subEmpty(icons.cloud, '读取失败', msg, `
+          <div class="sub-actions" style="justify-content:center">
+            ${auth ? `<button class="btn-primary" data-media-relogin>重新登录</button>
+              <button class="btn-ghost" data-media-edit>编辑 API Key</button>` : ''}
+            <button class="btn-ghost" data-media-retry>重试</button>
+          </div>`);
+        body.querySelector('[data-media-relogin]')?.addEventListener('click', () => addServer(s, true));
+        body.querySelector('[data-media-edit]')?.addEventListener('click', () => addServer(s, false));
         body.querySelector('[data-media-retry]')?.addEventListener('click', () => {
           root.innerHTML = renderMediaLibrary(store.state, 'server');
           bindMediaLibrary(root, handlers);

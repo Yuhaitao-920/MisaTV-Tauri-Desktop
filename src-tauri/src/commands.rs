@@ -2258,7 +2258,15 @@ pub async fn media_server_test(
 pub async fn media_server_libraries(
     server: MediaServer,
 ) -> Result<Vec<services::media_server::MediaLibrary>, String> {
-    services::media_server::libraries(&server).await
+    services::media_server::libraries(&server).await.map_err(|e| e.to_string())
+}
+
+/// 与上游 `openLibraries` 对齐：读取媒体库并在拒绝时自动纠正误填的用户名。
+#[tauri::command]
+pub async fn media_server_open_libraries(
+    server: MediaServer,
+) -> Result<services::media_server::OpenedLibraries, String> {
+    services::media_server::open_libraries(&server).await
 }
 
 #[tauri::command]
@@ -2280,7 +2288,7 @@ pub async fn media_server_episodes(
 
 #[tauri::command]
 pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
-    services::media_server::image_url(
+    let raw = services::media_server::image_url(
         &server,
         &services::media_server::MediaItem {
             id: item_id,
@@ -2295,7 +2303,22 @@ pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
             is_series: false,
             is_playable: true,
         },
-    )
+    );
+    if raw.is_empty() {
+        return String::new();
+    }
+    // 上游 imageHeaders：凭据只走请求头。本机 /img 代理透传认证头并缓存，避免 api_key 进 URL。
+    let headers = services::media_server::image_headers(&server).unwrap_or_default();
+    let mut auth_key = "";
+    let mut auth_value = "";
+    for (k, v) in &headers {
+        if k.eq_ignore_ascii_case("authorization") || k.eq_ignore_ascii_case("x-emby-token") {
+            auth_key = k.as_str();
+            auth_value = v.as_str();
+            break;
+        }
+    }
+    services::image_proxy::relay_image_url_with_auth(&raw, "", auth_key, auth_value)
 }
 
 #[tauri::command]
@@ -2381,17 +2404,32 @@ pub fn window_set_always_on_top(window: tauri::Window, on: bool) {
 #[tauri::command]
 pub fn window_toggle_pip(window: tauri::Window) -> bool {
     use std::sync::Mutex;
-    static PIP_RESTORE: Mutex<Option<(tauri::PhysicalSize<u32>, tauri::PhysicalPosition<i32>)>> =
-        Mutex::new(None);
+    static PIP_RESTORE: Mutex<
+        Option<(
+            tauri::PhysicalSize<u32>,
+            tauri::PhysicalPosition<i32>,
+            bool,
+            bool,
+        )>,
+    > = Mutex::new(None);
     let mut guard = match PIP_RESTORE.lock() {
         Ok(g) => g,
         Err(_) => return false,
     };
-    if let Some((size, pos)) = guard.take() {
-        let _ = window.set_always_on_top(false);
+    if let Some((size, pos, was_maximized, was_always_on_top)) = guard.take() {
+        let _ = window.set_fullscreen(false);
+        let _ = window.unmaximize();
+        let _ = window.set_min_size(Some(tauri::PhysicalSize::new(
+            services::window_layout::MIN_WINDOW_WIDTH,
+            services::window_layout::MIN_WINDOW_HEIGHT,
+        )));
         let _ = window.set_size(size);
         let _ = window.set_position(pos);
-        log::info!("[Window] exit pip: restore size/pos");
+        let _ = window.set_always_on_top(was_always_on_top);
+        if was_maximized {
+            let _ = window.maximize();
+        }
+        log::info!("[Window] exit pip: restore size/pos/maximized/on-top");
         return false;
     }
     if let Ok(size) = window.inner_size() {
@@ -2399,13 +2437,44 @@ pub fn window_toggle_pip(window: tauri::Window) -> bool {
             .outer_position()
             .map(|p| tauri::PhysicalPosition { x: p.x, y: p.y })
             .unwrap_or(tauri::PhysicalPosition { x: 80, y: 80 });
-        *guard = Some((size, pos));
+        *guard = Some((
+            size,
+            pos,
+            window.is_maximized().unwrap_or(false),
+            window.is_always_on_top().unwrap_or(false),
+        ));
     }
     let _ = window.set_always_on_top(true);
     let _ = window.set_size(tauri::PhysicalSize::new(480, 300));
     let _ = window.set_position(tauri::PhysicalPosition::new(80, 80));
     log::info!("[Window] enter pip: 480x300 always-on-top");
     true
+}
+
+/// 独立播放器窗口按视频分辨率切横 / 竖版（对齐上游 `video_window_fit.dart`）。
+/// 只在分辨率真的变了才调用：同一段视频里用户自己拖过的尺寸不会被反复覆盖。
+#[tauri::command]
+pub fn window_fit_video(
+    window: tauri::Window,
+    width: u32,
+    height: u32,
+) -> Option<serde_json::Value> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let area = monitor.work_area();
+    let work_w = area.size.width;
+    let work_h = area.size.height;
+    let (w, h) = services::window_layout::window_size_for_video(width, height, work_w, work_h);
+    let (min_w, min_h) = services::window_layout::portrait_window_minimum(width, height);
+    let _ = window.set_min_size(Some(tauri::PhysicalSize::new(min_w, min_h)));
+    let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+    // 在新尺寸下按工作区居中。
+    let x = area.position.x + ((work_w as i64 - w as i64) / 2) as i32;
+    let y = area.position.y + ((work_h as i64 - h as i64) / 2) as i32;
+    let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    log::info!("[Window] fit video {width}x{height} -> {w}x{h} (min {min_w}x{min_h})");
+    Some(serde_json::json!({
+        "width": w, "height": h, "minWidth": min_w, "minHeight": min_h
+    }))
 }
 
 /// 所有页面顶部拖拽：由前端在 pointerdown 时调用，覆盖详情 / 播放器 /
@@ -3298,6 +3367,46 @@ pub fn relay_speed_reset() {
 #[tauri::command]
 pub fn chunk_proxy_url(url: String) -> String {
     services::chunk_proxy::proxy_url(&url)
+}
+
+/// 播放期间阻止系统休眠 / 关屏（对齐上游 SleepInhibitor.acquire/release）。
+#[tauri::command]
+pub fn sleep_inhibitor_acquire() -> bool {
+    services::sleep_inhibitor::acquire();
+    services::sleep_inhibitor::is_active()
+}
+
+#[tauri::command]
+pub fn sleep_inhibitor_release() -> bool {
+    services::sleep_inhibitor::release();
+    services::sleep_inhibitor::is_active()
+}
+
+#[tauri::command]
+pub fn sleep_inhibitor_release_all() -> bool {
+    services::sleep_inhibitor::release_all();
+    services::sleep_inhibitor::is_active()
+}
+
+/// 本地凭据保险箱状态（对齐上游 CredentialVault：Windows DPAPI 优先）。
+#[tauri::command]
+pub fn credential_vault_status() -> serde_json::Value {
+    let probe = services::credential_vault::protect("misatv-vault-probe");
+    let dpapi = probe.starts_with("dpapi1:");
+    let usable = services::credential_vault::unprotect(&probe).as_deref() == Some("misatv-vault-probe");
+    serde_json::json!({
+        "dpapi": dpapi,
+        "usable": usable,
+        "scheme": if dpapi { "dpapi1" } else { "plain1" }
+    })
+}
+
+#[tauri::command]
+pub fn sleep_inhibitor_status() -> serde_json::Value {
+    serde_json::json!({
+        "active": services::sleep_inhibitor::is_active(),
+        "depth": services::sleep_inhibitor::depth(),
+    })
 }
 
 #[cfg(test)]

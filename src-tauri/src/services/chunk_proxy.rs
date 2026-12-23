@@ -83,9 +83,11 @@ fn handle_client(mut client: TcpStream) {
     };
     if uri.path() == "/img" {
         let (resp_head, body) = if let Some(dir) = IMG_CACHE_DIR.get() {
-            super::image_proxy::fetch_image(
+            super::image_proxy::fetch_image_with_auth(
                 uri.query_pairs().find(|(k, _)| k == "u").map(|(_, v)| v.into_owned()).unwrap_or_default().as_str(),
                 uri.query_pairs().find(|(k, _)| k == "ref").map(|(_, v)| v.into_owned()).unwrap_or_default().as_str(),
+                uri.query_pairs().find(|(k, _)| k == "authk").map(|(_, v)| v.into_owned()).unwrap_or_default().as_str(),
+                uri.query_pairs().find(|(k, _)| k == "authv").map(|(_, v)| v.into_owned()).unwrap_or_default().as_str(),
                 dir,
             )
         } else {

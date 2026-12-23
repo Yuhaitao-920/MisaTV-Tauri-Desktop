@@ -2123,6 +2123,13 @@ export async function relayAccessToken(): Promise<string> { return invoke<string
 export async function relaySpeedStatus(): Promise<RelaySpeedStatus> { return invoke<RelaySpeedStatus>('relay_speed_status'); }
 export async function relaySpeedReset(): Promise<void> { return invoke<void>('relay_speed_reset'); }
 export async function chunkProxyUrl(url: string): Promise<string> { return invoke<string>('chunk_proxy_url', { url }); }
+
+/** 播放期间阻止系统休眠 / 关屏（对齐上游 SleepInhibitor）。 */
+export async function sleepInhibitorAcquire(): Promise<boolean> { return invoke<boolean>('sleep_inhibitor_acquire'); }
+export async function sleepInhibitorRelease(): Promise<boolean> { return invoke<boolean>('sleep_inhibitor_release'); }
+export async function sleepInhibitorReleaseAll(): Promise<boolean> { return invoke<boolean>('sleep_inhibitor_release_all'); }
+export async function sleepInhibitorStatus(): Promise<{ active: boolean; depth: number }> { return invoke<{ active: boolean; depth: number }>('sleep_inhibitor_status'); }
+export async function credentialVaultStatus(): Promise<{ dpapi: boolean; usable: boolean; scheme: string }> { return invoke<{ dpapi: boolean; usable: boolean; scheme: string }>('credential_vault_status'); }
 export async function proxyStatus(): Promise<ProxyStatus> { return invoke<ProxyStatus>('proxy_status'); }
 export async function epgFetch(url: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_fetch', { url, channel: channel ?? null }); }
 export async function epgParse(xml: string, channel?: string): Promise<Programme[]> { return invoke<Programme[]>('epg_parse', { xml, channel: channel ?? null }); }
@@ -2257,6 +2264,14 @@ export async function mediaTest(server: MediaServer): Promise<MediaServerInfo> {
 export async function mediaLibraries(server: MediaServer): Promise<MediaLibrary[]> {
   return invoke<MediaLibrary[]>('media_server_libraries', { server });
 }
+/** 打开媒体库并在拒绝时纠正误填的用户名（对齐上游 openLibraries）。 */
+export interface MediaOpenedLibraries {
+  server: MediaServer;
+  libraries: MediaLibrary[];
+}
+export async function mediaOpenLibraries(server: MediaServer): Promise<MediaOpenedLibraries> {
+  return invoke<MediaOpenedLibraries>('media_server_open_libraries', { server });
+}
 export async function mediaItems(server: MediaServer, parentId: string, search: string): Promise<MediaItem[]> {
   return invoke<MediaItem[]>('media_server_items', { server, parentId, search });
 }
@@ -2295,6 +2310,10 @@ export async function windowToggleFullscreen(): Promise<void> { return invoke<vo
 export async function windowClose(): Promise<void> { return invoke<void>('window_close'); }
 export async function windowSetAlwaysOnTop(on: boolean): Promise<void> { return invoke<void>('window_set_always_on_top', { on }); }
 export async function windowTogglePip(): Promise<boolean> { return invoke<boolean>('window_toggle_pip'); }
+/** 独立播放器窗口按视频比例切横 / 竖版（对齐上游 video_window_fit.dart）。 */
+export async function windowFitVideo(width: number, height: number): Promise<{ width: number; height: number; minWidth: number; minHeight: number } | null> {
+  return invoke<{ width: number; height: number; minWidth: number; minHeight: number } | null>('window_fit_video', { width, height });
+}
 /** 页面顶部拖拽：详情 / 播放器 / 二级及以下页面隐藏全局标题栏时由前端调用。 */
 export async function windowStartDrag(): Promise<void> { return invoke<void>('window_start_drag'); }
 /** 记住当前窗口尺寸，下次启动恢复（设置页「窗口尺寸」）。 */

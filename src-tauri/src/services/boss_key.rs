@@ -15,7 +15,7 @@ use std::{
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WebviewWindow,
+    AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
 };
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 use tauri_plugin_mpv::MpvExt;
@@ -33,6 +33,9 @@ pub struct BossKeyState {
     busy: AtomicBool,
     paused_by_boss: AtomicBool,
     was_fullscreen: AtomicBool,
+    was_maximized: AtomicBool,
+    was_always_on_top: AtomicBool,
+    saved_geometry: Mutex<Option<(PhysicalSize<u32>, PhysicalPosition<i32>)>>,
     last_press_ms: AtomicU64,
     current: Mutex<String>,
 }
@@ -211,9 +214,23 @@ fn hide_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
     state.paused_by_boss.store(pause_by_boss, Ordering::SeqCst);
 
     if let Some(window) = main_window(app) {
+        // 记下隐藏前的窗口形态（全屏 / 最大化 / 小窗尺寸与置顶），还原时按原样恢复，
+        // 对齐上游 `hideAppWindowToTray` / `restoreAppWindowFromTray`。
         state
             .was_fullscreen
             .store(window.is_fullscreen().unwrap_or(false), Ordering::SeqCst);
+        state
+            .was_maximized
+            .store(window.is_maximized().unwrap_or(false), Ordering::SeqCst);
+        state
+            .was_always_on_top
+            .store(window.is_always_on_top().unwrap_or(false), Ordering::SeqCst);
+        if let Ok(mut g) = state.saved_geometry.lock() {
+            *g = match (window.inner_size(), window.outer_position()) {
+                (Ok(size), Ok(pos)) => Some((size, pos)),
+                _ => None,
+            };
+        }
         let _ = window.set_fullscreen(false);
         window.hide().map_err(|e| e.to_string())?;
     }
@@ -233,10 +250,24 @@ fn restore_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
     if let Some(window) = main_window(app) {
         window.show().map_err(|e| e.to_string())?;
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        let geometry = state
+            .saved_geometry
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        // 先恢复普通窗口几何，再按隐藏前形态叠加最大化 / 全屏 / 置顶。
+        if let Some((size, pos)) = geometry {
+            let _ = window.set_size(size);
+            let _ = window.set_position(pos);
+        }
+        let _ = window.set_always_on_top(state.was_always_on_top.swap(false, Ordering::SeqCst));
+        if state.was_maximized.swap(false, Ordering::SeqCst) {
+            let _ = window.maximize();
+        }
         if state.was_fullscreen.swap(false, Ordering::SeqCst) {
             let _ = window.set_fullscreen(true);
         }
+        let _ = window.set_focus();
     }
     state.hidden.store(false, Ordering::SeqCst);
     if state.paused_by_boss.swap(false, Ordering::SeqCst) {

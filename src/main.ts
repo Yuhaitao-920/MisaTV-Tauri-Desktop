@@ -108,6 +108,7 @@ import {
   type VodList,
   dohStatus,
   dohDiagnose,
+  credentialVaultStatus,
   tmdbBackdrop,
   tmdbCredentialLabel,
   liveExport,
@@ -120,6 +121,7 @@ import { loadQuotes } from './quote-store';
 import { normalizeDanmakuBlockWords } from './danmaku-rules';
 import { showSpecialThanksSheet } from './special-thanks';
 import { parseTmdbCredential, resolveTmdbCredential, tmdbCredentialLabel as tmdbLabel } from './tmdb-rules';
+import { localMediaFilePath, localMediaFileUri } from './trusted-local-media';
 import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
 import { lineStats } from './line-stats';
 import { resolveHistoryResume } from './history-resume';
@@ -2748,6 +2750,31 @@ function renderDohDiagnoseDialog() {
   });
 }
 
+/** 本地凭据保险箱状态（对齐上游 `core/platform/credential_vault_io.dart`）。 */
+function renderCredentialVaultDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><h2>本地凭据保护</h2><p>正在检测 Windows DPAPI…</p>
+    <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  void credentialVaultStatus().then((st) => {
+    if (!el.isConnected) return;
+    el.querySelector('.dialog')!.innerHTML = `<div class="dialog"><h2>本地凭据保护</h2>
+      <div class="set-group">
+        <div class="set-row"><span>加密方式</span><b>${st.dpapi ? 'Windows DPAPI（绑定当前用户）' : '可移植编码（非 Windows 或 DPAPI 不可用）'}</b></div>
+        <div class="set-row"><span>自检结果</span><b>${st.usable ? '正常' : '不可用'}</b></div>
+        <div class="set-row"><span>保护范围</span><small>媒体服务器 API Key、网络代理密码</small></div>
+      </div>
+      <p style="margin-top:12px;line-height:1.6">凭据仅以密文写入 state.json，读取时还原；旧版明文配置会自动升级为密文。换电脑或换 Windows 用户后无法解密，需要重新填写。</p>
+      <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div></div>`;
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  }).catch((e) => {
+    if (!el.isConnected) return;
+    el.querySelector('p')!.textContent = `检测失败：${String(e)}`;
+  });
+}
+
 /** TMDB 封面凭证设置（对齐上游 `artwork/tmdb_auth.dart` + 设置页 `_openArtworkSettings`）。 */
 function renderTmdbDialog() {
   const s = store.state?.settings ?? ({} as AppSettings);
@@ -2949,6 +2976,9 @@ function openFeatureFromSettings(feature: string) {
   switch (feature) {
     case 'doh-diag':
       renderDohDiagnoseDialog();
+      return;
+    case 'cred-vault':
+      renderCredentialVaultDialog();
       return;
     case 'tmdb':
       renderTmdbDialog();
@@ -4153,17 +4183,23 @@ async function enterLocalPlayer(
       showToast(`外部播放器启动失败，已回退内置播放器：${String(e)}`);
     }
   }
+  // 对齐上游 local_media_open_path.dart：还原 file URI / 中文百分号编码，
+  // 避免 libmpv 把编码串当文件路径导致 `invalid or unsupported media`。
+  const localPath = localMediaFilePath(path) ?? path;
   currentLive = null;
-  currentTitle = title || path.split(/[\\/]/).pop() || '本地视频';
+  currentTitle = title || localPath.split(/[\\/]/).pop() || '本地视频';
   currentVod = null;
-  currentEpisodes = siblings?.length ? siblings : [];
-  currentPlayUrl = path;
-  currentPlaySourceUrl = path;
+  currentEpisodes = (siblings?.length ? siblings : []).map((ep) => ({
+    ...ep,
+    url: localMediaFilePath(ep.url) ?? ep.url,
+  }));
+  currentPlayUrl = localPath;
+  currentPlaySourceUrl = localPath;
   currentPlayHeaders = {};
   // 同目录随片字幕（对齐 upstream localSidecars）：只本次播放使用，不写历史。
   currentSidecars = (sidecars ?? []).map((name) => {
-    const folder = path.replace(/\\/g, '/').split('/').slice(0, -1).join('/');
-    return { name, url: `file:///${folder}/${name}` };
+    const folder = localPath.split(/[\\/]/).slice(0, -1).join('/');
+    return { name, url: localMediaFileUri(`${folder}/${name}`) };
   });
   pendingResumeAt = 0;
   if (overlay !== 'player') pushHistory();

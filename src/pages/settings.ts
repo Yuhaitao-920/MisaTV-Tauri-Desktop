@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.93';
+export const APP_VERSION = 'v2.94';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -454,6 +454,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${navRow('feature:proxy', '网络代理', proxySummary)}
         ${toggleRow('dohEnabled', 'DoH 防 DNS 污染', s.dohEnabled ?? false, '开启后取文本请求优先用 DoH 查真实 A 记录；已走代理时自动跳过')}
         ${actionRow('feature:doh-diag', 'DNS 污染诊断', '检测 api.themoviedb.org 的实际解析与 DoH 结果')}
+        ${actionRow('feature:cred-vault', '本地凭据保护', '媒体服务器密钥 / 代理密码落盘加密（Windows DPAPI）')}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
         ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}

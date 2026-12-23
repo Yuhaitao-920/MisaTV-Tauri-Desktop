@@ -17,7 +17,12 @@ impl StateStore {
     pub fn load(file: PathBuf) -> Self {
         let state = fs::read_to_string(&file)
             .ok()
-            .and_then(|s| serde_json::from_str::<AppState>(&s).ok())
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+            .map(|mut v| {
+                // 落盘凭据用 DPAPI 加密（对齐上游 CredentialVault），旧明文自动兼容。
+                crate::services::credential_vault::unprotect_state(&mut v);
+                serde_json::from_value::<AppState>(v).unwrap_or_default()
+            })
             .unwrap_or_default();
         Self {
             inner: Arc::new(Mutex::new(state)),
@@ -53,7 +58,9 @@ impl StateStore {
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        fs::write(&*self.file, serde_json::to_vec_pretty(&next).map_err(|e| e.to_string())?)
+        let mut disk = serde_json::to_value(&next).map_err(|e| e.to_string())?;
+        crate::services::credential_vault::protect_state(&mut disk);
+        fs::write(&*self.file, serde_json::to_vec_pretty(&disk).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         *current = next.clone();
         Ok(next)

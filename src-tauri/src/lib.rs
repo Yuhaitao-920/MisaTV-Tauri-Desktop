@@ -54,13 +54,27 @@ pub fn run() {
             if let Some(ws) = saved_state.snapshot().window_size {
                 if ws.width > 0 && ws.height > 0 {
                     if let Some(window) = app.get_webview_window("main") {
-                        // 存的是逻辑尺寸，恢复时按当前显示器缩放换算回物理像素。
+                        // 存的是逻辑尺寸，恢复时按当前显示器缩放换算回物理像素；
+                        // 并按当前显示器工作区收一收，避免换到小屏后窗口比屏幕还大
+                        // （对齐上游 `_startupWindowSize`）。
                         let scale = window.scale_factor().unwrap_or(1.0);
-                        let _ = window.set_size(tauri::PhysicalSize::new(
+                        let work = window
+                            .current_monitor()
+                            .ok()
+                            .flatten()
+                            .map(|m| {
+                                let area = m.work_area();
+                                (area.size.width, area.size.height)
+                            })
+                            .unwrap_or((u32::MAX, u32::MAX));
+                        let (w, h) = services::window_layout::clamp_to_work_area(
                             (ws.width as f64 * scale).round() as u32,
                             (ws.height as f64 * scale).round() as u32,
-                        ));
-                        log::info!("恢复已记住的窗口尺寸 {}x{} (logical)", ws.width, ws.height);
+                            work.0,
+                            work.1,
+                        );
+                        let _ = window.set_size(tauri::PhysicalSize::new(w, h));
+                        log::info!("恢复已记住的窗口尺寸 {}x{} (logical, clamped)", ws.width, ws.height);
                     }
                 }
             }
@@ -87,6 +101,7 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::Destroyed = event {
+                        services::sleep_inhibitor::release_all();
                         services::boss_key::shutdown(&shutdown_handle);
                     }
                 });
@@ -135,6 +150,11 @@ pub fn run() {
             commands::relay_speed_status,
             commands::relay_speed_reset,
             commands::chunk_proxy_url,
+            commands::sleep_inhibitor_acquire,
+            commands::sleep_inhibitor_release,
+            commands::sleep_inhibitor_release_all,
+            commands::sleep_inhibitor_status,
+            commands::credential_vault_status,
             commands::set_boss_key,
             commands::open_external,
             commands::launch_external_player,
@@ -214,6 +234,7 @@ pub fn run() {
             commands::sync_position,
             commands::media_server_test,
             commands::media_server_libraries,
+            commands::media_server_open_libraries,
             commands::media_server_items,
             commands::media_server_episodes,
             commands::media_server_image_url,
@@ -230,6 +251,7 @@ pub fn run() {
             commands::window_close,
             commands::window_set_always_on_top,
             commands::window_toggle_pip,
+            commands::window_fit_video,
             commands::window_start_drag,
             commands::log_frontend,
             commands::clear_play_cache,

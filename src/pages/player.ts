@@ -1,8 +1,9 @@
 import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
-  windowSetAlwaysOnTop, windowTogglePip, windowStartDrag, logFrontend, prefetchUrl, fetchText,
+  windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, fetchText,
   syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
+  sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
@@ -354,6 +355,10 @@ export function renderPlayer(ctx: PlayerContext): string {
         <button class="player-round" id="btn-forward10" title="下一集">${icons.next}</button>
       </div>
 
+      <div class="player-loading" id="player-loading" hidden aria-label="正在加载视频">
+        <span class="player-loading__spinner"></span>
+      </div>
+
       ${bottomBar}
 
       <div class="player-sheet" id="player-sheet" style="display:none"></div>
@@ -638,6 +643,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let nextPreloadFired = false;
   let controlsTimer = 0;
   let started = false;
+  // 加载提示独立于控制栏淡入淡出，且与错误面板互斥（对齐上游 showLoading / showError）。
+  let loadPending = true;
+  const loadingEl = root.querySelector<HTMLElement>('#player-loading');
+  const centerEl = root.querySelector<HTMLElement>('#player-center');
+  const syncLoading = () => {
+    const placeholder = surface.querySelector<HTMLElement>('.player-surface__placeholder');
+    const showError = placeholder?.style.pointerEvents === 'auto';
+    const showLoading = loadPending && !showError;
+    if (loadingEl) loadingEl.hidden = !showLoading;
+    if (centerEl) centerEl.style.visibility = showLoading || showError ? 'hidden' : '';
+  };
+  syncLoading();
   // 观看统计累计（对齐上游 ViewingSessionTracker，离开页面时上报）。
   let viewingActiveMs = 0;
   let viewingStartedAt = 0;
@@ -684,10 +701,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 对齐上游 _watchBuffer：独立于看门狗的连续缓冲重连（仅 Windows 网络点播）。
   const bufferWatch = new BufferWatch();
 
+  // 播放期间阻止系统休眠 / 关屏（对齐上游 SleepInhibitor.acquire/release），
+  // 只在状态翻转时调用一次，离开播放器时兜底 releaseAll。
+  let sleepHeld = false;
+  const syncSleepInhibit = (want: boolean) => {
+    if (want === sleepHeld) return;
+    sleepHeld = want;
+    void (want ? sleepInhibitorAcquire() : sleepInhibitorRelease()).catch(() => {});
+  };
+
   const setPlayingIcon = () => {
     const icon = playing ? icons.pause : icons.play;
     playBtn.innerHTML = icon;
     bigPlay.innerHTML = icon;
+    syncSleepInhibit(playing);
   };
 
   // ==== 播放器「详情」悬浮层（对齐上游 player_page.dart::_detailsOverlay）====
@@ -1096,10 +1123,25 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     root.querySelector('#btn-cast')?.classList.toggle('is-active', mini);
     root.querySelector('#btn-cast2')?.classList.toggle('is-active', mini);
   };
+  // 独立播放器窗口按视频比例切横 / 竖版（对齐上游 fitAppWindowToVideo）：
+  // 只在分辨率真的变了才动手，同一段视频里用户自己拖过的尺寸不会被反复覆盖。
+  let fittedVideoKey = '';
+  const fitPipToVideo = () => {
+    if (!pipActive || mediaStats.width <= 0 || mediaStats.height <= 0) return;
+    const key = `${mediaStats.width}x${mediaStats.height}`;
+    if (fittedVideoKey === key) return;
+    fittedVideoKey = key;
+    void windowFitVideo(mediaStats.width, mediaStats.height).catch(() => {});
+  };
   const togglePip = (e: Event) => {
     e.stopPropagation();
     void windowTogglePip()
-      .then((mini) => { pipActive = mini; syncPipActive(mini); toast(mini ? '小窗播放' : '已退出小窗'); })
+      .then((mini) => {
+        pipActive = mini;
+        if (!mini) fittedVideoKey = '';
+        syncPipActive(mini);
+        toast(mini ? '小窗播放' : '已退出小窗');
+      })
       .catch(() => toast('小窗切换失败'));
   };
   root.querySelector('#btn-cast')?.addEventListener('click', togglePip);
@@ -1292,6 +1334,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   dmBtn?.addEventListener('click', (e) => { e.stopPropagation(); setDm(!dmOn); });
 
+  // 字幕静音（对齐上游 a037d44 subtitle_part.dart `_subtitleMuted`）：
+  // 关闭时保留已选字幕、临时文件与时间偏移，仅切换内核活动轨，重新开启可立即恢复。
+  let subtitleMuted = false;
+  let activeSubSid = -1;
+  const setSubtitleMuted = (muted: boolean) => {
+    subtitleMuted = muted;
+    if (muted) {
+      void mpv.setProperty('sid', 'no').catch(() => {});
+    } else if (activeSubSid >= 0) {
+      void mpv.selectTrack('sid', activeSubSid).catch(() => {});
+    }
+    toast(muted ? '已关闭字幕（保留已选字幕与偏移）' : '已恢复字幕');
+  };
+
   // 播放设置面板：对齐上游 _showPlaybackSettings，把画面比例 / 音轨 / 字幕
   // 合并进同一个入口，避免底部出现「字幕」「轨道」「比例」重复按钮。
   const openPlaybackSettings = async () => {
@@ -1312,7 +1368,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       <div class="panel__title">音轨</div>
       ${audio.map((t) => `<div class="setting-item" data-aid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '音轨'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无音轨</div>'}
       <div class="panel__title">字幕</div>
-      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无内嵌字幕轨，可挂载随片字幕或搜索在线字幕</div>'}
+      <div class="setting-item" data-sub-mute><span class="setting-item__label">字幕开关<small>关闭字幕时保留已选字幕、临时文件与偏移，仅切换内核活动轨</small></span><span class="setting-item__value">${subtitleMuted ? '已关闭 · 点此恢复' : '已开启 · 点此关闭'}</span></div>
+      ${sub.map((t) => `<div class="setting-item" data-sid="${t.id}"><span class="setting-item__label">${esc(trackLabel(t, '字幕'))}</span><span class="setting-item__value">${t.selected && !subtitleMuted ? '✓' : ''}</span></div>`).join('') || '<div class="empty">无内嵌字幕轨，可挂载随片字幕或搜索在线字幕</div>'}
       ${sidecars.length ? `<div class="panel__title">随片字幕<small>对齐上游 sidecar.dart · 仅本次取链使用</small></div>
       ${sidecars.map((t, idx) => `<div class="setting-item" data-sidecar="${idx}"><span class="setting-item__label">${esc(t.name)}<small>随片字幕</small></span><span class="setting-item__value">挂载 ›</span></div>`).join('')}` : ''}
       <div class="setting-item" data-online-sub><span class="setting-item__label">在线搜索字幕<small>SubtitleCat / ASSRT / 自定义 API（对齐上游 subtitle_service）</small></span><span class="setting-item__value">${icons.search} 搜索 ›</span></div>
@@ -1351,9 +1408,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         mpv.selectTrack('aid', Number(el.dataset.aid)).catch(() => {});
         sheet.style.display = 'none'; toast('已切换音轨');
       }));
+    sheet.querySelector<HTMLElement>('[data-sub-mute]')?.addEventListener('click', () => {
+      setSubtitleMuted(!subtitleMuted);
+      void openPlaybackSettings();
+    });
     sheet.querySelectorAll<HTMLElement>('[data-sid]').forEach((el) =>
       el.addEventListener('click', () => {
-        mpv.selectTrack('sid', Number(el.dataset.sid)).catch(() => {});
+        activeSubSid = Number(el.dataset.sid);
+        subtitleMuted = false;
+        mpv.selectTrack('sid', activeSubSid).catch(() => {});
         sheet.style.display = 'none'; toast('已切换字幕');
       }));
     sheet.querySelectorAll<HTMLElement>('[data-sidecar]').forEach((el) =>
@@ -1363,6 +1426,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         sheet.style.display = 'none';
         void loadSidecar(track).then(async (res) => {
           await mpv.addSubtitle(res.path, res.name);
+          subtitleMuted = false;
+          activeSubSid = -1;
           toast(`已挂载随片字幕：${res.name}`);
         }).catch((e) => toast(`随片字幕不可用：${String(e || '未知错误')}`));
       }));
@@ -1416,6 +1481,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           return;
         }
         await mpv.addSubtitle(result.path, result.name);
+        subtitleMuted = false;
+        activeSubSid = -1;
         toast(`已挂载字幕：${result.name}`);
         sheet.style.display = 'none';
       } catch (e) {
@@ -2013,6 +2080,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       // 视频实际在播但图标卡在「▶」，正是用户截图的现象。必须在直播 return 之前同步。
       const realPlaying = !st.paused;
       if (playing !== realPlaying) { playing = realPlaying; setPlayingIcon(); }
+      if (loadPending && st.path) { loadPending = false; }
+      syncLoading();
+      fitPipToVideo();
       // 一起看：被动上报本地进度（不带 doSeek，不影响房主）；约每 2 秒一次。
       if (syncplayActive && Date.now() - lastSyncplayPublishAt > 2000) {
         lastSyncplayPublishAt = Date.now();
@@ -2437,6 +2507,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       pdiag(`loadFile 开始 resumeAt=${resumeAt.toFixed(2)}s`);
       await mpv.loadFile(ctx.url, ctx.headers, resumeAt).then(() => {
         pdiag('loadFile 返回成功');
+        loadPending = false;
+        syncLoading();
       }).catch((e) => {
         pdiag(`loadFile 抛错 ${String(e)}`);
         console.warn('[Player] loadFile 失败，交给看门狗换源重取', e);
@@ -2537,6 +2609,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     window.removeEventListener('keydown', onKeyDown);
     sleepState = { ...SLEEP_TIMER_OFF };
     syncSleepUi();
+    sleepHeld = false;
+    void sleepInhibitorReleaseAll().catch(() => {});
     danmaku.stop();
     // 对齐上游 dispose：置顶/小窗只在本次播放会话内有效，离开播放器一律复位，
     // 否则回到首页/详情后窗口仍置顶、尺寸仍是 480×300 小窗（上游 5002-5004）。

@@ -15,25 +15,62 @@ const DESKTOP_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 /// 把封面地址包成本机 /img 代理地址。referer 为空时省略。
 pub fn relay_image_url(url: &str, referer: &str) -> String {
+    relay_image_url_with_auth(url, referer, "", "")
+}
+
+/// 带请求头认证的封面代理地址（对齐上游 `imageHeaders`：媒体服务器图片只走头认证）。
+/// `auth_key` 仅允许 `authorization` / `x-emby-token`，避免任意头注入。
+pub fn relay_image_url_with_auth(
+    url: &str,
+    referer: &str,
+    auth_key: &str,
+    auth_value: &str,
+) -> String {
     let u = url.trim();
     if u.is_empty() {
         return String::new();
     }
+    let safe_key = match auth_key.trim().to_ascii_lowercase().as_str() {
+        "authorization" => "authorization",
+        "x-emby-token" => "x-emby-token",
+        _ => "",
+    };
     let mut enc = url::form_urlencoded::Serializer::new(String::new());
     enc.append_pair("u", u);
     if !referer.trim().is_empty() {
         enc.append_pair("ref", referer.trim());
+    }
+    if !safe_key.is_empty() && !auth_value.trim().is_empty() {
+        enc.append_pair("authk", safe_key);
+        enc.append_pair("authv", auth_value.trim());
     }
     format!("http://127.0.0.1:{PROXY_PORT}/img?{}", enc.finish())
 }
 
 /// 真正抓图：校验 http(s)、桌面 UA + Referer、仅接受 image/*、磁盘缓存。
 pub fn fetch_image(url: &str, referer: &str, cache_dir: &Path) -> (String, Vec<u8>) {
+    fetch_image_with_auth(url, referer, "", "", cache_dir)
+}
+
+/// 带可选认证头的抓图；凭据只经本机代理头传递，不进 URL 与缓存键日志。
+pub fn fetch_image_with_auth(
+    url: &str,
+    referer: &str,
+    auth_key: &str,
+    auth_value: &str,
+    cache_dir: &Path,
+) -> (String, Vec<u8>) {
     if !url.starts_with("http://") && !url.starts_with("https://") {
         return (bad_request(), Vec::new());
     }
+    let safe_key = match auth_key.trim().to_ascii_lowercase().as_str() {
+        "authorization" => "authorization",
+        "x-emby-token" => "x-emby-token",
+        _ => "",
+    };
+    let auth_value = if safe_key.is_empty() { "" } else { auth_value.trim() };
     let mut hasher = DefaultHasher::new();
-    (url.to_string(), referer.to_string()).hash(&mut hasher);
+    (url.to_string(), referer.to_string(), safe_key.to_string(), auth_value.to_string()).hash(&mut hasher);
     let key = format!("{:016x}", hasher.finish());
     let ext = image_ext(url);
     let cache_file = cache_dir.join(format!("{key}.{ext}"));
@@ -63,6 +100,9 @@ pub fn fetch_image(url: &str, referer: &str, cache_dir: &Path) -> (String, Vec<u
         let mut req = client.get(candidate).header("User-Agent", DESKTOP_UA);
         if !referer.trim().is_empty() {
             req = req.header("Referer", referer.trim());
+        }
+        if !safe_key.is_empty() && !auth_value.is_empty() {
+            req = req.header(safe_key, auth_value);
         }
         let resp = match req.send() {
             Ok(r) => r,
@@ -158,6 +198,20 @@ mod tests {
     fn relay_skips_referer_when_empty() {
         let u = relay_image_url("https://img.example/p.jpg", "");
         assert!(!u.contains("ref="));
+    }
+
+    #[test]
+    fn relay_with_auth_whitelists_headers() {
+        let u = relay_image_url_with_auth(
+            "https://media.test/Items/1/Images/Primary",
+            "",
+            "Authorization",
+            "MediaBrowser Token=\"tok\"",
+        );
+        assert!(u.contains("authk=authorization"), "{u}");
+        assert!(u.contains("authv=MediaBrowser"), "{u}");
+        let bad = relay_image_url_with_auth("https://x/p.jpg", "", "Cookie", "a=1");
+        assert!(!bad.contains("authk="), "{bad}");
     }
 
     #[test]
