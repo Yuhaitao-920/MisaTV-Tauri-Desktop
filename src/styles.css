@@ -552,8 +552,10 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .player-progress__fill { position: absolute; left: 0; height: 3px; border-radius: 3px; background: #fff; width: 0%; }
 .player-progress__thumb { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #fff; left: 0%; transform: translateX(-50%); box-shadow: 0 0 6px rgba(0,0,0,.5); }
 /* 时间轴预览气泡：拖动进度条时显示目标时间点（对齐上游 timeline_preview 的时间提示层） */
-.player-progress__preview { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.82); color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.4); z-index: 5; }
+.player-progress__preview { position: absolute; bottom: 26px; transform: translateX(-50%); padding: 4px 8px; border-radius: 6px; background: rgba(0,0,0,.82); color: #fff; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; box-shadow: 0 2px 8px rgba(0,0,0,.4); z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .player-progress__preview[hidden] { display: none; }
+.player-progress__thumb-box { width: 160px; height: 90px; overflow: hidden; border-radius: 4px; background: #111; }
+.player-progress__thumb-img { width: 160px; height: 90px; object-fit: cover; display: block; }
 /* 时间轴章节刻度（对齐上游 timeline_preview/chapter_timeline.dart） */
 .player-chapters { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; }
 .player-chapter { position: absolute; top: 50%; width: 2px; height: 9px; transform: translate(-50%, -50%); border-radius: 1px; background: var(--accent); box-shadow: 0 0 2px rgba(0,0,0,.6); }

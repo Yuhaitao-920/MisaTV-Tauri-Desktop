@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.95';
+export const APP_VERSION = 'v2.96';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -432,6 +432,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('edgeCache', '边播边缓存', s.edgeCache ?? false, '把已下行的分片存到本地：重看、拖回看过的位置直接读盘，不再回源')}
         ${actionRow('cache-limit', '缓存容量上限', '›', `${s.cacheLimitMb ?? 1024} MB（超出后按最久未使用淘汰）`)}
         ${actionRow('clear-cache', '清空播放缓存', '›', '只清理边播边缓存目录，不影响收藏 / 历史 / 订阅')}
+        ${actionRow('play-diagnosis', '播放诊断报告', '匿名阶段耗时、卡顿统计与固定建议码（不含片名 / 地址）')}
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
       ${section('画面与播放器', 'tune', s.aspectRatio ?? '适应（保持比例）', `
         ${actionRow('aspect', '画面比例', '›', s.aspectRatio ?? '适应（保持比例）')}
@@ -456,6 +457,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('dohEnabled', 'DoH 防 DNS 污染', s.dohEnabled ?? false, '开启后取文本请求优先用 DoH 查真实 A 记录；已走代理时自动跳过')}
         ${actionRow('feature:doh-diag', 'DNS 污染诊断', '检测 api.themoviedb.org 的实际解析与 DoH 结果')}
         ${actionRow('feature:cred-vault', '本地凭据保护', '媒体服务器密钥 / 代理密码落盘加密（Windows DPAPI）')}
+        ${actionRow('spider-debug', '蜘蛛调试', '对接口跑一次原始请求，查看耗时与返回内容')}
+        ${actionRow('migrate-legacy', '旧数据目录迁移', '从旧版 Kniephos 目录搬迁订阅 / 登录态 / WebView2 会话')}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
         ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
@@ -683,6 +686,9 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'third-party-player': h.onPickPlayer?.(); break;
     case 'magnet-dir': h.onPickMagnetDir?.(); break;
     case 'download-mpv-ext': h.onDownloadMpvExt?.(); break;
+    case 'play-diagnosis': h.onFeature?.('play-diagnosis'); break;
+    case 'spider-debug': h.onFeature?.('spider-debug'); break;
+    case 'migrate-legacy': h.onFeature?.('migrate-legacy'); break;
     default: break;
   }
 }

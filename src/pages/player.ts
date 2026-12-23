@@ -4,6 +4,7 @@ import {
   windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, fetchText,
   syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
+  timelinePreviewData, playbackInUseAdd, playbackInUseRemove,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
@@ -29,6 +30,8 @@ import {
   startSleepForDuration, startSleepAtEndOfVideo, checkSleepExpired, handleSleepVideoEnded,
   type SleepTimerState,
 } from '../sleep-timer';
+import { PlayDiagnosisRecorder, type PlayDiagnosisReport } from '../play-diagnosis';
+import { parseVttIndex, findVttCue, PreviewImageCache, type VttIndex } from '../timeline-preview';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -52,6 +55,16 @@ export interface PlaybackPerformance {
 const perfSamples: PlaybackPerformance[] = [];
 export function recentPlaybackPerformance(): PlaybackPerformance[] {
   return [...perfSamples];
+}
+
+/** 匿名播放诊断报告（对齐上游 play_diagnosis.dart，仅本次会话，最多 10 条）。 */
+const diagnosisReports: PlayDiagnosisReport[] = [];
+export function recentDiagnosisReports(): PlayDiagnosisReport[] {
+  return [...diagnosisReports];
+}
+function pushDiagnosisReport(report: PlayDiagnosisReport): void {
+  diagnosisReports.unshift(report);
+  if (diagnosisReports.length > 10) diagnosisReports.length = 10;
 }
 
 /** 轨道展示名：复用上游 track_language.dart 把 chi/eng/jpn 等转成中文。 */
@@ -528,6 +541,20 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const episodes = ctx.episodes ?? [];
   const page = root.querySelector<HTMLElement>('#page-player')!;
   const surface = root.querySelector<HTMLElement>('#player-surface')!;
+  // 播放诊断匿名采集（对齐上游 diagnostics/play_diagnosis.dart）：不收自由文本。
+  const diagnosis = new PlayDiagnosisRecorder();
+  const diagnosisReq = diagnosis.beginRequest(ctx.live ? 'live' : 'vod', 'warm', ctx.url, ctx.workKey);
+  let diagnosisAttempt = 0;
+  diagnosis.stage('init', 'unknown', diagnosisReq, diagnosisAttempt);
+  // 本地文件占用守卫（对齐上游 playback/playback_in_use.dart）：
+  // 播放中的下载/本地文件登记到 Rust owner 文件，下载删除守卫据此拒绝删除。
+  let localPath = '';
+  if (/^file:/i.test(ctx.url || '')) {
+    localPath = decodeURIComponent(ctx.url.replace(/^file:\/\//i, ''))
+      .replace(/^\/([a-zA-Z]:)/, '$1')
+      .replace(/\//g, '\\');
+    void playbackInUseAdd(localPath).catch(() => {});
+  }
   // 小窗状态：Rust 侧 windowTogglePip 是切换语义，前端需记住当前是否处于小窗，
   // 离开播放器时只在真处于小窗时退出一次（否则 cleanup 会误把正常窗口切成小窗）。
   let pipActive = false;
@@ -1830,6 +1857,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       .map((c) => `<span class="player-chapter" style="left:${((c.time / duration) * 100).toFixed(3)}%" title="${esc(c.title)}"></span>`)
       .join('');
   };
+  // 本地 WebVTT 缩略图索引（对齐上游 timeline_preview/local_vtt_index.dart）：
+  // 只读取视频同目录的 <stem>.vtt 与同目录图片 cue，由后端转 data URL 交付。
+  let vttIndex: VttIndex | null = null;
+  let vttImages: Record<string, string> = {};
+  const previewCache = new PreviewImageCache();
+  if (localPath && s.timelinePreview) {
+    void timelinePreviewData(localPath).then((data) => {
+      if (!data) return;
+      vttIndex = parseVttIndex(data.vtt);
+      vttImages = data.images;
+    }).catch(() => {});
+  }
   void mpv.getProperty('chapter-list').then((raw) => {
     const arr = JSON.parse(raw) as unknown;
     if (!Array.isArray(arr)) return;
@@ -1857,12 +1896,24 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (timeEl) timeEl.textContent = fmt(target);
     if (totalEl) totalEl.textContent = fmt(duration);
     // 时间轴预览（对齐上游 timeline_preview / chapter_timeline）：
-    // 拖动时在拇指上方浮出目标时间点与所在章节名，进度条上标出章节刻度。
+    // 拖动时在拇指上方浮出缩略图（本地 VTT 索引）、目标时间点与所在章节名，
+    // 进度条上标出章节刻度。
     renderChapters();
     if (preview && s.timelinePreview) {
       const chapter = chapters.filter((c) => c.time <= target).pop();
+      const label = `${fmt(target)} / ${fmt(duration)}${chapter?.title ? ` · ${chapter.title}` : ''}`;
+      const cue = vttIndex ? findVttCue(vttIndex.cues, target * 1000) : null;
+      const img = cue ? (previewCache.get(cue.identity) ?? vttImages[cue.imagePath]) : null;
+      if (img) {
+        if (cue) previewCache.put(cue.identity, img);
+        const cropStyle = cue?.width && cue?.height
+          ? `width:${cue.width}px;height:${cue.height}px;transform:translate(${-(cue.x ?? 0)}px,${-(cue.y ?? 0)}px)`
+          : '';
+        preview.innerHTML = `<div class="player-progress__thumb-box"><img class="player-progress__thumb-img" src="${img}" style="${cropStyle}" alt="" /></div><span>${esc(label)}</span>`;
+      } else {
+        preview.textContent = label;
+      }
       preview.hidden = false;
-      preview.textContent = `${fmt(target)} / ${fmt(duration)}${chapter?.title ? ` · ${chapter.title}` : ''}`;
       preview.style.left = `${ratio * 100}%`;
     }
   };
@@ -2508,6 +2559,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     perfSamples.unshift(metrics);
     if (perfSamples.length > 30) perfSamples.length = 30;
     ctx.onPerformance?.(metrics);
+    if (!success) {
+      diagnosis.stage('init', 'failed', diagnosisReq, diagnosisAttempt);
+      diagnosis.finishAttempt('failed', 'initFailed', diagnosisReq, diagnosisAttempt);
+    }
     pdiag(`性能统计 create=${perfCreateMs}ms loadFile=${perfLoadMs}ms firstFrame=${perfFirstFrameMs}ms ok=${success}`);
   };
   let perfReported = false;
@@ -2519,6 +2574,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const onPerfEvent = () => {
     if (!perfFirstFrameMs && perfCreateMs > 0) {
       perfFirstFrameMs = Date.now() - perfStart;
+      diagnosis.markFirstFrame(diagnosisReq, diagnosisAttempt);
+      diagnosis.stage('init', 'completed', diagnosisReq, diagnosisAttempt);
+      diagnosis.markPlaying(diagnosisReq, diagnosisAttempt);
       reportFirstFrameOnce();
     }
   };
@@ -2689,6 +2747,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       perfReported = true;
       finishPerf(false);
     }
+    diagnosis.finishRequest('cancelled', diagnosisReq);
+    pushDiagnosisReport(diagnosis.export());
+    if (localPath) void playbackInUseRemove(localPath).catch(() => {});
+    previewCache.clear();
     sleepState = { ...SLEEP_TIMER_OFF };
     syncSleepUi();
     sleepHeld = false;

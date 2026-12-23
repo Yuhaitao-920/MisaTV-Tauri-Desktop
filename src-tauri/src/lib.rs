@@ -22,6 +22,13 @@ pub fn run() {
         )
         .setup(|app| {
             let dir = app.path().app_data_dir().expect("app data dir unavailable");
+            // 旧版（Kniephos）数据目录迁移：必须在读取 state.json 之前完成，
+            // 否则订阅/网盘登录态会"凭空消失"（对齐 support_dir_migration_io.dart）。
+            let migration = services::support_dir_migration::migrate_on_startup(&dir);
+            if migration.migrated || migration.webview_migrated {
+                log::info!("旧目录迁移完成: {:?}", migration);
+            }
+            services::playback_in_use::configure(&dir.join("playback_in_use.json"));
             services::app_log::init(&dir.join("logs"));
             log::info!("MisaTV-Rust 启动, 数据目录: {}", dir.display());
 
@@ -85,6 +92,7 @@ pub fn run() {
             app.manage(services::boss_key::BossKeyState::default());
             app.manage(services::sync::SyncState::default());
             app.manage(services::lan_sync::LanState::default());
+            app.manage(services::spider_debug::SpiderDebugState::default());
             // 源阶梯熔断状态：跨启动保留冷却记录（对齐上游 SourceCircuitBreaker 单独偏好）。
             app.manage(services::source_circuit::CircuitState::load(
                 dir.join("circuit_breaker.json"),
@@ -303,6 +311,17 @@ pub fn run() {
             commands::xunlei_logout,
             commands::xunlei_set_enabled,
             commands::xunlei_open_magnet,
+            commands::create_party_invite,
+            commands::parse_party_invite,
+            commands::playback_in_use_add,
+            commands::playback_in_use_remove,
+            commands::playback_in_use_paths,
+            commands::playback_in_use_is_locked,
+            commands::migrate_legacy_support_dir,
+            commands::spider_debug_start,
+            commands::spider_debug_cancel,
+            commands::spider_debug_snapshot,
+            commands::timeline_preview_data,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

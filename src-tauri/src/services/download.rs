@@ -437,7 +437,16 @@ pub fn remove(app: &AppHandle, id: String) -> Result<(), String> {
     control(&id, 2);
     let dir = downloads_dir(app)?;
     let key = safe_name(&id);
-    for suffix in ["", ".part", ".part.json", ".hls.json", ".ts", ".mp4", ".m4v", ".mkv", ".mov", ".webm", ".flv", ".avi", ".wmv", ".rmvb"] {
+    let suffixes = ["", ".part", ".part.json", ".hls.json", ".ts", ".mp4", ".m4v", ".mkv", ".mov", ".webm", ".flv", ".avi", ".wmv", ".rmvb"];
+    // 播放占用守卫（对齐上游 playback/playback_in_use.dart）：
+    // 正在播放的下载文件不允许删除，避免 mpv 句柄失效与播放中断。
+    for suffix in suffixes {
+        let p = dir.join(format!("{key}{suffix}"));
+        if p.is_file() && super::playback_in_use::is_in_use(&p.to_string_lossy()) {
+            return Err("该文件正在播放中，无法删除".into());
+        }
+    }
+    for suffix in suffixes {
         let p = dir.join(format!("{key}{suffix}"));
         if p.is_file() {
             let _ = fs::remove_file(p);

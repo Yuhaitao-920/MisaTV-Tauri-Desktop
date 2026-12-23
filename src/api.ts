@@ -2695,3 +2695,63 @@ export async function tmdbBackdrop(title: string, year?: string): Promise<string
 export async function tmdbCredentialLabel(apiKey?: string, readToken?: string): Promise<string> {
   return invoke<string>('tmdb_credential_label', { apiKey, readToken });
 }
+
+/** 一起看加密邀请码（对齐上游 MISAPARTY1 / party_invite.dart）。 */
+export interface PartyInvite {
+  endPoint: string;
+  room: string;
+}
+
+export async function createPartyInvite(endPoint: string, room: string): Promise<string> {
+  return invoke<string>('create_party_invite', { endPoint, room });
+}
+export async function parsePartyInvite(code: string): Promise<PartyInvite | null> {
+  return invoke<PartyInvite | null>('parse_party_invite', { code });
+}
+
+/** 播放中本地文件占用守卫（对齐上游 playback_in_use.dart）。 */
+export async function playbackInUseAdd(path: string): Promise<void> { await invoke('playback_in_use_add', { path }); }
+export async function playbackInUseRemove(path: string): Promise<void> { await invoke('playback_in_use_remove', { path }); }
+export async function playbackInUsePaths(): Promise<string[]> { return invoke<string[]>('playback_in_use_paths'); }
+export async function playbackInUseIsLocked(path: string): Promise<boolean> {
+  return invoke<boolean>('playback_in_use_is_locked', { path });
+}
+
+/** 旧版应用数据目录迁移（对齐上游 support_dir_migration_io.dart）。 */
+export interface MigrationReport {
+  migrated: boolean;
+  mode: string;
+  webviewMigrated: boolean;
+  reason: string;
+}
+export async function migrateLegacySupportDir(): Promise<MigrationReport> {
+  return invoke<MigrationReport>('migrate_legacy_support_dir');
+}
+
+/** 蜘蛛调试会话（对齐上游 spider_debug_service.dart）。 */
+export interface SpiderDebugSnapshot {
+  session: string;
+  state: string;
+  result: string;
+  elapsedMs: number;
+  requests: string[];
+  method: string;
+}
+export async function spiderDebugStart(method: string, url: string, timeoutMs?: number): Promise<SpiderDebugSnapshot> {
+  return invoke<SpiderDebugSnapshot>('spider_debug_start', { method, url, timeoutMs });
+}
+export async function spiderDebugCancel(sessionId: string): Promise<boolean> {
+  return invoke<boolean>('spider_debug_cancel', { sessionId });
+}
+export async function spiderDebugSnapshot(sessionId: string): Promise<SpiderDebugSnapshot | null> {
+  return invoke<SpiderDebugSnapshot | null>('spider_debug_snapshot', { sessionId });
+}
+
+/** 本地视频同目录 WebVTT 缩略图数据（对齐上游 local_vtt_io.dart）。 */
+export interface TimelinePreviewData {
+  vtt: string;
+  images: Record<string, string>;
+}
+export async function timelinePreviewData(videoPath: string): Promise<TimelinePreviewData | null> {
+  return invoke<TimelinePreviewData | null>('timeline_preview_data', { videoPath });
+}

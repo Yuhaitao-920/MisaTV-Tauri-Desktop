@@ -3522,6 +3522,146 @@ pub fn subtitle_export_shifted(
     services::subtitle_offset::export_shifted_content(&app, &file_name, &content, shift_seconds)
 }
 
+/// 生成「一起看」加密邀请码（对齐上游 MISAPARTY1，可与上游互通）。
+#[tauri::command]
+pub fn create_party_invite(end_point: String, room: String) -> String {
+    services::party_invite::create_party_invite(&end_point, &room)
+}
+
+/// 解析「一起看」加密邀请码，返回服务器与房间名。
+#[tauri::command]
+pub fn parse_party_invite(code: String) -> Option<services::party_invite::PartyInvite> {
+    services::party_invite::parse_party_invite(&code)
+}
+
+#[tauri::command]
+pub fn playback_in_use_add(path: String) {
+    services::playback_in_use::add(&path);
+}
+
+#[tauri::command]
+pub fn playback_in_use_remove(path: String) {
+    services::playback_in_use::remove(&path);
+}
+
+#[tauri::command]
+pub fn playback_in_use_paths() -> Vec<String> {
+    services::playback_in_use::paths()
+}
+
+#[tauri::command]
+pub fn playback_in_use_is_locked(path: String) -> bool {
+    services::playback_in_use::is_in_use(&path)
+}
+
+/// 手动触发旧版数据目录迁移（启动时也会自动执行一次）。
+#[tauri::command]
+pub fn migrate_legacy_support_dir(
+    app: tauri::AppHandle,
+) -> Result<services::support_dir_migration::MigrationReport, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("无法取得应用数据目录: {}", e))?;
+    Ok(services::support_dir_migration::migrate_legacy(
+        &dir,
+        std::env::current_exe().ok().as_deref(),
+    ))
+}
+
+/// 开启一次蜘蛛调试会话（对齐上游 SpiderDebugService：异步、generation 防旧回调、busy 保护）。
+#[tauri::command]
+pub fn spider_debug_start(
+    app: tauri::AppHandle,
+    method: String,
+    url: String,
+    timeout_ms: Option<u64>,
+) -> Result<services::spider_debug::SpiderDebugSnapshot, String> {
+    use services::spider_debug::{now_ms, SpiderDebugState, SpiderDebugStateKind};
+    let timeout = timeout_ms.unwrap_or(15_000).clamp(1_000, 60_000);
+    let state = app.state::<SpiderDebugState>();
+    let (id, gen) = state
+        .lock()
+        .start(&method, timeout.saturating_add(2_000), now_ms())
+        .ok_or_else(|| "已有调试会话正在运行".to_string())?;
+    std::thread::spawn(move || {
+        let bg = app.state::<SpiderDebugState>();
+        let started = now_ms();
+        bg.lock().record_request(&id, gen, url.clone(), started);
+        let result = run_spider_debug_request(&url, Duration::from_millis(timeout));
+        let elapsed = now_ms().saturating_sub(started);
+        let kind = if result.starts_with("ERR ") {
+            SpiderDebugStateKind::Error
+        } else {
+            SpiderDebugStateKind::Done
+        };
+        bg.lock().set_state(&id, gen, kind, result, elapsed, now_ms());
+    });
+    state
+        .lock()
+        .snapshot(&id, now_ms())
+        .ok_or_else(|| "会话创建失败".to_string())
+}
+
+fn run_spider_debug_request(url: &str, timeout: Duration) -> String {
+    use std::io::Read;
+    let parsed = match reqwest::Url::parse(url.trim()) {
+        Ok(u) => u,
+        Err(e) => return format!("ERR 地址无效: {}", e),
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return "ERR 仅支持 http/https".to_string();
+    }
+    let client = match reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .user_agent("MisaTV-Debug/2.96")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return format!("ERR 客户端初始化失败: {}", e),
+    };
+    let mut resp = match client.get(parsed).send() {
+        Ok(r) => r,
+        Err(e) => return format!("ERR 请求失败: {}", e),
+    };
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    if let Err(e) = resp.take(65_536).read_to_end(&mut buf) {
+        if buf.is_empty() {
+            return format!("ERR 读取失败: {}", e);
+        }
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let body: String = text.chars().take(16_384).collect();
+    format!("HTTP {}\n{}", status, body)
+}
+
+#[tauri::command]
+pub fn spider_debug_cancel(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> bool {
+    app.state::<services::spider_debug::SpiderDebugState>()
+        .lock()
+        .cancel(&session_id, services::spider_debug::now_ms())
+}
+
+#[tauri::command]
+pub fn spider_debug_snapshot(
+    app: tauri::AppHandle,
+    session_id: String,
+) -> Option<services::spider_debug::SpiderDebugSnapshot> {
+    app.state::<services::spider_debug::SpiderDebugState>()
+        .lock()
+        .snapshot(&session_id, services::spider_debug::now_ms())
+}
+
+/// 读取本地视频同目录 WebVTT 缩略图索引与图像（对齐 local_vtt_io.dart）。
+#[tauri::command]
+pub fn timeline_preview_data(video_path: String) -> Option<services::timeline_preview::TimelinePreviewData> {
+    services::timeline_preview::load(&video_path)
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

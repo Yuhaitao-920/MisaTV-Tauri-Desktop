@@ -21,6 +21,10 @@ import {
   downloadUpdate,
   installUpdate,
   subtitleExportShifted,
+  spiderDebugStart,
+  spiderDebugCancel,
+  spiderDebugSnapshot,
+  migrateLegacySupportDir,
   importSubscription,
   mpv,
   normalizeSpiderPlay,
@@ -130,7 +134,7 @@ import { parseTmdbCredential, resolveTmdbCredential, tmdbCredentialLabel as tmdb
 import { localMediaFilePath, localMediaFileUri } from './trusted-local-media';
 import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
 import { lineStats } from './line-stats';
-import { recentPlaybackPerformance } from './pages/player';
+import { recentPlaybackPerformance, recentDiagnosisReports } from './pages/player';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
@@ -1770,6 +1774,138 @@ function openPlayPerfDialog(): void {
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
 }
 
+/** 匿名播放诊断报告（对齐上游 diagnostics/play_diagnosis.dart）。 */
+function openPlayDiagnosisDialog(): void {
+  const reports = recentDiagnosisReports();
+  const rows = reports.length
+    ? reports.map((r, idx) => {
+        const attempts = r.attempts.map((a) => {
+          const failedStages = Object.entries(a.stages)
+            .filter(([, v]) => v.state === 'failed')
+            .map(([k]) => k)
+            .join(', ');
+          return `<div class="set-mini-hint">尝试 #${a.index}${a.isRetry ? ' · 重试' : ''}${a.isSwitched ? ' · 换线' : ''} · ${a.outcome} · ${a.failure} · 首帧 ${a.firstFrame === 'observed' ? `${a.firstFrameMs}ms` : '未观测'} · 缓冲 ${a.bufferingCount} 次 / ${a.bufferingTotalMs}ms · 线路 ${a.safeLineRef ?? '—'}${failedStages ? ` · 失败阶段 ${escapeHtml(failedStages)}` : ''}</div>`;
+        }).join('');
+        return `<div class="setting-item" style="display:block;margin-bottom:10px">
+          <span class="setting-item__label">#${idx + 1} · ${r.kind} · ${r.outcome} · ${r.elapsedMs}ms</span>
+          <div class="set-mini-hint">建议码：${r.adviceCodes.join(' / ')} · 内核 ${r.kernel} · 启动 ${r.startKind}</div>
+          ${attempts}
+        </div>`;
+      }).join('')
+    : '<div class="set-mini-hint">本次运行还没有诊断报告。打开一次视频后即可查看。</div>';
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><h2>播放诊断报告</h2>
+    <p>仅含固定枚举、相对耗时与匿名哈希引用，不含片名 / 地址 / 路径 / 异常正文。</p>
+    ${rows}
+    <div class="dialog__actions">
+      <button class="btn-ghost" data-copy>复制 JSON</button>
+      <button class="btn-ghost" data-export>导出 JSON</button>
+      <button class="btn-ghost" data-close>关闭</button>
+    </div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-copy]')?.addEventListener('click', async () => {
+    await navigator.clipboard?.writeText(JSON.stringify(reports, null, 2)).catch(() => {});
+    showToast('已复制诊断报告 JSON');
+  });
+  el.querySelector('[data-export]')?.addEventListener('click', async () => {
+    try {
+      const path = await exportReport('play-diagnosis.json', JSON.stringify(reports, null, 2));
+      showToast(`已导出：${path}`);
+    } catch (e) { showToast(`导出失败：${String(e)}`); }
+  });
+}
+
+/** 蜘蛛调试会话（对齐上游 spider_debug_service.dart）。 */
+function openSpiderDebugDialog(): void {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><h2>蜘蛛调试</h2>
+    <p>对接口跑一次原始请求，查看耗时、请求列表与返回内容（会话 15 分钟有效，不落盘）。</p>
+    <div class="dlg-field"><label>调试类型</label><select id="sd-method" class="dialog-input">
+      <option value="home">home</option><option value="search">search</option>
+      <option value="detail">detail</option><option value="play">play</option>
+    </select></div>
+    <div class="dlg-field"><label>接口地址</label><input id="sd-url" class="dialog-input" placeholder="https://example.com/api/..." /></div>
+    <div class="dialog__actions" style="margin-top:10px">
+      <button class="btn-primary" data-run>开始调试</button>
+      <button class="btn-ghost" data-cancel disabled>取消</button>
+      <button class="btn-ghost" data-close>关闭</button>
+    </div>
+    <div id="sd-status" class="set-mini-hint" style="margin-top:10px">等待开始…</div>
+    <pre id="sd-result" class="set-mini-hint" style="max-height:240px;overflow:auto;white-space:pre-wrap;word-break:break-all"></pre>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const status = el.querySelector<HTMLElement>('#sd-status')!;
+  const result = el.querySelector<HTMLElement>('#sd-result')!;
+  const runBtn = el.querySelector<HTMLButtonElement>('[data-run]')!;
+  const cancelBtn = el.querySelector<HTMLButtonElement>('[data-cancel]')!;
+  let sessionId = '';
+  let pollTimer = 0;
+  const stopPolling = () => {
+    window.clearInterval(pollTimer);
+    runBtn.disabled = false;
+    cancelBtn.disabled = true;
+  };
+  cancelBtn.addEventListener('click', async () => {
+    if (!sessionId) return;
+    await spiderDebugCancel(sessionId).catch(() => false);
+    stopPolling();
+    status.textContent = '已取消';
+  });
+  runBtn.addEventListener('click', async () => {
+    const url = el.querySelector<HTMLInputElement>('#sd-url')!.value.trim();
+    const method = el.querySelector<HTMLSelectElement>('#sd-method')!.value;
+    if (!url) { status.textContent = '请先填写接口地址'; return; }
+    stopPolling();
+    runBtn.disabled = true;
+    cancelBtn.disabled = false;
+    try {
+      const start = await spiderDebugStart(method, url, 15000);
+      sessionId = start.session;
+      status.textContent = `会话 ${start.session} · ${start.state}`;
+      result.textContent = '';
+      pollTimer = window.setInterval(async () => {
+        const snap = await spiderDebugSnapshot(sessionId).catch(() => null);
+        if (!snap) { stopPolling(); status.textContent = '会话已失效'; return; }
+        status.textContent = `状态 ${snap.state} · 耗时 ${snap.elapsedMs}ms · 请求 ${snap.requests.length} 条`;
+        result.textContent = `${snap.requests.length ? `请求：\n${snap.requests.join('\n')}\n\n` : ''}${snap.result.slice(0, 4000)}`;
+        if (!['loading', 'running'].includes(snap.state)) stopPolling();
+      }, 300);
+      window.setTimeout(() => {
+        if (!cancelBtn.disabled) {
+          void spiderDebugCancel(sessionId).catch(() => {});
+          stopPolling();
+          status.textContent = '调试超时（20s）';
+        }
+      }, 20000);
+    } catch (e) {
+      stopPolling();
+      status.textContent = `启动失败：${String(e)}`;
+    }
+  });
+}
+
+/** 旧版 Kniephos 数据目录迁移（对齐上游 support_dir_migration_io.dart）。 */
+function openLegacyMigrationDialog(): void {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><h2>旧数据目录迁移</h2>
+    <p>检查旧版 <code>%APPDATA%\\com.kniephos\\Kniephos</code> 与 WebView2 会话，一次性搬迁订阅、登录态与缓存；新目录已有数据时不会覆盖。</p>
+    <div id="lm-status" class="set-mini-hint">检查中…</div>
+    <div class="dialog__actions" style="margin-top:10px"><button class="btn-ghost" data-close>关闭</button></div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const status = el.querySelector<HTMLElement>('#lm-status')!;
+  void migrateLegacySupportDir().then((r) => {
+    status.innerHTML = r.migrated || r.webviewMigrated
+      ? `迁移完成 · 方式 ${escapeHtml(r.mode)} · WebView2 ${r.webviewMigrated ? '已搬迁' : '无需搬迁'}`
+      : `无需迁移（${escapeHtml(r.reason)}）`;
+  }).catch((e) => { status.textContent = `迁移失败：${String(e)}`; });
+}
+
 /** 当前成员备份导出（对齐上游 member_backup.dart，只含当前成员数据）。 */
 function exportMemberBackup(): void {
   const s = store.state;
@@ -3276,6 +3412,15 @@ function openFeatureFromSettings(feature: string) {
     }
     case 'play-perf':
       openPlayPerfDialog();
+      return;
+    case 'play-diagnosis':
+      openPlayDiagnosisDialog();
+      return;
+    case 'spider-debug':
+      openSpiderDebugDialog();
+      return;
+    case 'migrate-legacy':
+      openLegacyMigrationDialog();
       return;
     case 'member-backup-export':
       exportMemberBackup();

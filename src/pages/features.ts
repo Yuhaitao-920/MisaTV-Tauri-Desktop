@@ -8,6 +8,7 @@ import {
   exportSkipSegments, importSkipSegments, clearSkipSegments,
   syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
+  createPartyInvite, parsePartyInvite,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
   type SyncplayState, type SyncplayEvent,
@@ -849,6 +850,11 @@ async function syncplayDialog(handlers: FeatureHandlers = {}) {
       <input id="sp-user" class="dialog-input" value="${esc(state.username || '观众')}" ${state.connected ? 'disabled' : ''} />
       <div class="setting-item" style="margin-top:8px"><span class="setting-item__label">房间名</span></div>
       <input id="sp-room" class="dialog-input" value="${esc(state.room)}" placeholder="留空则与服务器同名" ${state.connected ? 'disabled' : ''} />
+      <div class="dialog__actions" style="margin-top:8px">
+        <button class="btn-ghost" data-invite-gen ${state.connected ? '' : 'disabled'}>生成邀请码</button>
+        <button class="btn-ghost" data-invite-parse>从邀请码加入</button>
+      </div>
+      <div id="sp-invite" class="sub-hint" style="margin-top:6px"></div>
       <div class="dialog__actions" style="margin-top:10px">
         ${state.connected
           ? '<button class="btn-ghost" data-disconnect>断开</button>'
@@ -867,6 +873,32 @@ async function syncplayDialog(handlers: FeatureHandlers = {}) {
         <button class="btn-ghost" data-send>发送</button>
       </div>`;
 
+    const inviteBox = result.querySelector<HTMLElement>('#sp-invite');
+    result.querySelector('[data-invite-gen]')?.addEventListener('click', async () => {
+      const endpoint = (result.querySelector<HTMLInputElement>('#sp-endpoint')!.value).trim() || 'syncplay.pl:8996';
+      const room = (result.querySelector<HTMLInputElement>('#sp-room')!.value).trim() || 'misatv';
+      try {
+        const code = await createPartyInvite(endpoint, room);
+        if (!code || !inviteBox) return;
+        inviteBox.innerHTML = `邀请码（发给朋友即可一键填入服务器与房间）：<input id="sp-invite-code" class="dialog-input" style="margin-top:6px" readonly value="${esc(code)}" />`;
+        inviteBox.querySelector<HTMLInputElement>('#sp-invite-code')?.select();
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(code).catch(() => {});
+      } catch (e) { if (inviteBox) inviteBox.textContent = `生成失败：${String(e)}`; }
+    });
+    result.querySelector('[data-invite-parse]')?.addEventListener('click', () => {
+      if (!inviteBox) return;
+      inviteBox.innerHTML = `<input id="sp-invite-input" class="dialog-input" placeholder="粘贴 MISAPARTY1. 邀请码" /><div class="dialog__actions" style="margin-top:6px"><button class="btn-ghost" data-invite-apply>解析并填入</button></div>`;
+      inviteBox.querySelector('[data-invite-apply]')?.addEventListener('click', async () => {
+        const code = inviteBox.querySelector<HTMLInputElement>('#sp-invite-input')!.value.trim();
+        const parsed = await parsePartyInvite(code).catch(() => null);
+        if (!parsed) { inviteBox.textContent = '邀请码无效或已损坏'; return; }
+        const ep = result.querySelector<HTMLInputElement>('#sp-endpoint');
+        const rm = result.querySelector<HTMLInputElement>('#sp-room');
+        if (ep) ep.value = parsed.endPoint;
+        if (rm) rm.value = parsed.room;
+        inviteBox.textContent = `已填入 ${parsed.endPoint} · 房间 ${parsed.room}，点击「加入房间」即可。`;
+      });
+    });
     result.querySelector('[data-connect]')?.addEventListener('click', async () => {
       const endpoint = (result.querySelector<HTMLInputElement>('#sp-endpoint')!.value).trim() || 'syncplay.pl:8996';
       const user = (result.querySelector<HTMLInputElement>('#sp-user')!.value).trim() || '观众';
