@@ -3409,6 +3409,119 @@ pub fn sleep_inhibitor_status() -> serde_json::Value {
     })
 }
 
+/// 导入本地 TXT / M3U 直播源文本（对齐上游 local_live_service.dart）。
+/// `append=true` 时并入现有频道并按 name+url 去重；否则替换。
+#[tauri::command]
+pub fn import_live_text(
+    store: State<'_, StateStore>,
+    text: String,
+    append: bool,
+) -> Result<usize, String> {
+    let channels = services::live::parse_subscription(&text.trim_start_matches('\u{feff}'));
+    let mut next = store.snapshot();
+    if append {
+        let mut merged = next.live_channels.clone();
+        let mut seen: std::collections::HashSet<String> = merged
+            .iter()
+            .map(|c| format!("{}|{}", c.name, c.url))
+            .collect();
+        for c in channels {
+            if seen.insert(format!("{}|{}", c.name, c.url)) {
+                merged.push(c);
+            }
+        }
+        next.live_channels = merged;
+    } else {
+        next.live_channels = channels;
+    }
+    let count = next.live_channels.len();
+    store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
+    Ok(count)
+}
+
+/// 导出应用内更新包到下载目录（对齐上游 update_download.dart）。
+#[tauri::command]
+pub async fn download_update(
+    app: tauri::AppHandle,
+    url: String,
+    file_name: String,
+) -> Result<String, String> {
+    use futures::StreamExt;
+    if !url.starts_with("https://") {
+        return Err("只允许从 HTTPS 下载更新包".to_string());
+    }
+    let safe: String = file_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
+        .collect();
+    if !safe.to_ascii_lowercase().ends_with(".msi") {
+        return Err("更新包文件名必须是 .msi".to_string());
+    }
+    let dir = services::download::downloads_dir(&app)?;
+    let target = dir.join(&safe);
+    let tmp = dir.join(format!("{safe}.part"));
+    let resp = services::proxy::client_builder()
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+    let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut total = 0u64;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        total += bytes.len() as u64;
+        if total > 1024 * 1024 * 1024 {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("更新包超过 1GB 上限".to_string());
+        }
+        use std::io::Write;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+    }
+    drop(file);
+    if target.exists() {
+        let _ = std::fs::remove_file(&target);
+    }
+    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// 启动 MSI 安装流程（对齐上游 update_download.dart 的 install）。
+#[tauri::command]
+pub fn install_update(path: String) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !p.is_file() || !p.to_string_lossy().to_ascii_lowercase().ends_with(".msi") {
+        return Err("安装包不存在或不是 .msi 文件".to_string());
+    }
+    if cfg!(target_os = "windows") {
+        std::process::Command::new("msiexec")
+            .arg("/i")
+            .arg(&path)
+            .arg("/passive")
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    } else {
+        Err("仅 Windows 支持 MSI 安装".to_string())
+    }
+}
+
+/// 按时间偏移重写本地 SRT / VTT / ASS 字幕并导出到下载目录。
+#[tauri::command]
+pub fn subtitle_export_shifted(
+    app: tauri::AppHandle,
+    content: String,
+    file_name: String,
+    shift_seconds: f64,
+) -> Result<String, String> {
+    services::subtitle_offset::export_shifted_content(&app, &file_name, &content, shift_seconds)
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

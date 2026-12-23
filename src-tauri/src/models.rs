@@ -623,6 +623,9 @@ pub struct AppSettings {
     /// TMDB v4 Read Access Token（对齐上游 PlayerSettings.tmdbReadToken，优先于 v3 Key）。
     #[serde(default)]
     pub tmdb_read_token: String,
+    /// 播放器音量（对齐上游 PlayerSettings.volume），0–100，起播时恢复。
+    #[serde(default = "default_volume", deserialize_with = "deserialize_volume")]
+    pub volume: f64,
 }
 
 /// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
@@ -856,8 +859,20 @@ impl Default for AppSettings {
             doh_enabled: false,
             tmdb_api_key: String::new(),
             tmdb_read_token: String::new(),
+            volume: 100.0,
         }
     }
+}
+
+fn default_volume() -> f64 { 100.0 }
+
+fn deserialize_volume<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Option::<f64>::deserialize(deserializer)?.unwrap_or(100.0);
+    if !v.is_finite() { return Ok(100.0); }
+    Ok(v.clamp(0.0, 100.0))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

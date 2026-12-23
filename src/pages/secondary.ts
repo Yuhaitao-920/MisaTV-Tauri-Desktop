@@ -624,7 +624,7 @@ export function renderDownloads(state: AppState | null): string {
                   <span class="sub-list-row__icon">${icons.download}</span>
                   <span class="sub-list-row__body">
                     <span class="sub-list-row__title">${escapeHtml(r.title)}</span>
-                    <span class="sub-list-row__sub" data-dl-sub>${DL_STATUS_LABEL[st] ?? escapeHtml(st)} · ${formatBytes(r.size ?? 0)} / ${formatBytes(r.totalBytes ?? 0)}${failHint ? ` · ${escapeHtml(failHint)}` : ''}</span>
+                    <span class="sub-list-row__sub" data-dl-sub>${DL_STATUS_LABEL[st] ?? escapeHtml(st)}${r.stage ? ` · ${escapeHtml(r.stage)}` : ''} · ${formatBytes(r.size ?? 0)}${r.totalBytes ? ` / ${formatBytes(r.totalBytes)}` : ''}${failHint ? ` · ${escapeHtml(failHint)}` : ''}${r.sha256 ? ` · SHA256 ${escapeHtml(r.sha256.slice(0, 12))}…` : ''}</span>
                     <span class="dl-progress"><span style="width:${pct}%"></span></span>
                   </span>
                   <span class="dl-row__actions">

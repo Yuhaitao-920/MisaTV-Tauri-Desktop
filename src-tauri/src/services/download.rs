@@ -1,12 +1,12 @@
-//! 视频下载服务（对齐上游 video_download_manager.dart 的核心契约）。
+//! 视频下载服务（对齐上游 video_download_manager.dart + video_download_io.dart）。
 //!
-//! - 临时文件 `<id>.part` + HTTP Range 断点续传：暂停/失败后再次开始可接着下。
-//! - 任务状态：queued / downloading / paused / cancelled / completed / failed。
-//! - 失败码：network / http / diskFull / other（对齐上游 DownloadFailureCode.wire）。
-//! - 进度通过 Tauri 事件 `download-progress` 推送给前端，前端据此写 downloadRecords。
-//!
-//! 说明：上游用分片并发 + SHA256/ETag 校验 + 存储守卫；桌面端为契约对齐的轻量实现，
-//! 单流 Range 续传，文件落在受控的 app_data/downloads 目录，不做 HLS 分片重组。
+//! - 直连：临时文件 `<id>.part` + HTTP Range 断点续传，校验 ETag/Last-Modified，
+//!   网络抖动自动重试最多 3 次，按 `cacheLimitMb` 做存储守卫并淘汰最旧完成文件；
+//! - HLS 点播：交给 `hls_download`（主清单选码率、直播拒绝、清单指纹分片续传、
+//!   AES-128 解密、SHA256 校验）；
+//! - 任务状态：queued / downloading / paused / cancelled / completed / failed；
+//! - 失败码：network / http / diskFull / unsupportedLive / unsupportedFormat /
+//!   incomplete / verificationFailed / other（对齐上游 DownloadFailureCode.wire）。
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -20,6 +20,10 @@ use futures::StreamExt;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::state::StateStore;
+
+pub mod hls_download;
+
 /// 任务控制标志：0=运行，1=暂停，2=取消。前端 pause/cancel 时写入，后台任务每个分片检查。
 static TASKS: OnceLock<Mutex<HashMap<String, Arc<AtomicU8>>>> = OnceLock::new();
 fn tasks() -> &'static Mutex<HashMap<String, Arc<AtomicU8>>> {
@@ -28,7 +32,7 @@ fn tasks() -> &'static Mutex<HashMap<String, Arc<AtomicU8>>> {
 
 /// 复用的 HTTP 客户端，避免每个任务重复建连接池。
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-fn client() -> &'static reqwest::Client {
+pub(crate) fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         crate::services::proxy::client_builder()
             .timeout(Duration::from_secs(600))
@@ -49,9 +53,13 @@ pub struct DownloadProgress {
     pub failure_code: String,
     pub path: String,
     pub title: String,
+    #[serde(default)]
+    pub stage: String,
+    #[serde(default)]
+    pub sha256: String,
 }
 
-fn report(
+pub(crate) fn report(
     app: &AppHandle,
     id: &str,
     title: &str,
@@ -60,6 +68,21 @@ fn report(
     received: u64,
     total: u64,
     path: &str,
+) {
+    report_stage(app, id, title, status, code, received, total, path, "", "");
+}
+
+pub(crate) fn report_stage(
+    app: &AppHandle,
+    id: &str,
+    title: &str,
+    status: &str,
+    code: &str,
+    received: u64,
+    total: u64,
+    path: &str,
+    stage: &str,
+    sha256: &str,
 ) {
     let progress = if total > 0 {
         (received as f64 / total as f64).min(1.0)
@@ -75,6 +98,8 @@ fn report(
         failure_code: code.to_string(),
         path: path.to_string(),
         title: title.to_string(),
+        stage: stage.to_string(),
+        sha256: sha256.to_string(),
     };
     let _ = app.emit("download-progress", payload);
 }
@@ -91,7 +116,7 @@ pub fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 /// 把 id/title 压成安全文件名片段（下载文件名只用 id，title 仅用于显示）。
-fn safe_name(s: &str) -> String {
+pub(crate) fn safe_name(s: &str) -> String {
     s.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' {
@@ -104,18 +129,99 @@ fn safe_name(s: &str) -> String {
 }
 
 /// 从 URL 推断扩展名，非法/缺失时默认 mp4。
-fn ext_from_url(url: &str) -> String {
+pub(crate) fn ext_from_url(url: &str) -> String {
     let path = url.split('?').next().unwrap_or(url);
     let name = path.rsplit('/').next().unwrap_or("");
     let ext = name
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
         .unwrap_or_default();
-    if (3..=5).contains(&ext.len()) && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if matches!(ext.as_str(), "mp4" | "m4v" | "mkv" | "mov" | "webm" | "flv" | "ts" | "avi" | "wmv" | "rmvb") {
         ext
     } else {
         "mp4".to_string()
     }
+}
+
+fn url_is_hls(url: &str) -> bool {
+    url.split('?')
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase()
+        .ends_with(".m3u8")
+}
+
+fn cache_limit_mb(app: &AppHandle) -> i64 {
+    app.try_state::<StateStore>()
+        .map(|s| s.snapshot().settings.cache_limit_mb)
+        .unwrap_or(1024)
+        .clamp(64, 8192) as i64
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct PartMeta {
+    etag: String,
+    last_modified: String,
+    url: String,
+}
+
+fn meta_path(dir: &PathBuf, key: &str) -> PathBuf {
+    dir.join(format!("{key}.part.json"))
+}
+
+fn load_meta(dir: &PathBuf, key: &str) -> Option<PartMeta> {
+    serde_json::from_str(&fs::read_to_string(meta_path(dir, key)).ok()?).ok()
+}
+
+fn save_meta(dir: &PathBuf, key: &str, meta: &PartMeta) {
+    if let Ok(text) = serde_json::to_string(meta) {
+        let _ = fs::write(meta_path(dir, key), text);
+    }
+}
+
+fn clear_meta(dir: &PathBuf, key: &str) {
+    let _ = fs::remove_file(meta_path(dir, key));
+}
+
+/// 存储守卫：按 `cacheLimitMb` 淘汰下载目录里最旧的已完成文件（对齐上游
+/// `download_storage_guard.dart`），不碰当前任务的 `.part` 和其他任务文件。
+fn enforce_storage_guard(app: &AppHandle, dir: &PathBuf, key: &str, needed: u64) -> Result<(), String> {
+    let limit = (cache_limit_mb(app) as u64) * 1024 * 1024;
+    let own_part = format!("{key}.part");
+    let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total = 0u64;
+    if let Ok(read) = fs::read_dir(dir) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == own_part || name.ends_with(".hls.json") || name.ends_with(".part.json") {
+                continue;
+            }
+            if let Ok(meta) = entry.metadata() {
+                if meta.is_file() {
+                    let size = meta.len();
+                    total = total.saturating_add(size);
+                    entries.push((entry.path(), size, meta.modified().unwrap_or(std::time::UNIX_EPOCH)));
+                }
+            }
+        }
+    }
+    if total.saturating_add(needed) <= limit {
+        return Ok(());
+    }
+    entries.sort_by_key(|(_, _, modified)| *modified);
+    for (path, size, _) in entries {
+        if total.saturating_add(needed) <= limit {
+            break;
+        }
+        if fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+    if total.saturating_add(needed) > limit {
+        return Err("downloads directory exceeded cache limit".to_string());
+    }
+    Ok(())
 }
 
 /// 设控制标志。返回是否存在该任务。
@@ -129,6 +235,11 @@ pub fn control(id: &str, flag: u8) -> bool {
     }
 }
 
+/// 清理任务标志（HLS 后台任务结束或失败时调用）。
+pub fn finish(id: &str) {
+    tasks().lock().unwrap().remove(id);
+}
+
 /// 启动或续传一个下载任务。id 由前端生成，需稳定（同一任务复用同一 id 才能续传）。
 pub async fn start(
     app: AppHandle,
@@ -137,19 +248,6 @@ pub async fn start(
     title: String,
     headers: HashMap<String, String>,
 ) -> Result<(), String> {
-    // 直播 / HLS 清单不支持离线下载（对齐上游 DownloadFailureCode.unsupportedLive）。
-    // 清单是文本索引而非媒体本身，直接下载只会得到一个几 KB 的坏文件。
-    if url
-        .split('?')
-        .next()
-        .unwrap_or(&url)
-        .to_ascii_lowercase()
-        .ends_with(".m3u8")
-    {
-        report(&app, &id, &title, "failed", "unsupportedLive", 0, 0, "");
-        return Err("直播 / HLS 流不支持离线下载".to_string());
-    }
-
     // 同一 id 已有任务在跑：先按取消处理，避免两个任务写同一个 .part。
     control(&id, 2);
     tokio::time::sleep(Duration::from_millis(60)).await;
@@ -159,159 +257,193 @@ pub async fn start(
 
     let dir = downloads_dir(&app)?;
     let key = safe_name(&id);
-    let part = dir.join(format!("{}.part", key));
-    let final_path = dir.join(format!("{}.{}", key, ext_from_url(&url)));
+
+    // HLS 点播清单：在后台 tokio 任务里跑分片下载，命令立即返回，进度由事件驱动。
+    if url_is_hls(&url) {
+        let app_bg = app.clone();
+        let (id_bg, title_bg, headers_bg, flag_bg) = (id.clone(), title.clone(), headers.clone(), flag.clone());
+        tokio::spawn(async move {
+            if let Err(e) = hls_download::download_hls(
+                app_bg, id_bg, url, title_bg, headers_bg, flag_bg, dir, key,
+            ).await {
+                let _ = e; // 失败原因已通过 download-progress 事件上报
+            }
+        });
+        return Ok(());
+    }
+
+    let part = dir.join(format!("{key}.part"));
+    let final_path = dir.join(format!("{key}.{}", ext_from_url(&url)));
     let part_str = part.to_string_lossy().into_owned();
     let final_str = final_path.to_string_lossy().into_owned();
 
-    // 断点续传：已有 .part 就带 Range 从断点继续。
-    let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
-    let mut req = client().get(&url);
-    for (k, v) in &headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
+    // 断点续传：已有 .part 就带 Range 从断点继续；服务端验证器变了则安全重下。
+    let mut existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     if existing > 0 {
-        req = req.header("Range", format!("bytes={}-", existing));
-    }
-
-    let resp = match req.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            report(
-                &app, &id, &title, "failed", "network", existing, 0, &part_str,
-            );
-            tasks().lock().unwrap().remove(&id);
-            return Err(e.to_string());
+        if let Some(meta) = load_meta(&dir, &key) {
+            if meta.url != url {
+                existing = 0;
+                let _ = fs::remove_file(&part);
+                clear_meta(&dir, &key);
+            }
+        } else {
+            // 旧版无 meta 的 .part 无法证明同源，安全重下。
+            existing = 0;
+            let _ = fs::remove_file(&part);
         }
-    };
-    let status = resp.status();
-    if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
-        let code = status.as_u16().to_string();
-        report(&app, &id, &title, "failed", "http", existing, 0, &part_str);
-        tasks().lock().unwrap().remove(&id);
-        return Err(format!("HTTP {}", code));
     }
 
-    let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
-    let content_len = resp.content_length().unwrap_or(0);
-    let total = if is_partial {
-        existing + content_len
-    } else {
-        content_len
-    };
-    let received_start = if is_partial { existing } else { 0 };
-
-    let mut file = if is_partial && existing > 0 {
-        OpenOptions::new().append(true).open(&part)
-    } else {
-        File::create(&part)
-    }
-    .map_err(|e| {
-        report(&app, &id, &title, "failed", "diskFull", 0, 0, &part_str);
-        tasks().lock().unwrap().remove(&id);
-        e.to_string()
-    })?;
-
-    report(
-        &app,
-        &id,
-        &title,
-        "downloading",
-        "",
-        received_start,
-        total,
-        &part_str,
-    );
-
-    let mut received = received_start;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let ctrl = flag.load(Ordering::Relaxed);
-        if ctrl != 0 {
-            drop(file);
-            let (st, code) = if ctrl == 2 {
-                ("cancelled", "cancelled")
-            } else {
-                ("paused", "paused")
-            };
-            report(&app, &id, &title, st, code, received, total, &part_str);
-            tasks().lock().unwrap().remove(&id);
+    let mut last_err = String::new();
+    for attempt in 0..=3u32 {
+        if flag.load(Ordering::Relaxed) != 0 {
+            finish(&id);
             return Ok(());
         }
-        match chunk {
-            Ok(bytes) => {
-                if let Err(e) = file.write_all(&bytes) {
-                    drop(file);
-                    report(
-                        &app, &id, &title, "failed", "diskFull", received, total, &part_str,
-                    );
-                    tasks().lock().unwrap().remove(&id);
-                    return Err(e.to_string());
-                }
-                received += bytes.len() as u64;
-                report(
-                    &app,
-                    &id,
-                    &title,
-                    "downloading",
-                    "",
-                    received,
-                    total,
-                    &part_str,
-                );
-            }
+        let mut req = client().get(&url);
+        for (k, v) in &headers {
+            req = req.header(k.as_str(), v.as_str());
+        }
+        if existing > 0 {
+            req = req.header("Range", format!("bytes={existing}-"));
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
             Err(e) => {
-                drop(file);
-                report(
-                    &app, &id, &title, "failed", "network", received, total, &part_str,
-                );
-                tasks().lock().unwrap().remove(&id);
-                return Err(e.to_string());
+                last_err = e.to_string();
+                if attempt < 3 {
+                    tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                    existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                    continue;
+                }
+                report(&app, &id, &title, "failed", "network", existing, 0, &part_str);
+                finish(&id);
+                return Err(last_err);
+            }
+        };
+        let status = resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+            let code = status.as_u16().to_string();
+            report(&app, &id, &title, "failed", "http", existing, 0, &part_str);
+            finish(&id);
+            return Err(format!("HTTP {code}"));
+        }
+        let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        let last_modified = resp.headers().get("last-modified").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        if is_partial && existing > 0 {
+            if let Some(meta) = load_meta(&dir, &key) {
+                let server_changed = (!meta.etag.is_empty() && !etag.is_empty() && meta.etag != etag)
+                    || (!meta.last_modified.is_empty() && !last_modified.is_empty() && meta.last_modified != last_modified);
+                if server_changed {
+                    // 服务端文件已更新，不能把旧分片与新分片拼接。
+                    existing = 0;
+                    let _ = fs::remove_file(&part);
+                    clear_meta(&dir, &key);
+                    continue;
+                }
             }
         }
-    }
-    drop(file);
+        let content_len = resp.content_length().unwrap_or(0);
+        let total = if is_partial { existing + content_len } else { content_len };
+        let received_start = if is_partial { existing } else { 0 };
+        if let Err(e) = enforce_storage_guard(&app, &dir, &key, total.saturating_sub(received_start)) {
+            report(&app, &id, &title, "failed", "diskFull", received_start, total, &part_str);
+            finish(&id);
+            return Err(e);
+        }
+        if !is_partial && existing > 0 {
+            let _ = fs::remove_file(&part);
+            existing = 0;
+        }
+        let mut file = match if is_partial && existing > 0 {
+            OpenOptions::new().append(true).open(&part)
+        } else {
+            File::create(&part)
+        } {
+            Ok(f) => f,
+            Err(e) => {
+                report(&app, &id, &title, "failed", "diskFull", 0, 0, &part_str);
+                finish(&id);
+                return Err(e.to_string());
+            }
+        };
+        let meta = PartMeta { etag: etag.clone(), last_modified: last_modified.clone(), url: url.clone() };
+        save_meta(&dir, &key, &meta);
 
-    // 完成：.part -> 最终文件。目标已存在先删，避免 rename 在 Windows 上失败。
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
+        report(&app, &id, &title, "downloading", "", received_start, total, &part_str);
+        let mut received = received_start;
+        let mut stream = resp.bytes_stream();
+        let mut network_error: Option<String> = None;
+        while let Some(chunk) = stream.next().await {
+            let ctrl = flag.load(Ordering::Relaxed);
+            if ctrl != 0 {
+                drop(file);
+                let (st, code) = if ctrl == 2 { ("cancelled", "cancelled") } else { ("paused", "paused") };
+                report(&app, &id, &title, st, code, received, total, &part_str);
+                finish(&id);
+                return Ok(());
+            }
+            match chunk {
+                Ok(bytes) => {
+                    if let Err(e) = file.write_all(&bytes) {
+                        drop(file);
+                        report(&app, &id, &title, "failed", "diskFull", received, total, &part_str);
+                        finish(&id);
+                        return Err(e.to_string());
+                    }
+                    received += bytes.len() as u64;
+                    report(&app, &id, &title, "downloading", "", received, total, &part_str);
+                }
+                Err(e) => {
+                    network_error = Some(e.to_string());
+                    break;
+                }
+            }
+        }
+        let _ = file.flush();
+        drop(file);
+        if let Some(err) = network_error {
+            last_err = err;
+            if attempt < 3 {
+                tokio::time::sleep(Duration::from_millis(400 * (attempt as u64 + 1))).await;
+                existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+                continue;
+            }
+            report(&app, &id, &title, "failed", "network", received, total, &part_str);
+            finish(&id);
+            return Err(last_err);
+        }
+
+        // 完成：.part -> 最终文件。目标已存在先删，避免 rename 在 Windows 上失败。
+        if final_path.exists() {
+            let _ = fs::remove_file(&final_path);
+        }
+        if let Err(e) = fs::rename(&part, &final_path) {
+            report(&app, &id, &title, "failed", "other", received, total, &part_str);
+            finish(&id);
+            return Err(e.to_string());
+        }
+        clear_meta(&dir, &key);
+        report(&app, &id, &title, "completed", "", received, total, &final_str);
+        finish(&id);
+        return Ok(());
     }
-    if let Err(e) = fs::rename(&part, &final_path) {
-        report(
-            &app, &id, &title, "failed", "other", received, total, &part_str,
-        );
-        tasks().lock().unwrap().remove(&id);
-        return Err(e.to_string());
-    }
-    report(
-        &app,
-        &id,
-        &title,
-        "completed",
-        "",
-        received,
-        total,
-        &final_str,
-    );
-    tasks().lock().unwrap().remove(&id);
-    Ok(())
+    finish(&id);
+    Err(last_err)
 }
 
-/// 删除某任务的 .part 与已完成文件，仅限受控下载目录内。
+/// 删除某任务的 .part、HLS 续传状态与已完成文件，仅限受控下载目录内。
 pub fn remove(app: &AppHandle, id: String) -> Result<(), String> {
-    // 先请求取消，避免写文件中删不掉。
     control(&id, 2);
     let dir = downloads_dir(app)?;
     let key = safe_name(&id);
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name == format!("{}.part", key) || name.starts_with(&format!("{}.", key)) {
-                let _ = fs::remove_file(entry.path());
-            }
+    for suffix in ["", ".part", ".part.json", ".hls.json", ".ts", ".mp4", ".m4v", ".mkv", ".mov", ".webm", ".flv", ".avi", ".wmv", ".rmvb"] {
+        let p = dir.join(format!("{key}{suffix}"));
+        if p.is_file() {
+            let _ = fs::remove_file(p);
         }
     }
-    tasks().lock().unwrap().remove(&id);
+    finish(&id);
     Ok(())
 }
 
@@ -328,4 +460,28 @@ pub fn local_ip() -> String {
         }
     }
     "127.0.0.1".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_name_strips_unsafe_chars() {
+        assert_eq!(safe_name("dl-abc_1.2"), "dl-abc_1.2");
+        assert_eq!(safe_name("中文/../evil"), "___.._evil");
+    }
+
+    #[test]
+    fn ext_from_url_recognizes_media_types() {
+        assert_eq!(ext_from_url("https://a.com/video.mkv?token=1"), "mkv");
+        assert_eq!(ext_from_url("https://a.com/stream?id=1"), "mp4");
+        assert_eq!(ext_from_url("https://a.com/seg.ts?x=1"), "ts");
+    }
+
+    #[test]
+    fn hls_detection_ignores_query() {
+        assert!(url_is_hls("https://a.com/index.m3u8?token=xyz"));
+        assert!(!url_is_hls("https://a.com/video.mp4?next=.m3u8"));
+    }
 }

@@ -237,6 +237,8 @@ export interface AppSettings {
   tmdbApiKey?: string;
   /** TMDB v4 Read Access Token（对齐上游 PlayerSettings.tmdbReadToken，优先于 v3 Key）。 */
   tmdbReadToken?: string;
+  /** 播放器音量 0–100（对齐上游 PlayerSettings.volume，起播时恢复）。 */
+  volume?: number;
 }
 
 /** 一条「接口 → UA」规则（对齐上游 LiveUaRule）。 */
@@ -561,6 +563,7 @@ export const defaultSettings: AppSettings = {
   dohEnabled: false,
   tmdbApiKey: '',
   tmdbReadToken: '',
+  volume: 100,
 };
 
 const fallback: AppState = {
@@ -1013,6 +1016,26 @@ export async function searchVods(keyword: string): Promise<Vod[]> {
 
 export async function importLive(text: string): Promise<number> {
   return invoke<number>('import_live', { text });
+}
+
+/** 导入本地 TXT / M3U 直播源文本；append=true 时并入现有频道并去重。 */
+export async function importLiveText(text: string, append = true): Promise<number> {
+  return invoke<number>('import_live_text', { text, append });
+}
+
+/** 应用内下载 MSI 更新包到下载目录。 */
+export async function downloadUpdate(url: string, fileName: string): Promise<string> {
+  return invoke<string>('download_update', { url, fileName });
+}
+
+/** 启动 MSI 安装流程。 */
+export async function installUpdate(path: string): Promise<void> {
+  return invoke<void>('install_update', { path });
+}
+
+/** 按时间偏移重写本地 SRT / VTT / ASS 字幕并导出。 */
+export async function subtitleExportShifted(content: string, fileName: string, shiftSeconds: number): Promise<string> {
+  return invoke<string>('subtitle_export_shifted', { content, fileName, shiftSeconds });
 }
 
 /** 抓取远程直播订阅（.m3u/.txt 聚合列表）并解析成频道，对齐上游 live_service.fetch。 */
@@ -2245,6 +2268,10 @@ export interface DownloadRecord {
   path?: string;
   /** 下载所需请求头（暂停后续传要用）。 */
   headers?: Record<string, string>;
+  /** 最近阶段提示（HLS 分片进度 / 校验阶段，对齐上游 stage）。 */
+  stage?: string;
+  /** 完成后的 SHA256 校验值。 */
+  sha256?: string;
   createdAt?: number;
 }
 export interface SyncSettings {
@@ -2339,6 +2366,8 @@ export interface DownloadProgressEvent {
   failureCode: string;  // network | http | diskFull | other
   path: string;
   title: string;
+  stage?: string;
+  sha256?: string;
 }
 /** 开始或断点续传一个下载任务（同一 id 复用 .part）。 */
 export async function downloadStart(id: string, url: string, title: string, headers?: Record<string, string>): Promise<void> {

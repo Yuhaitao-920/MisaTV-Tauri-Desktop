@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.94';
+export const APP_VERSION = 'v2.95';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -317,6 +317,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="sub-action" data-action="import-pkg">${icons.folder} 本地包</button>
           <button class="sub-action" data-action="import-zip">${icons.archive} 本地包 ZIP</button>
           <button class="sub-action" data-action="sub-history">${icons.history} 订阅历史（${handlers.historyCount ?? (subs.length || 1)}）</button>
+          <button class="sub-action" data-action="import-live-file">${icons.live} 导入本地直播源</button>
           <button class="sub-action" data-action="merge-export"${subs.length < 2 ? ' disabled title="至少需要 2 个订阅"' : ''}>${icons.merge} 合并导出</button>
         </div>
         ${subBody}
@@ -463,6 +464,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${navRow('feature:danmaku-style', '弹幕样式', `字号 ${s.danmakuFontSize ?? 24} · ${s.danmakuArea ?? 100}% 屏 · 透明度 ${Math.round((s.danmakuOpacity ?? 0.85) * 100)}% · 速度 ${s.danmakuSpeed ?? 110} · 偏移 ${(s.danmakuOffset ?? 0).toFixed(1)}s`)}
         ${navRow('feature:danmaku-api', '弹幕接口', `已启用 ${s.danmakuApiCount ?? 1} 个；匹配失败时会自动扩大搜索`)}
         ${navRow('feature:danmaku-block', '弹幕屏蔽词', (s.danmakuBlockWords?.length ?? 0) ? `已设置 ${s.danmakuBlockWords!.length} 条` : '未设置；支持 /正则/ 与关键词')}
+        ${actionRow('subtitle-shift-export', '导出偏移字幕', '按当前作品字幕时间偏移重写 SRT / VTT / ASS 时间轴')}
       `, false, s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关')}
       ${section('运行时组件', 'settings', 'MPV / 字体可选 · Python / JVM / 加固壳已内置', `
         ${runtimeRow('Yaozhi MPV 扩展', s.mpvExtInstalled ? 'installed' : 'download', s.mpvExtInstalled ? '已安装 Yaozhi 整合包（支持蓝光盘 / HEVC / HDR），可点击「更新」重装最新版' : '内置播放器已支持 HLS / MP4 / MKV；需要蓝光盘、HEVC 或 HDR 时可下载整合包（约 330 MB）', 'download-mpv-ext')}
@@ -483,6 +485,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       ${section('数据', 'download', '', `
         ${actionRow('feature:annual-report', '年度观看报告', '实际播放时长、观看天数与作品分布（按成员隔离）')}
         ${actionRow('feature:line-stats', '近期线路质量', '本次运行内最近线路样本；按成员隔离，仅当前窗口')}
+        ${actionRow('play-perf', '播放性能统计', 'create / loadFile / 首帧耗时（本次运行样本）')}
+        ${actionRow('member-backup-export', '当前成员备份导出', '只导出当前成员的历史、收藏与追剧状态')}
+        ${actionRow('member-backup-import', '当前成员备份导入', '按成员合并，保留其他成员数据')}
         ${actionRow('backup-export', '备份导出')}
         ${actionRow('backup-import', '备份导入')}
         ${actionRow('log-view', '运行日志查看', '最近日志')}

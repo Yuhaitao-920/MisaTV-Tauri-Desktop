@@ -38,6 +38,22 @@ export function setSyncplayActive(active: boolean) { syncplayActive = active; }
 /** 播放器诊断日志：写进 Rust 运行日志（console 不落盘）。节流由调用点控制。 */
 const pdiag = (msg: string) => { void logFrontend(`[Player] ${msg}`); };
 
+/** 播放性能统计（对齐上游 `services/diagnostics/play_performance.dart`）。 */
+export interface PlaybackPerformance {
+  url: string;
+  at: number;
+  createMs: number;
+  loadFileMs: number;
+  firstFrameMs: number;
+  success: boolean;
+}
+
+/** 最近播放性能样本（仅本次会话，最多 30 条，供诊断面板查看）。 */
+const perfSamples: PlaybackPerformance[] = [];
+export function recentPlaybackPerformance(): PlaybackPerformance[] {
+  return [...perfSamples];
+}
+
 /** 轨道展示名：复用上游 track_language.dart 把 chi/eng/jpn 等转成中文。 */
 const trackLabel = (t: TrackInfo, fallback: string): string => {
   const title = (t.title || '').trim();
@@ -114,6 +130,12 @@ export interface PlayerContext {
   onScreenshot?: (path: string) => void;
   /** 离线下载当前视频（对齐上游 video_download_manager：断点续传 + 进度）。 */
   onDownload?: (url: string, title: string, headers: Record<string, string>) => void;
+  /** 起播音量 0–100（对齐上游 PlayerSettings.volume）。 */
+  initialVolume?: number;
+  /** 音量变化回调（落盘到设置，下次启动恢复）。 */
+  onVolumeChange?: (volume: number) => void;
+  /** 播放性能统计回传（对齐上游 play_performance.dart）。 */
+  onPerformance?: (metrics: PlaybackPerformance) => void;
   /** 片头片尾跳过记录全集（对齐上游 skip_segments.dart），key = `resource|episode`。 */
   skipSegments?: Record<string, SkipSegment>;
   /** 本作品资源 key（源 key|影片 id），用于解析资源级跳过设置。 */
@@ -1941,14 +1963,21 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }
     }, 350); // 对齐移动端长按判定窗口
   };
-  let volume = 100;
-  let lastVolume = 100; // 静音前的音量，M 键/静音按钮取消静音时恢复（对齐上游 _lastVolume）
+  const initialVolume = Math.min(100, Math.max(0, Math.round(ctx.initialVolume ?? 100)));
+  let volume = initialVolume;
+  let lastVolume = initialVolume > 0 ? initialVolume : 100; // 静音前的音量，M 键/静音按钮取消静音时恢复（对齐上游 _lastVolume）
+  let persistVolumeTimer = 0;
   const volumeIcon = () => (volume <= 0 ? icons.volumeOff : volume < 50 ? icons.volumeDown : icons.volume);
   const volumeToggleBtn = root.querySelector<HTMLButtonElement>('#btn-volume-toggle');
   const setVolume = (v: number, flash = true) => {
     volume = Math.min(100, Math.max(0, Math.round(v)));
     if (volume > 0) lastVolume = volume;
     mpv.setVolume(volume).catch(() => {});
+    // 防抖落盘：拖动音量条时每帧不写 state.json，停手 400ms 后写一次。
+    if (ctx.onVolumeChange) {
+      window.clearTimeout(persistVolumeTimer);
+      persistVolumeTimer = window.setTimeout(() => ctx.onVolumeChange?.(volume), 400);
+    }
     // 音量条是竖直的（CSS height），填充必须改 height；旧代码改 width 导致拖动无视觉反馈。
     volumeFill.style.height = `${volume}%`;
     volumeText.textContent = `${volume}%`;
@@ -2075,6 +2104,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     try {
       const st = await mpv.getState();
       duration = st.duration || 0;
+      // 首帧/元数据就绪：记录起播到首帧耗时（对齐上游 play_performance.dart）。
+      if (!perfFirstFrameMs && perfCreateMs > 0 && (duration > 0 || !!st.path)) onPerfEvent();
       // 播放/暂停图标无条件以 mpv 真实状态为准（对齐上游：controller.value.isPlaying 驱动 UI）。
       // 旧代码 `if (playing) { ... }` 门控会让本地态一旦为 false 就再也不同步——
       // 视频实际在播但图标卡在「▶」，正是用户截图的现象。必须在直播 return 之前同步。
@@ -2405,21 +2436,33 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let dmHinted = false;
   try {
     const raw = localStorage.getItem('misatv.danmakuUrls') ?? '';
-    const urls = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean)
-      .slice(0, Math.max(1, s.danmakuApiCount ?? 1));
-    // 不阻塞起播：弹幕接口慢/不可达时播放器照常初始化，拉到后再按时间轴滚动。
-    void Promise.all(urls.map(async (u) => {
+    const allUrls = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
+    const limit = Math.max(1, s.danmakuApiCount ?? 1);
+    const urls = allUrls.slice(0, limit);
+    const fallbackUrls = allUrls.slice(limit);
+    const fetchOne = async (u: string) => {
       try {
-        remoteDanmaku.push(...parseDanmakuResponse(await fetchText(u)));
+        return parseDanmakuResponse(await fetchText(u));
       } catch (e) {
         pdiag(`弹幕接口拉取失败 ${u.slice(0, 80)}: ${String(e)}`);
+        return [];
       }
-    })).then(() => {
+    };
+    // 不阻塞起播：弹幕接口慢/不可达时播放器照常初始化，拉到后再按时间轴滚动。
+    // 对齐上游 danmaku_service.dart：优先使用已启用接口，未命中时自动扩大到其余接口。
+    void (async () => {
+      const first = await Promise.all(urls.map(fetchOne));
+      for (const items of first) remoteDanmaku.push(...items);
+      if (!remoteDanmaku.length && fallbackUrls.length) {
+        pdiag(`已启用接口未命中弹幕，扩大搜索 ${fallbackUrls.length} 个接口`);
+        const more = await Promise.all(fallbackUrls.map(fetchOne));
+        for (const items of more) remoteDanmaku.push(...items);
+      }
       if (remoteDanmaku.length && remoteDanmaku[0].timed) {
         remoteDanmaku.sort((a, b) => a.time - b.time);
         dmIndex = 0;
       }
-    }).catch(() => {});
+    })().catch(() => {});
   } catch (e) {
     pdiag(`弹幕配置读取失败: ${String(e)}`);
   }
@@ -2449,6 +2492,36 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   }, 250);
 
   // 初始化 mpv
+  const perfStart = Date.now();
+  let perfCreateMs = 0;
+  let perfLoadMs = 0;
+  let perfFirstFrameMs = 0;
+  const finishPerf = (success: boolean) => {
+    const metrics: PlaybackPerformance = {
+      url: String(ctx.url || '').slice(0, 180),
+      at: perfStart,
+      createMs: perfCreateMs,
+      loadFileMs: perfLoadMs,
+      firstFrameMs: perfFirstFrameMs,
+      success,
+    };
+    perfSamples.unshift(metrics);
+    if (perfSamples.length > 30) perfSamples.length = 30;
+    ctx.onPerformance?.(metrics);
+    pdiag(`性能统计 create=${perfCreateMs}ms loadFile=${perfLoadMs}ms firstFrame=${perfFirstFrameMs}ms ok=${success}`);
+  };
+  let perfReported = false;
+  const reportFirstFrameOnce = () => {
+    if (perfReported || !perfFirstFrameMs) return;
+    perfReported = true;
+    finishPerf(true);
+  };
+  const onPerfEvent = () => {
+    if (!perfFirstFrameMs && perfCreateMs > 0) {
+      perfFirstFrameMs = Date.now() - perfStart;
+      reportFirstFrameOnce();
+    }
+  };
   try {
     pdiag(`create 开始 url=${String(ctx.url).slice(0, 90)}`);
     // create 超时保护：create 卡在 mpv.exe 下载/命名管道连接时不会发 IPC 命令，
@@ -2463,6 +2536,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         window.setTimeout(() => { pdiag('create 超时 20s'); resolve(false); }, 20000);
       }),
     ]);
+    perfCreateMs = Date.now() - perfStart;
     createDone = createOk;
     pdiag(`create 结束 ok=${createOk}`);
     if (!createOk) {
@@ -2505,11 +2579,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       lastProgressAt = watchdogStart;
       const resumeAt = Math.max(0, ctx.resumeAt ?? 0);
       pdiag(`loadFile 开始 resumeAt=${resumeAt.toFixed(2)}s`);
+      const loadStart = Date.now();
       await mpv.loadFile(ctx.url, ctx.headers, resumeAt).then(() => {
+        perfLoadMs = Date.now() - loadStart;
         pdiag('loadFile 返回成功');
         loadPending = false;
         syncLoading();
       }).catch((e) => {
+        perfLoadMs = Date.now() - loadStart;
         pdiag(`loadFile 抛错 ${String(e)}`);
         console.warn('[Player] loadFile 失败，交给看门狗换源重取', e);
       });
@@ -2528,8 +2605,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 该属性在部分 libmpv 构建上对 "no" 会报 ErrorPropertyFormat 并触发 VideoReconfig。
     // 仅在用户从设置面板明确选择非默认比例时才调用（见 openPlaybackSettings）。
     await mpv.setRate(rate).catch(() => {});
-    setVolume(100, false); // 同步音量条填充与图标，不弹 HUD
-    await mpv.setVolume(100).catch(() => {});
+    setVolume(initialVolume, false); // 同步音量条填充与图标，不弹 HUD，并恢复上次音量
+    await mpv.setVolume(initialVolume).catch(() => {});
 
     // 音量标准化（对齐上游 audio_loudness_capability）：libmpv 支持 FFmpeg
     // loudnorm 滤镜，开启时挂上、关闭时移除。滤镜失败不影响播放，静默忽略。
@@ -2607,6 +2684,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (viewingActiveMs > 0) ctx.onViewingEvent?.(viewingActiveMs);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('keydown', onKeyDown);
+    window.clearTimeout(persistVolumeTimer);
+    if (!perfReported && perfCreateMs > 0) {
+      perfReported = true;
+      finishPerf(false);
+    }
     sleepState = { ...SLEEP_TIMER_OFF };
     syncSleepUi();
     sleepHeld = false;

@@ -17,6 +17,10 @@ import {
   importBackup,
   validateBackup,
   importLive,
+  importLiveText,
+  downloadUpdate,
+  installUpdate,
+  subtitleExportShifted,
   importSubscription,
   mpv,
   normalizeSpiderPlay,
@@ -95,6 +99,8 @@ import {
   holdRateLabel,
   normalizeHoldRate,
   type AppSettings,
+  type AppState,
+  type DownloadProgressEvent,
   type ProxyConfig,
   proxyStatus,
   mpvExtensionInstall,
@@ -124,6 +130,7 @@ import { parseTmdbCredential, resolveTmdbCredential, tmdbCredentialLabel as tmdb
 import { localMediaFilePath, localMediaFileUri } from './trusted-local-media';
 import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
 import { lineStats } from './line-stats';
+import { recentPlaybackPerformance } from './pages/player';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
@@ -805,6 +812,7 @@ function openAuditDialog() {
       <h2>站点体检 · 源审计</h2>
       <p>逐站探测首页，按上游口径标出有内容 / 有分类 / 需补 ext / 不可用。错误信息已脱敏。</p>
       <div id="audit-summary" class="feat-note">共 ${lastSourceHealth.length} 个站点</div>
+      <label class="set-toggle-row" style="margin:0 0 10px"><input type="checkbox" id="audit-only-bad"> 只看异常</label>
       <div class="site-manager__list" id="audit-list">${healthRows(lastSourceHealth)}</div>
       <div class="dialog__actions">
         <button class="btn-ghost" data-close>关闭</button>
@@ -813,6 +821,12 @@ function openAuditDialog() {
       </div>
     </div>`;
   document.body.appendChild(el);
+  const onlyBad = el.querySelector<HTMLInputElement>('#audit-only-bad')!;
+  const paint = () => {
+    const list = el.querySelector<HTMLElement>('#audit-list')!;
+    list.innerHTML = healthRows(onlyBad.checked ? lastSourceHealth.filter((h) => !h.ok) : lastSourceHealth);
+  };
+  onlyBad.addEventListener('change', paint);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
   el.querySelector('[data-export]')?.addEventListener('click', () => exportAuditReport());
   el.querySelector('[data-run]')?.addEventListener('click', async (e) => {
@@ -826,7 +840,7 @@ function openAuditDialog() {
       const ok = lastSourceHealth.filter((h) => h.ok).length;
       const summary = el.querySelector<HTMLElement>('#audit-summary')!;
       summary.textContent = `${lastSourceHealth.length} 个站点 · ${ok} 个可用 · ${lastSourceHealth.length - ok} 个异常`;
-      list.innerHTML = healthRows(lastSourceHealth);
+      paint();
       showToast(`体检完成：${ok}/${lastSourceHealth.length} 个站点可用`);
     } catch (err) {
       list.innerHTML = `<div class="empty">体检失败：${escapeHtml(String(err))}</div>`;
@@ -1173,6 +1187,7 @@ function renderAboutDialog(version = APP_VERSION) {
       <div class="dialog__actions">
         <button class="btn-ghost" data-open-releases hidden id="update-releases">前往发布页</button>
         <button class="btn-ghost" data-open-download hidden id="update-download">下载安装包</button>
+        <button class="btn-primary" data-install-download hidden id="update-install">下载并安装</button>
         <button class="btn-primary" data-close>关闭</button>
       </div>
     </div>`;
@@ -1184,10 +1199,28 @@ function renderAboutDialog(version = APP_VERSION) {
   const notes = el.querySelector<HTMLElement>('#update-notes')!;
   const btnReleases = el.querySelector<HTMLElement>('#update-releases')!;
   const btnDownload = el.querySelector<HTMLElement>('#update-download')!;
+  const btnInstall = el.querySelector<HTMLElement>('#update-install')!;
   let htmlUrl = '';
   let downloadUrl = '';
   btnReleases.addEventListener('click', () => { if (htmlUrl) void openExternal(htmlUrl).catch(() => showToast('无法打开浏览器')); });
   btnDownload.addEventListener('click', () => { if (downloadUrl) void openExternal(downloadUrl).catch(() => showToast('无法打开浏览器')); });
+  // 应用内下载并安装 MSI（对齐上游 update_download.dart）。
+  btnInstall.addEventListener('click', () => {
+    if (!downloadUrl) return;
+    btnInstall.setAttribute('disabled', 'true');
+    btnInstall.textContent = '下载中…';
+    status.textContent = '正在下载更新包，请稍候…';
+    const fileName = `MisaTV-update-${Date.now().toString(36)}.msi`;
+    void downloadUpdate(downloadUrl, fileName).then(async (path) => {
+      status.textContent = `下载完成：${path}，正在启动安装…`;
+      await installUpdate(path);
+      showToast('已启动安装程序');
+    }).catch((e) => {
+      status.textContent = `下载或安装失败：${String(e)}`;
+      btnInstall.removeAttribute('disabled');
+      btnInstall.textContent = '下载并安装';
+    });
+  });
 
   void checkUpdate(version).then(({ release, hasUpdate }) => {
     if (!release) {
@@ -1203,7 +1236,7 @@ function renderAboutDialog(version = APP_VERSION) {
         notes.hidden = false;
       }
       btnReleases.hidden = false;
-      if (downloadUrl) btnDownload.hidden = false;
+      if (downloadUrl) { btnDownload.hidden = false; btnInstall.hidden = false; }
     } else {
       status.textContent = '已是最新版本。';
     }
@@ -1637,7 +1670,7 @@ function autoHeroFontForFocus(): string | null {
 const SUB_HISTORY_KEY = 'misatv.subHistory';
 const KAZUMI_KEY = 'misatv.kazumiRules';
 
-interface SubHistoryItem { at: string; url: string; count: number }
+interface SubHistoryItem { at: string; url: string; count: number; snapshot?: string }
 
 function readSubHistory(): SubHistoryItem[] {
   try {
@@ -1649,9 +1682,29 @@ function readSubHistory(): SubHistoryItem[] {
   }
 }
 
-function recordSubHistory(url: string, count: number): void {
-  const list = [{ at: new Date().toLocaleString('zh-CN', { hour12: false }), url, count }, ...readSubHistory()].slice(0, 30);
-  try { localStorage.setItem(SUB_HISTORY_KEY, JSON.stringify(list)); } catch { /* 隐私模式忽略 */ }
+/** 订阅导入前的配置快照（对齐上游 _showProfileHistory 的回滚能力）。 */
+function captureSubscriptionSnapshot(): string | undefined {
+  const s = store.state;
+  if (!s) return undefined;
+  try {
+    return JSON.stringify({
+      sites: s.sites,
+      siteConfigs: s.siteConfigs,
+      parses: s.parses,
+      flags: s.flags,
+      spiderUrl: s.spiderUrl,
+      liveChannels: s.liveChannels,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
+function recordSubHistory(url: string, count: number, snapshot?: string): void {
+  const list = [{ at: new Date().toLocaleString('zh-CN', { hour12: false }), url, count, snapshot }, ...readSubHistory()].slice(0, 30);
+  // 只保留最近 10 份快照，避免订阅很大时 localStorage 膨胀。
+  for (let i = 10; i < list.length; i++) delete list[i].snapshot;
+  try { localStorage.setItem(SUB_HISTORY_KEY, JSON.stringify(list)); } catch { /* 配额不足时退化为不存快照 */ }
 }
 
 function openSubHistoryDialog(): void {
@@ -1662,14 +1715,124 @@ function openSubHistoryDialog(): void {
   el.innerHTML = `
     <div class="dialog">
       <h2>订阅历史</h2>
-      <p>本机最近 ${list.length} 次订阅刷新记录（不上传）。</p>
+      <p>本机最近 ${list.length} 次订阅刷新记录（不上传）。有快照的记录可一键回滚到导入前的站点与直播源。</p>
       <div class="choice-list">
-        ${list.map((h) => `<div class="choice-item is-static"><b>${escapeHtml(h.at)}</b><small>${escapeHtml(h.url)} · ${h.count} 条</small></div>`).join('')}
+        ${list.map((h, i) => `<div class="choice-item is-static"><b>${escapeHtml(h.at)}</b><small>${escapeHtml(h.url)} · ${h.count} 条</small>${h.snapshot ? `<button class="btn-ghost" data-restore="${i}" style="margin-left:auto">恢复此快照</button>` : ''}</div>`).join('')}
       </div>
       <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
     </div>`;
   document.body.appendChild(el);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelectorAll<HTMLButtonElement>('[data-restore]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = list[Number(btn.dataset.restore)];
+      if (!item?.snapshot) return;
+      try {
+        const snap = JSON.parse(item.snapshot) as Partial<AppState>;
+        void store.patch(snap).then(() => {
+          homeCategoryCache.clear();
+          showToast('已恢复到该次导入前的订阅配置');
+          el.remove();
+          void renderTab();
+        });
+      } catch {
+        showToast('快照解析失败');
+      }
+    });
+  });
+}
+
+/** 读取本地文本（UTF-8 优先，失败回退 GBK，对齐上游 LocalLiveService._decode）。 */
+async function readPickedText(file: File): Promise<string> {
+  const buf = await file.arrayBuffer();
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^\uFEFF/, '');
+  } catch {
+    try { return new TextDecoder('gbk').decode(buf).replace(/^\uFEFF/, ''); }
+    catch { return new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, ''); }
+  }
+}
+
+/** 播放性能统计弹窗（对齐上游 play_performance.dart）。 */
+function openPlayPerfDialog(): void {
+  const samples = recentPlaybackPerformance();
+  const rows = samples.length
+    ? samples.map((p) => `
+        <div class="setting-item">
+          <span class="setting-item__label">${new Date(p.at).toLocaleTimeString('zh-CN', { hour12: false })} ${p.success ? '✓' : '✕'}</span>
+          <span class="setting-item__value">create ${p.createMs}ms · loadFile ${p.loadFileMs}ms · 首帧 ${p.firstFrameMs || '—'}ms</span>
+        </div>`).join('')
+    : '<div class="set-mini-hint">本次运行还没有播放性能样本。打开一次视频后即可查看。</div>';
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog"><h2>播放性能统计</h2><p>本次运行内最近 ${samples.length} 次起播的阶段耗时（对齐上游 play_performance）。</p>${rows}<div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div></div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+}
+
+/** 当前成员备份导出（对齐上游 member_backup.dart，只含当前成员数据）。 */
+function exportMemberBackup(): void {
+  const s = store.state;
+  if (!s) return;
+  const member = s.activeViewerId || 'viewer-default';
+  const doc = {
+    format: 'misatv-member-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    memberId: member,
+    history: (s.history ?? []).filter((h) => (h.memberId || 'viewer-default') === member),
+    favorites: (s.favorites ?? []).filter((f) => (f.memberId || 'viewer-default') === member),
+    followWatched: s.followWatched ?? {},
+    followGroups: s.followGroups ?? {},
+    followReminders: s.followReminders ?? {},
+    followStatus: s.followStatus ?? {},
+    skipSegments: s.skipSegments ?? {},
+    bookmarks: s.bookmarks ?? [],
+  };
+  void exportReport('member-backup.json', JSON.stringify(doc, null, 2))
+    .then((path) => showToast(`当前成员备份已导出：${path}`))
+    .catch((e) => showToast(`导出失败：${String(e)}`));
+}
+
+/** 当前成员备份导入：合并历史/收藏/追剧标记，不覆盖其他成员。 */
+function importMemberBackup(): void {
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json,application/json';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const json = JSON.parse(await readPickedText(file)) as Record<string, unknown>;
+      if (json.format !== 'misatv-member-backup') { showToast('不是有效的成员备份文件'); return; }
+      const s = store.state;
+      if (!s) return;
+      const member = s.activeViewerId || 'viewer-default';
+      const history = (Array.isArray(json.history) ? json.history : []) as AppState['history'];
+      const favorites = (Array.isArray(json.favorites) ? json.favorites : []) as AppState['favorites'];
+      const bookmarks = (Array.isArray(json.bookmarks) ? json.bookmarks : []) as NonNullable<AppState['bookmarks']>;
+      const mergeById = <T extends { id: string }>(base: T[], incoming: T[]) => {
+        const map = new Map(base.map((x) => [x.id, x]));
+        for (const x of incoming) if (x?.id) map.set(x.id, x);
+        return [...map.values()];
+      };
+      const rec = (k: string) => (json[k] && typeof json[k] === 'object' ? json[k] : {});
+      await store.patch({
+        history: mergeById(s.history ?? [], history.map((h) => ({ ...h, memberId: member }))),
+        favorites: mergeById(s.favorites ?? [], favorites.map((f) => ({ ...f, memberId: member }))),
+        bookmarks: mergeById(s.bookmarks ?? [], bookmarks),
+        followWatched: { ...(s.followWatched ?? {}), ...(rec('followWatched') as Record<string, boolean>) },
+        followGroups: { ...(s.followGroups ?? {}), ...(rec('followGroups') as Record<string, string>) },
+        followReminders: { ...(s.followReminders ?? {}), ...(rec('followReminders') as Record<string, boolean>) },
+        followStatus: { ...(s.followStatus ?? {}), ...(rec('followStatus') as Record<string, string>) },
+        skipSegments: { ...(s.skipSegments ?? {}), ...(rec('skipSegments') as AppState['skipSegments']) },
+      });
+      showToast(`成员备份已导入：历史 ${history.length} · 收藏 ${favorites.length}`);
+      void renderTab();
+    } catch (e) {
+      showToast(`导入失败：${String(e)}`);
+    }
+  };
+  input.click();
 }
 
 function kazumiRules(): unknown[] {
@@ -3079,6 +3242,47 @@ function openFeatureFromSettings(feature: string) {
         async (text) => { const chans = await fetchLiveSubscription(text); return chans.length; },
         () => void renderTab());
       return;
+    case 'import-live-file': {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = '.m3u,.m3u8,.txt';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const text = await readPickedText(file);
+          const n = await importLiveText(text, true);
+          showToast(`已导入本地直播源：共 ${n} 个频道`);
+          void renderTab();
+        } catch (e) { showToast(`导入失败：${String(e)}`); }
+      };
+      input.click();
+      return;
+    }
+    case 'subtitle-shift-export': {
+      const input = document.createElement('input');
+      input.type = 'file'; input.accept = '.srt,.vtt,.ass,.ssa';
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file) return;
+        try {
+          const shift = Number(Object.values(store.state?.subtitleShifts ?? {})[0] ?? 0);
+          const content = await readPickedText(file);
+          const path = await subtitleExportShifted(content, file.name, Number.isFinite(shift) ? shift : 0);
+          showToast(`已导出偏移字幕（${shift >= 0 ? '+' : ''}${shift.toFixed(2)}s）：${path}`);
+        } catch (e) { showToast(`导出失败：${String(e)}`); }
+      };
+      input.click();
+      return;
+    }
+    case 'play-perf':
+      openPlayPerfDialog();
+      return;
+    case 'member-backup-export':
+      exportMemberBackup();
+      return;
+    case 'member-backup-import':
+      importMemberBackup();
+      return;
     case 'sub-history':
       openSubHistoryDialog();
       return;
@@ -3414,6 +3618,13 @@ async function renderTab() {
         void store.patch({ viewingEvents: [...(store.state?.viewingEvents ?? []), ev] });
       },
       onScreenshot: () => { /* mpv 已落盘到应用数据目录，截图路径可在日志查看 */ },
+      initialVolume: store.state?.settings?.volume ?? 100,
+      onVolumeChange: (v: number) => {
+        const cur = store.state?.settings ?? ({} as AppSettings);
+        if (Math.abs((cur.volume ?? 100) - v) < 0.5) return;
+        void store.patch({ settings: { ...cur, volume: v } });
+      },
+      onPerformance: () => { /* 性能样本已由 recentPlaybackPerformance() 汇总，设置页可查看 */ },
       onDownload: (url: string, title: string, headers: Record<string, string>) => {
         // 同一分集复用稳定 id 才能续传（对齐上游 download_identity）。
         // id 必须是纯 ASCII：Rust 侧会把非 ASCII 文件名压成 '_'，中文标题会互相冲突。
@@ -3895,10 +4106,11 @@ async function renderTab() {
         },
         // ==== 内容与订阅：订阅 / 站点 / 直播源 明细操作 ====
         onRefreshSubscription: (url) => {
+          const snapshot = captureSubscriptionSnapshot();
           settingsRefreshAt = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
           renderTextImportDialog('刷新订阅', '粘贴订阅 URL 或 JSON 重新导入站点与直播源。', '订阅 URL / JSON',
             importSubscription, (count) => {
-              recordSubHistory(url, count);
+              recordSubHistory(url, count, snapshot);
               homeCategoryCache.clear();
               void renderTab();
               showToast(`订阅已刷新：${count} 条`);
@@ -4792,10 +5004,7 @@ async function bindRuntimeDownloadProgress() {
  */
 async function bindVideoDownloadProgress() {
   try {
-    await listen<{
-      id: string; status: string; receivedBytes: number; totalBytes: number;
-      progress: number; failureCode: string; path: string; title: string;
-    }>('download-progress', (e) => {
+    await listen<DownloadProgressEvent>('download-progress', (e) => {
       const p = e.payload;
       const state = store.state;
       if (!state) return;
@@ -4809,6 +5018,8 @@ async function bindVideoDownloadProgress() {
       rec.status = p.status;
       rec.failureCode = p.failureCode || undefined;
       rec.path = p.path || rec.path;
+      rec.stage = p.stage || undefined;
+      rec.sha256 = p.sha256 || undefined;
       if (p.title) rec.title = p.title;
       const next = [...list];
       next[idx] = rec;
