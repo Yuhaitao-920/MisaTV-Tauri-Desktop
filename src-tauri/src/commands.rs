@@ -1144,6 +1144,32 @@ pub async fn resolve_play<R: tauri::Runtime>(
 ) -> Result<serde_json::Value, String> {
     let state = store.snapshot();
     let site = find_site(&state, &site_key)?;
+    // 对齐上游 jar_spider.dart：饭太硬「海绵」（csp_HmysGuard）壳的 playerContent 仍用
+    // 详情页旧 token 调 /api/video/collection，只能拿到空 vod_url / 19 秒广告。
+    // 先走原生两段取链；需要滑块时返回 kind=captcha 交给前端弹内嵌验证页。
+    let is_hyms = site.api.to_ascii_lowercase().contains("hmys")
+        || site.key.to_ascii_lowercase().contains("hmys");
+    if is_hyms {
+        match services::hyms_native::resolve(&id).await {
+            services::hyms_native::ResolveOutcome::Url(url) => {
+                log::info!("海绵原生两段取链成功 url={}", url.chars().take(140).collect::<String>());
+                return Ok(serde_json::json!({
+                    "url": url,
+                    "flag": flag,
+                    "headers": { "Accept": "*/*", "User-Agent": "Mozi" }
+                }));
+            }
+            services::hyms_native::ResolveOutcome::NeedCaptcha { check_url } => {
+                log::info!("海绵需要滑块验证 checkUrl={}", check_url.chars().take(140).collect::<String>());
+                return Ok(serde_json::json!({
+                    "kind": "captcha",
+                    "checkUrl": check_url,
+                    "flag": flag
+                }));
+            }
+            services::hyms_native::ResolveOutcome::None => {}
+        }
+    }
     let spider_url = state.spider_url.clone();
     let vip = state.flags.iter().any(|f| f == &flag);
     let mut result = if is_spider(&site) {
@@ -1180,6 +1206,27 @@ pub async fn resolve_play<R: tauri::Runtime>(
         };
         serde_json::json!({ "url": target, "flag": flag })
     };
+    // 对齐上游 bili_dash_fallback.dart：壳只下发 DASH MPD 代理时，mpv 无法解复用，
+    // 用 aid/cid 请求官方 fnval=1 的 durl 单文件 mp4（带音轨）替换。
+    if let Some(map) = result.as_object_mut() {
+        if let Some(url) = map.get("url").and_then(serde_json::Value::as_str).map(str::to_string) {
+            if services::bili_dash_fallback::looks_like_shell_dash(&url) {
+                let cookie = state
+                    .netdisks
+                    .iter()
+                    .find(|d| d.provider.eq_ignore_ascii_case("bili"))
+                    .map(|d| d.cookie.clone())
+                    .unwrap_or_default();
+                match services::bili_dash_fallback::resolve(&url, &cookie).await {
+                    Some(direct) => {
+                        log::info!("B 站 DASH 回退取到 durl: {}", direct.chars().take(140).collect::<String>());
+                        map.insert("url".into(), serde_json::json!(direct));
+                    }
+                    None => log::warn!("B 站 DASH 回退未取到 durl，保留原地址"),
+                }
+            }
+        }
+    }
     // 对齐上游 jar_spider：壳返回的本机 /chunk 地址先把 thread/chunk 改写成实测最优值，
     // 再做一次 Range 预热登记会话，否则 mpv 并发探针会踩壳的竞态一直停在「正在初始化」。
     if let Some(map) = result.as_object_mut() {
@@ -4420,6 +4467,69 @@ pub fn config_profile_export_to_file(
     let path = dir.join(format!("misatv-merged-{stamp}.json"));
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
+}
+
+// ---------- v3.02：海绵原生两段取链 + 滑块验证 + B 站 DASH 回退 ----------
+
+/// 海绵（csp_HmysGuard）原生两段取链；需要滑块时返回 kind=captcha 与 checkUrl。
+#[tauri::command]
+pub async fn hyms_resolve(id: String) -> serde_json::Value {
+    match services::hyms_native::resolve(&id).await {
+        services::hyms_native::ResolveOutcome::Url(url) => {
+            serde_json::json!({ "kind": "url", "url": url })
+        }
+        services::hyms_native::ResolveOutcome::NeedCaptcha { check_url } => {
+            serde_json::json!({ "kind": "captcha", "checkUrl": check_url })
+        }
+        services::hyms_native::ResolveOutcome::None => serde_json::json!({ "kind": "none" }),
+    }
+}
+
+/// 打开海绵阿里云滑块验证子 WebView（占位矩形为相对主窗口内容区的逻辑像素）。
+#[tauri::command]
+pub fn hyms_captcha_open(
+    app: tauri::AppHandle,
+    check_url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    services::hyms_captcha::open(&app, &check_url, x, y, width, height)
+}
+
+#[tauri::command]
+pub fn hyms_captcha_bounds(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    services::hyms_captcha::sync_bounds(&app, x, y, width, height)
+}
+
+#[tauri::command]
+pub fn hyms_captcha_status() -> serde_json::Value {
+    services::hyms_captcha::status()
+}
+
+#[tauri::command]
+pub fn hyms_captcha_close(app: tauri::AppHandle) {
+    services::hyms_captcha::close(&app);
+}
+
+/// 供验证页桥接失败时手动重试 do_v2 原生验证。
+#[tauri::command]
+pub fn hyms_verify(params_json: String, page_url: String, ua: String) -> Result<bool, String> {
+    let (ok, _cookie) = services::hyms_native::verify_do_v2_sync(&params_json, &page_url, &ua);
+    Ok(ok)
+}
+
+/// B 站 DASH 壳代理回退到官方 durl 单文件 mp4。
+#[tauri::command]
+pub async fn bili_dash_resolve(shell_url: String, cookie: String) -> Result<Option<String>, String> {
+    Ok(services::bili_dash_fallback::resolve(&shell_url, &cookie).await)
 }
 
 #[cfg(test)]

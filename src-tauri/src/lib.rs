@@ -9,6 +9,9 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // 海绵源滑块验证页的 HTTPS 本地桥（https://hyms.localhost/{session,verify}），
+        // 详见 services/hyms_captcha.rs；仅由验证子 WebView 使用。
+        .register_uri_scheme_protocol("hyms", services::hyms_captcha::protocol_handler)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_mpv::init())
         .plugin(tauri_plugin_spider::init())
@@ -379,6 +382,13 @@ pub fn run() {
             commands::config_profile_delete,
             commands::config_profile_merge_export,
             commands::config_profile_export_to_file,
+            commands::hyms_resolve,
+            commands::hyms_captcha_open,
+            commands::hyms_captcha_bounds,
+            commands::hyms_captcha_status,
+            commands::hyms_captcha_close,
+            commands::hyms_verify,
+            commands::bili_dash_resolve,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

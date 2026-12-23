@@ -422,6 +422,75 @@ pub fn aes128_cbc_decrypt(data: &[u8], key: &[u8], iv: &[u8; 16]) -> Result<Vec<
     Ok(out)
 }
 
+/// AES-256 密钥扩展（14 轮，FIPS-197）。供海绵源响应体解密复用同一张 SBOX/RCON 表。
+fn expand_key256(key: &[u8; 32]) -> [[u8; 16]; 15] {
+    let mut w = [0u8; 240];
+    w[..32].copy_from_slice(key);
+    for i in 8..60 {
+        let prev = [w[(i - 1) * 4], w[(i - 1) * 4 + 1], w[(i - 1) * 4 + 2], w[(i - 1) * 4 + 3]];
+        let t = if i % 8 == 0 {
+            let r = RCON[i / 8 - 1];
+            [
+                SBOX[prev[1] as usize] ^ r,
+                SBOX[prev[2] as usize],
+                SBOX[prev[3] as usize],
+                SBOX[prev[0] as usize],
+            ]
+        } else if i % 8 == 4 {
+            [
+                SBOX[prev[0] as usize],
+                SBOX[prev[1] as usize],
+                SBOX[prev[2] as usize],
+                SBOX[prev[3] as usize],
+            ]
+        } else {
+            prev
+        };
+        for j in 0..4 {
+            w[i * 4 + j] = w[(i - 8) * 4 + j] ^ t[j];
+        }
+    }
+    let mut rk = [[0u8; 16]; 15];
+    for r in 0..15 {
+        rk[r].copy_from_slice(&w[r * 16..(r + 1) * 16]);
+    }
+    rk
+}
+
+/// AES-256 单块解密（不含填充处理）。
+fn aes256_decrypt_block(block: &[u8; 16], rk: &[[u8; 16]; 15]) -> [u8; 16] {
+    let mut s = *block;
+    add_round_key(&mut s, &rk[14]);
+    for round in (1..14).rev() {
+        inv_shift_rows(&mut s);
+        inv_sub_bytes(&mut s);
+        add_round_key(&mut s, &rk[round]);
+        inv_mix_columns(&mut s);
+    }
+    inv_shift_rows(&mut s);
+    inv_sub_bytes(&mut s);
+    add_round_key(&mut s, &rk[0]);
+    s
+}
+
+/// AES-256-CBC 解密，不做 PKCS#7 去填充（海绵源响应体首块前缺一个 `{`，
+/// 解密后由调用方按 `{...}` 截取，对齐上游 `HymsNative.decryptApiBody`）。
+pub fn aes256_cbc_decrypt_raw(data: &[u8], key: &[u8; 32], iv: &[u8; 16]) -> Vec<u8> {
+    let rk = expand_key256(key);
+    let mut out = Vec::with_capacity(data.len());
+    let mut prev = *iv;
+    for chunk in data.chunks_exact(16) {
+        let mut block = [0u8; 16];
+        block.copy_from_slice(chunk);
+        let plain = aes256_decrypt_block(&block, &rk);
+        for i in 0..16 {
+            out.push(plain[i] ^ prev[i]);
+        }
+        prev = block;
+    }
+    out
+}
+
 fn iv_for(seg: &HlsSegment) -> Result<[u8; 16], String> {
     if let Some(hex) = seg.iv_hex.as_deref() {
         let raw = hex_decode(hex).ok_or_else(|| format!("HLS IV 不是合法十六进制：{hex}"))?;

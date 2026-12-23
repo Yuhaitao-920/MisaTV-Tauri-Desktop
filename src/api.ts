@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { parseQualityChoices, variantName } from './quality-rules';
 import { classifyWebMedia, type WebMediaKind } from './web-media';
 import { parseSidecars, sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
+import { hymsResolve, showHymsCaptcha } from './hyms-captcha';
 
 // 供外部（播放器清晰度切换）复用；types 层只导出类型，避免运行期循环依赖。
 export type { EpisodeQualities } from './quality-rules';
@@ -763,7 +764,23 @@ export function resolvePlay(siteKey: string, flag: string, id: string): Promise<
   const key = `${siteKey}\u0000${flag}\u0000${id}`;
   const running = resolvePlayInFlight.get(key);
   if (running) return running;
-  const task = invoke<unknown>('resolve_play', { siteKey, flag, id });
+  const task = (async () => {
+    const first = await invoke<unknown>('resolve_play', { siteKey, flag, id });
+    // 对齐上游 jar_spider.dart / hyms_captcha_dialog.dart：海绵源需要先完成滑块验证，
+    // 再由原生两段取链换真实 m3u8；验证弹窗由 Rust 子 WebView 承载。
+    if (first && typeof first === 'object' && (first as any).kind === 'captcha') {
+      const checkUrl = String((first as any).checkUrl ?? '');
+      if (!checkUrl) return first;
+      const ok = await showHymsCaptcha(checkUrl);
+      if (!ok) return { url: '', flag, message: '海绵源滑块验证未完成' };
+      const second = await hymsResolve(id);
+      if (second.kind === 'url' && second.url) {
+        return { url: second.url, flag, headers: { Accept: '*/*', 'User-Agent': 'Mozi' } };
+      }
+      return { url: '', flag, message: '海绵源验证后仍未取到直链' };
+    }
+    return first;
+  })();
   resolvePlayInFlight.set(key, task);
   const done = () => { resolvePlayInFlight.delete(key); };
   task.then(done, done);

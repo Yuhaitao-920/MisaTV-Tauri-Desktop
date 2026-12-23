@@ -9,6 +9,7 @@ import {
   parseSearchQuery, hasSearchFilters, searchFilterSummary, acceptsSearchResult,
 } from '../search-query';
 import { SearchRound, isSearchCancelled } from '../search-round';
+import { buildPinyinIndex } from '../pinyin-match';
 
 /** 全局搜索轮次：新搜索、离开搜索页都会作废旧轮次，避免旧请求回填污染与 JVM 积压。 */
 export const activeSearchRound = new SearchRound();
@@ -100,8 +101,13 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     if (!suggestBox || !input) return;
     const q = input.value.trim().toLowerCase();
     if (!q || q.startsWith('@')) { suggestBox.style.display = 'none'; return; }
+    // 拼音 / 首字母联想（对齐上游 tv_pinyin_keyboard.dart）：中文直接包含优先，
+    // 纯 ASCII 输入额外走字音表匹配，例：dianying / dy / diany → 电影…
+    const pinyinHits = /^[a-z0-9]+$/.test(q)
+      ? new Set(buildPinyinIndex(localSources.map((s) => s.title)).matches(q))
+      : new Set<string>();
     const hits = localSources
-      .filter((s) => s.title.toLowerCase().includes(q))
+      .filter((s) => s.title.toLowerCase().includes(q) || pinyinHits.has(s.title))
       .slice(0, 8);
     if (!hits.length) { suggestBox.style.display = 'none'; return; }
     suggestBox.innerHTML = hits.map((s) => `

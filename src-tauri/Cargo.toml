@@ -1,6 +1,6 @@
 [package]
 name = "misatv-rust"
-version = "3.1.0"
+version = "3.2.0"
 description = "Rust + Tauri 2 + libmpv client, ported from yagami-hue/MisaTV"
 authors = ["Yuhaitao-920"]
 edition = "2021"
@@ -24,6 +24,7 @@ tauri-plugin-sniff = { path = "plugins/sniff" }
 tauri-plugin-opener = "2"
 tauri-plugin-global-shortcut = "2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "stream", "blocking"] }
+http = "1"
 tiny_http = "0.12"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

@@ -177,6 +177,28 @@ pub fn close_login_window(app: &AppHandle) {
 /// 读取登录窗口里指定域名的全部 Cookie（含 HttpOnly），拼成请求头 Cookie 串。
 #[cfg(windows)]
 pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
+    let cfg = web_login_config(provider)
+        .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
+    let all = if app.get_webview(LOGIN_WEBVIEW_LABEL).is_some() {
+        read_cookies_for_label(app, LOGIN_WEBVIEW_LABEL)?
+    } else if app.get_webview_window(LOGIN_WINDOW_LABEL).is_some() {
+        read_cookies_for_label(app, LOGIN_WINDOW_LABEL)?
+    } else {
+        return Err("登录页未打开，请重试".to_string());
+    };
+    let pairs = filter_cookie_pairs(&all, &cfg.cookie_domains);
+    if pairs.is_empty() {
+        return Err("没有读到该网盘的 Cookie，请确认已在登录页完成扫码/登录".to_string());
+    }
+    Ok(pairs.join("; "))
+}
+
+/// 从指定 label 的 WebView2 读取全部 Cookie 三元组 (name, value, domain)（含 HttpOnly）。
+#[cfg(windows)]
+pub fn read_cookies_for_label(
+    app: &AppHandle,
+    label: &str,
+) -> Result<Vec<(String, String, String)>, String> {
     use webview2_com::{
         Microsoft::Web::WebView2::Win32::{
             ICoreWebView2Cookie, ICoreWebView2_2,
@@ -185,10 +207,6 @@ pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
     };
     use windows::core::{Interface, PWSTR};
     use std::sync::mpsc;
-
-    let cfg = web_login_config(provider)
-        .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
-    let domains = cfg.cookie_domains.clone();
 
     // 用 Channel 把 with_webview 回调里的异步 COM 读取结果同步出来。
     // 宏同时适配主窗口内嵌子 WebView（Webview）与历史独立窗口（WebviewWindow）。
@@ -256,23 +274,26 @@ pub fn read_cookies(app: &AppHandle, provider: &str) -> Result<String, String> {
         }};
     }
 
-    let all = if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
+    if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
         cookies_from!(wv)
     } else if let Some(win) = app.get_webview_window(LOGIN_WINDOW_LABEL) {
         cookies_from!(win)
     } else {
-        return Err("登录页未打开，请重试".to_string());
-    };
-    let pairs = filter_cookie_pairs(&all, &domains);
-    if pairs.is_empty() {
-        return Err("没有读到该网盘的 Cookie，请确认已在登录页完成扫码/登录".to_string());
+        Err("登录页未打开，请重试".to_string())
     }
-    Ok(pairs.join("; "))
+}
+
+#[cfg(not(windows))]
+pub fn read_cookies_for_label(
+    _app: &AppHandle,
+    _label: &str,
+) -> Result<Vec<(String, String, String)>, String> {
+    Err("仅 Windows 支持读取 WebView2 Cookie".to_string())
 }
 
 /// 按域名后缀过滤 Cookie 三元组 (name, value, domain)，拼成 `name=value` 列表。
 /// 域名去掉前导点、大小写不敏感；主域与子域都保留（如 pan.baidu.com 命中 baidu.com）。
-fn filter_cookie_pairs(all: &[(String, String, String)], domains: &[String]) -> Vec<String> {
+pub fn filter_cookie_pairs(all: &[(String, String, String)], domains: &[String]) -> Vec<String> {
     let wanted: Vec<String> = domains.iter()
         .map(|d| d.trim_start_matches('.').to_lowercase()).collect();
     let mut out = Vec::new();

@@ -951,6 +951,29 @@ body:has(.player-page[data-ready="true"]) .page-host {
 .dl-card--web .dl-card__body { padding: 0; overflow: hidden; background: #fff; }
 .dl-card--web .dl-scan { height: 100%; }
 .dl-webview-host { width: 100%; height: 100%; min-height: 480px; overflow: hidden; background: #fff; }
+/* 海绵源滑块验证弹窗（对齐上游 hyms_captcha_dialog.dart） */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 2100;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.54);
+}
+.hyms-captcha-backdrop { z-index: 2200; }
+.hyms-captcha-dialog {
+  width: clamp(420px, 92vw, 760px);
+  height: clamp(600px, 94vh, 900px);
+  display: flex; flex-direction: column;
+  background: #121715; color: #fff;
+  border: 1px solid rgba(255,255,255,.12); border-radius: 18px;
+  overflow: hidden;
+}
+.hyms-captcha-head {
+  flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 10px 10px 18px;
+}
+.hyms-captcha-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+.hyms-captcha-title::before { content: '✓'; font-size: 16px; color: #7cd992; }
+.hyms-captcha-tip { flex: 0 0 auto; padding: 0 18px 10px; font-size: 12px; color: rgba(255,255,255,.54); }
+.hyms-captcha-host { flex: 1 1 auto; min-height: 420px; background: #fff; overflow: hidden; }
 .dl-card__foot {
   flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 20px; border-top: 1px solid var(--divider);
