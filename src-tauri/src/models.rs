@@ -1154,6 +1154,7 @@ impl Default for AppState {
             seed: "#a8d99b".into(),
             sites: Vec::new(),
             site_configs: Vec::new(),
+            config_profiles: Vec::new(),
             live_channels: Vec::new(),
             history: Vec::new(),
             favorites: Vec::new(),
