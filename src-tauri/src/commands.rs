@@ -1123,13 +1123,13 @@ pub async fn fetch_home<R: tauri::Runtime>(
                 services::home_cache_store::home_cache_key("", &site.key, &site.api, &site.ext);
             let now = services::home_cache_store::now_ms();
             match part {
-                Ok(list) => {
+                Some(Ok(list)) => {
                     if let Some(dir) = &app_dir {
                         services::home_cache_store::write(dir, &cache_key, &list, now);
                     }
                     Some((name, Ok(list)))
                 }
-                Err(e) => {
+                Some(Err(e)) => {
                     if let Some(dir) = &app_dir {
                         if let Some(entry) = services::home_cache_store::read(dir, &cache_key, now) {
                             log::info!("首页站点 {} 网络失败，使用按源陈旧缓存兜底", name);
@@ -1138,6 +1138,7 @@ pub async fn fetch_home<R: tauri::Runtime>(
                     }
                     Some((name, Err(e)))
                 }
+                None => None,
             }
         }
     }))
