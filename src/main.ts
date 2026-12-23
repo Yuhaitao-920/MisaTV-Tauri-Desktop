@@ -207,7 +207,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, type ConfigProfile } from './api';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import {
@@ -6325,6 +6325,9 @@ const reminderDeps: ReminderDeps = {
   refreshState: async () => { await store.init(); },
   notify: async (title, body, tag) => {
     try {
+      if (await systemNotificationShow(tag, title, body)) return true;
+    } catch { /* 回退 Web Notification */ }
+    try {
       const n = new Notification(title, { body, tag });
       n.onclick = () => { openSecondary({ kind: 'follow', view: 'works' }); try { n.close(); } catch { /* 忽略 */ } };
       return true;
@@ -6334,6 +6337,19 @@ const reminderDeps: ReminderDeps = {
   openFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
 };
 startReminderScheduler(reminderDeps);
+
+// 对齐上游 FollowNotificationClickRouter：Windows 托盘气泡点击后先复核作用域/权限/
+// 提醒开关/订阅/剧集身份，再打开追剧中心；__multiple__ 只打开提醒列表不猜集数。
+void listen<string>('notification-clicked', (ev) => {
+  const activeScope = store.state?.activeViewerId ?? '';
+  void followNotificationClickHandle(ev.payload, activeScope).then((check) => {
+    if (!check.allowed) {
+      if (check.message) showToast(check.message);
+      return;
+    }
+    openSecondary({ kind: 'follow', view: 'works' });
+  }).catch(() => {});
+}).catch(() => {});
 
 // 启动自动检查更新（对齐上游 UpdateGate）：默认开，延迟 3 秒不抢首屏带宽；
 // 关闭后仅影响自动检查，「关于」里仍可手动检查。失败静默，不打扰用户。

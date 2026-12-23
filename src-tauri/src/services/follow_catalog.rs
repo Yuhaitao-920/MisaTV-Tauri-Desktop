@@ -265,6 +265,49 @@ pub fn auto_mark_decision(input: &Value) -> Value {
     json!({ "mark": is_new && !watched, "reason": reason })
 }
 
+/// 对齐上游 `normalizeFollowEpisodeId(workId, rawId)`：按可信剧集目录归一单集身份。
+pub fn normalize_follow_episode_id(work_id: &str, raw_id: &str) -> String {
+    let parsed = parse_follow_episode_token(raw_id);
+    let token = parsed
+        .get("token")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if !token.is_empty() {
+        token.to_string()
+    } else {
+        // 目录不认识的ID保留原值，交给点击复核的 trusted 判定拦截。
+        let _ = work_id;
+        raw_id.trim().to_string()
+    }
+}
+
+/// 对齐上游 `parseTrustedFollowEnded`：仅凭明确完结/未完结标记判断，绝不用宽松 contains。
+/// `未完结` / `更新至 16 集` / `全网更新至 17 集` 一律判为 false。
+pub fn parse_trusted_follow_ended(remarks: &str) -> Option<bool> {
+    let text = remarks.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if ["未完结", "未完", "连载", "更新", "待续"]
+        .iter()
+        .any(|k| text.contains(k))
+    {
+        return Some(false);
+    }
+    if ["完结", "已完", "全集"].iter().any(|k| text.contains(k)) {
+        return Some(true);
+    }
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if let Some(rest) = compact.strip_prefix('全') {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !digits.is_empty() && rest[digits.len()..].starts_with('集') {
+            return Some(true);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +371,22 @@ mod tests {
         assert_eq!(auto_mark_decision(&json!({
             "scheduleTrust": "estimated", "token": "S1E18", "maxWatchedOrder": 17
         }))["mark"], false);
+    }
+
+    #[test]
+    fn trusted_ended_rejects_ambiguous_remarks() {
+        assert_eq!(parse_trusted_follow_ended("未完结"), Some(false));
+        assert_eq!(parse_trusted_follow_ended("更新至 16 集"), Some(false));
+        assert_eq!(parse_trusted_follow_ended("全网更新至 17 集"), Some(false));
+        assert_eq!(parse_trusted_follow_ended("已完结"), Some(true));
+        assert_eq!(parse_trusted_follow_ended("全 24 集"), Some(true));
+        assert_eq!(parse_trusted_follow_ended("热播中"), None);
+    }
+
+    #[test]
+    fn normalize_follow_episode_id_keeps_known_token() {
+        assert_eq!(normalize_follow_episode_id("src|vod", "S1E17"), "S1E17");
+        assert_eq!(normalize_follow_episode_id("src|vod", "未知集"), "未知集");
     }
 
     #[test]

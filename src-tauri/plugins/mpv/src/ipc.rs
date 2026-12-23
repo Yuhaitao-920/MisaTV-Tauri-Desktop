@@ -18,6 +18,9 @@ use std::{
 
 use serde_json::{json, Value};
 
+#[path = "../../../shared/process_job.rs"]
+mod process_job;
+
 use crate::{Error, Result};
 
 #[cfg(windows)]
@@ -145,6 +148,8 @@ impl MpvSession {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = cmd.spawn().map_err(Error::Io)?;
+        // 对齐上游 ProcessJob.adopt：主程序崩溃/强杀时由系统回收 mpv 子进程树。
+        process_job::adopt_child(&child, process_job::ManagedRuntime::Mpv);
         if let Some(out) = child.stdout.take() {
             std::thread::spawn(move || {
                 let mut n = 0usize;

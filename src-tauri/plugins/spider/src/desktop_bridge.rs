@@ -22,6 +22,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+#[path = "../../../shared/process_job.rs"]
+mod process_job;
+#[path = "../../../shared/jvm_stderr_filter.rs"]
+mod jvm_stderr_filter;
+
 #[derive(Clone, Debug)]
 pub struct Reply {
     pub ok: bool,
@@ -117,6 +122,8 @@ impl Bridge {
                 .stderr(Stdio::piped());
             log::info!("[Bridge] 启动 JVM: {} --serve <{} chars>", self.java.display(), jar_list.len());
             let mut child = cmd.spawn().map_err(|e| format!("启动 SpiderHost 失败: {e}"))?;
+            // 对齐上游 ProcessJob.adopt：主程序崩溃/强杀时由系统回收 JVM 子进程树。
+            process_job::adopt_child(&child, process_job::ManagedRuntime::Jvm);
             let stdin = child.stdin.take().ok_or_else(|| "无法获取 JVM stdin".to_string())?;
             let stdout = child.stdout.take().ok_or_else(|| "无法获取 JVM stdout".to_string())?;
             let stderr = child.stderr.take().ok_or_else(|| "无法获取 JVM stderr".to_string())?;
@@ -125,14 +132,22 @@ impl Bridge {
             g.jar_list = jar_list.to_string();
             self.alive.store(true, Ordering::SeqCst);
 
-            // stderr 消费线程：记录解包诊断行，防止管道写满卡死 JVM。
+            // stderr 消费线程：对齐上游 JvmStderrFilter 折叠堆栈与高频同类异常，
+            // 同时保留解包诊断行，防止管道写满卡死 JVM。
             std::thread::spawn(move || {
+                let mut filter = jvm_stderr_filter::JvmStderrFilter::default();
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                    if line.contains("Exception") || line.contains("ERROR")
-                        || line.contains("错误") || line.contains("[native-bridge]")
-                        || line.contains("[ShellShim]") || line.contains("[Init]") {
-                        log::warn!("[JvmStderr] {}", &line[..line.len().min(400)]);
+                    for kept in filter.feed(&line) {
+                        if kept.contains("Exception") || kept.contains("Error")
+                            || kept.contains("ERROR") || kept.contains("错误")
+                            || kept.contains("[native-bridge]")
+                            || kept.contains("[ShellShim]") || kept.contains("[Init]") {
+                            log::warn!("[JvmStderr] {}", &kept[..kept.len().min(400)]);
+                        }
                     }
+                }
+                for kept in filter.flush() {
+                    log::warn!("[JvmStderr] {}", &kept[..kept.len().min(400)]);
                 }
             });
 

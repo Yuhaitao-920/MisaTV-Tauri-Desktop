@@ -9,14 +9,18 @@ use serde::{Deserialize, Serialize};
 
 use super::player_assistant::K_MOVIE_EPISODE_TOKEN;
 
+/// 对齐上游 `services/download/download_adapters.dart::OfflinePlaybackStatus` 全 8 态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OfflinePlaybackStatus {
     #[default]
     Ok,
-    MissingMedia,
     NeedsPermission,
+    MissingMedia,
+    Corrupted,
+    NeedsNetwork,
     SourceUnavailable,
+    NeedsChoice,
     Canceled,
 }
 
@@ -24,10 +28,26 @@ impl OfflinePlaybackStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Ok => "ok",
-            Self::MissingMedia => "missingMedia",
             Self::NeedsPermission => "needsPermission",
+            Self::MissingMedia => "missingMedia",
+            Self::Corrupted => "corrupted",
+            Self::NeedsNetwork => "needsNetwork",
             Self::SourceUnavailable => "sourceUnavailable",
+            Self::NeedsChoice => "needsChoice",
             Self::Canceled => "canceled",
+        }
+    }
+
+    pub fn from_wire(raw: &str) -> Self {
+        match raw.trim() {
+            "ok" => Self::Ok,
+            "needsPermission" => Self::NeedsPermission,
+            "missingMedia" => Self::MissingMedia,
+            "corrupted" => Self::Corrupted,
+            "needsNetwork" => Self::NeedsNetwork,
+            "needsChoice" => Self::NeedsChoice,
+            "canceled" => Self::Canceled,
+            _ => Self::SourceUnavailable,
         }
     }
 }
@@ -38,6 +58,28 @@ pub struct OfflineOpenResult {
     pub status: OfflinePlaybackStatus,
     pub message: String,
     pub local_path: String,
+    pub session_id: String,
+    pub first_stable_position_ms: i64,
+}
+
+impl OfflineOpenResult {
+    fn of(status: OfflinePlaybackStatus, message: &str) -> Self {
+        Self {
+            status,
+            message: message.to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn opened(local_path: String, session_id: String, first_stable_position_ms: i64) -> Self {
+        Self {
+            status: OfflinePlaybackStatus::Ok,
+            local_path,
+            session_id,
+            first_stable_position_ms,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +91,10 @@ pub struct OfflineRecordView {
     pub file_path: String,
     pub exists: bool,
     pub offline_playable: bool,
+    /// 校验失败标记（对齐上游 `needsPermission`/`corrupted` 分支）。
+    pub corrupted: bool,
+    /// 落盘字节数；0 且存在视为损坏。
+    pub file_size: u64,
     pub title: String,
     pub source_key: String,
     pub vod_id: String,
@@ -71,49 +117,56 @@ pub fn evaluate_offline_open(
     request: &OfflineOpenRequest,
 ) -> OfflineOpenResult {
     let Some(rec) = record else {
-        return OfflineOpenResult {
-            status: OfflinePlaybackStatus::MissingMedia,
-            message: "离线副本记录不存在".to_string(),
-            local_path: String::new(),
-        };
+        return OfflineOpenResult::of(OfflinePlaybackStatus::MissingMedia, "离线副本记录不存在");
     };
     if !rec.member_id.is_empty() && rec.member_id != request.member_id {
-        return OfflineOpenResult {
-            status: OfflinePlaybackStatus::NeedsPermission,
-            message: "离线副本不属于当前成员".to_string(),
-            local_path: String::new(),
-        };
+        return OfflineOpenResult::of(OfflinePlaybackStatus::NeedsPermission, "离线副本不属于当前成员");
     }
     if rec.member_id.is_empty() && request.family_restricted {
-        return OfflineOpenResult {
-            status: OfflinePlaybackStatus::NeedsPermission,
-            message: "未归属旧任务不能由儿童档案打开".to_string(),
-            local_path: String::new(),
-        };
+        return OfflineOpenResult::of(OfflinePlaybackStatus::NeedsPermission, "未归属旧任务不能由儿童档案打开");
     }
     if !rec.subscription_id.is_empty()
         && rec.subscription_id != "default"
         && !request.subscription_id.is_empty()
         && rec.subscription_id != request.subscription_id
     {
-        return OfflineOpenResult {
-            status: OfflinePlaybackStatus::NeedsPermission,
-            message: "离线副本不属于当前订阅范围".to_string(),
-            local_path: String::new(),
-        };
+        return OfflineOpenResult::of(OfflinePlaybackStatus::NeedsPermission, "离线副本不属于当前订阅范围");
     }
     if !rec.offline_playable || !rec.exists || rec.file_path.trim().is_empty() {
-        return OfflineOpenResult {
-            status: OfflinePlaybackStatus::MissingMedia,
-            message: "离线副本尚未校验完成或文件不存在".to_string(),
-            local_path: String::new(),
-        };
+        return OfflineOpenResult::of(OfflinePlaybackStatus::MissingMedia, "离线副本尚未校验完成或文件不存在");
     }
-    OfflineOpenResult {
-        status: OfflinePlaybackStatus::Ok,
-        message: String::new(),
-        local_path: rec.file_path.clone(),
+    if rec.corrupted || (rec.file_size > 0 && rec.file_size < 1024) {
+        return OfflineOpenResult::of(OfflinePlaybackStatus::Corrupted, "离线副本校验失败或文件已损坏");
     }
+    let mut ok = OfflineOpenResult::of(OfflinePlaybackStatus::Ok, "");
+    ok.local_path = rec.file_path.clone();
+    ok
+}
+
+/// 对齐上游 `OfflinePlaybackOpenResult` 的 8 态决策：
+/// 多条候选 → needsChoice；需联网重建离线源但当前离线 → needsNetwork；
+/// 其余走 `evaluate_offline_open` 的成员/范围/损坏守卫。
+pub fn evaluate_offline_open_adapters(
+    records: &[OfflineRecordView],
+    request: &OfflineOpenRequest,
+    network_available: bool,
+) -> OfflineOpenResult {
+    if records.len() > 1 {
+        return OfflineOpenResult::of(
+            OfflinePlaybackStatus::NeedsChoice,
+            "存在多个离线副本，请选择要打开的版本",
+        );
+    }
+    let Some(rec) = records.first() else {
+        return OfflineOpenResult::of(OfflinePlaybackStatus::MissingMedia, "离线副本记录不存在");
+    };
+    if !rec.offline_playable && !network_available {
+        return OfflineOpenResult::of(
+            OfflinePlaybackStatus::NeedsNetwork,
+            "离线副本需要联网重新校验来源",
+        );
+    }
+    evaluate_offline_open(Some(rec), request)
 }
 
 /// 对齐上游 `_refreshSource`：拒绝按旧成员/旧订阅刷新来源。
@@ -226,6 +279,43 @@ mod tests {
         );
         assert_eq!(evaluate_source_refresh("m1", "m1", "default", "sub1", "src|vod").unwrap(), ("src".into(), "vod".into()));
         assert!(evaluate_source_refresh("m1", "m1", "", "", "bad").is_err());
+    }
+
+    #[test]
+    fn offline_open_eight_wire_statuses() {
+        for s in [
+            OfflinePlaybackStatus::Ok,
+            OfflinePlaybackStatus::NeedsPermission,
+            OfflinePlaybackStatus::MissingMedia,
+            OfflinePlaybackStatus::Corrupted,
+            OfflinePlaybackStatus::NeedsNetwork,
+            OfflinePlaybackStatus::SourceUnavailable,
+            OfflinePlaybackStatus::NeedsChoice,
+            OfflinePlaybackStatus::Canceled,
+        ] {
+            assert_eq!(OfflinePlaybackStatus::from_wire(s.as_str()), s);
+        }
+        assert_eq!(OfflinePlaybackStatus::from_wire("unknown"), OfflinePlaybackStatus::SourceUnavailable);
+        let rec = OfflineRecordView {
+            id: "d1".into(),
+            member_id: "m1".into(),
+            file_path: "C:\\videos\\a.mp4".into(),
+            exists: true,
+            offline_playable: true,
+            corrupted: true,
+            ..Default::default()
+        };
+        let req = OfflineOpenRequest { member_id: "m1".into(), ..Default::default() };
+        assert_eq!(evaluate_offline_open(Some(&rec), &req).status, OfflinePlaybackStatus::Corrupted);
+        assert_eq!(
+            evaluate_offline_open_adapters(&[rec.clone(), rec.clone()], &req, true).status,
+            OfflinePlaybackStatus::NeedsChoice
+        );
+        let unready = OfflineRecordView { offline_playable: false, ..rec };
+        assert_eq!(
+            evaluate_offline_open_adapters(&[unready], &req, false).status,
+            OfflinePlaybackStatus::NeedsNetwork
+        );
     }
 
     #[test]

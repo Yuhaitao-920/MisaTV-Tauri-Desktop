@@ -47,8 +47,8 @@ pub fn parse_subscription(text: &str) -> Result<Vec<SiteConfig>, String> {
 /// 带 baseUrl 的解析：相对路径（./xxx、../xxx）按订阅地址解析成绝对地址。
 pub fn parse_subscription_with_base(text: &str, base_url: &str) -> Result<Vec<SiteConfig>, String> {
     let normalized = normalize_config_text(text);
-    let root: Value =
-        serde_json::from_str(normalized.trim()).map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
+    let root: Value = super::json_utils::parse_json_lenient(&normalized)
+        .map_err(|e| format!("订阅 JSON 解析失败: {e}"))?;
 
     // 兼容 urls / sites 两种数组键；也允许根节点直接是数组。
     // 上游还接受只有 `live` 别名的纯直播配置（没有 sites 也能导入）。
@@ -442,8 +442,8 @@ async fn fetch_list(url: &str, source: &str) -> Result<VodList, String> {
     let text = fetch_text(url).await?;
     let trimmed = text.trim_start();
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
-        let root: Value =
-            serde_json::from_str(trimmed).map_err(|e| format!("CMS 返回不是合法 JSON: {e}"))?;
+        let root: Value = super::json_utils::parse_json_lenient(trimmed)
+            .map_err(|e| format!("CMS 返回不是合法 JSON: {e}"))?;
         Ok(parse_list(&root, source))
     } else if trimmed.starts_with('<') {
         parse_xml_list(trimmed, source)

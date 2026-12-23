@@ -1116,7 +1116,29 @@ pub async fn fetch_home<R: tauri::Runtime>(
             } else {
                 with_timeout(cms::fetch_home(&site, type_id.as_deref(), page_num)).await
             };
-            part.map(|p| (name, p))
+            // 对齐上游 home_cache.dart：按源分片 stale-while-revalidate，
+            // 成功即刷新，失败或预算到点时允许 14 天内的陈旧缓存兜底。
+            let app_dir = app.path().app_data_dir().ok();
+            let cache_key =
+                services::home_cache_store::home_cache_key("", &site.key, &site.api, &site.ext);
+            let now = services::home_cache_store::now_ms();
+            match part {
+                Ok(list) => {
+                    if let Some(dir) = &app_dir {
+                        services::home_cache_store::write(dir, &cache_key, &list, now);
+                    }
+                    Some((name, Ok(list)))
+                }
+                Err(e) => {
+                    if let Some(dir) = &app_dir {
+                        if let Some(entry) = services::home_cache_store::read(dir, &cache_key, now) {
+                            log::info!("首页站点 {} 网络失败，使用按源陈旧缓存兜底", name);
+                            return Some((name, Ok(entry.list)));
+                        }
+                    }
+                    Some((name, Err(e)))
+                }
+            }
         }
     }))
     .buffer_unordered(FETCH_CONCURRENCY);
@@ -3891,50 +3913,28 @@ pub async fn download_update(
     app: tauri::AppHandle,
     url: String,
     file_name: String,
+    expected_size: Option<u64>,
+    sha256: Option<String>,
 ) -> Result<String, String> {
-    use futures::StreamExt;
-    if !url.starts_with("https://") {
-        return Err("只允许从 HTTPS 下载更新包".to_string());
-    }
-    let safe: String = file_name
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' { c } else { '_' })
-        .collect();
-    if !safe.to_ascii_lowercase().ends_with(".msi") {
-        return Err("更新包文件名必须是 .msi".to_string());
-    }
     let dir = services::download::downloads_dir(&app)?;
-    let target = dir.join(&safe);
-    let tmp = dir.join(format!("{safe}.part"));
-    let resp = services::proxy::client_builder()
-        .build()
-        .map_err(|e| e.to_string())?
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    let mut file = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-    let mut total = 0u64;
-    let mut stream = resp.bytes_stream();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk.map_err(|e| e.to_string())?;
-        total += bytes.len() as u64;
-        if total > 1024 * 1024 * 1024 {
-            let _ = std::fs::remove_file(&tmp);
-            return Err("更新包超过 1GB 上限".to_string());
-        }
-        use std::io::Write;
-        file.write_all(&bytes).map_err(|e| e.to_string())?;
-    }
-    drop(file);
-    if target.exists() {
-        let _ = std::fs::remove_file(&target);
-    }
-    std::fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
-    Ok(target.to_string_lossy().into_owned())
+    let outcome = services::update_download::download(
+        &services::update_download::UpdateDownloadRequest {
+            url,
+            file_name,
+            expected_size,
+            sha256,
+        },
+        &dir,
+    )
+    .await?;
+    log::info!(
+        "更新包下载完成: {} bytes={} resumed={} sha256={}",
+        outcome.path.display(),
+        outcome.total_size,
+        outcome.resumed,
+        outcome.sha256
+    );
+    Ok(outcome.path.to_string_lossy().into_owned())
 }
 
 /// 启动 MSI 安装流程（对齐上游 update_download.dart 的 install）。
@@ -5223,6 +5223,104 @@ pub async fn media_server_sync_flush(
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .acknowledge(&sent, &failed))
+}
+
+// ==== v3.10：上游 Windows 桌面缺口补齐（Job Object / 原生通知 / 宽容 JSON / 分片缓存） ====
+
+/// 对齐上游 `ProcessJob.adopt`：把内部长驻子进程交给 Windows Job Object 收养。
+#[tauri::command]
+pub fn process_job_adopt(pid: u32) -> bool {
+    services::process_job::adopt(pid)
+}
+
+/// 对齐上游 `parseJsonLenient`：宽容解析订阅/壳站点返回的非标 JSON。
+#[tauri::command]
+pub fn parse_json_lenient(text: String) -> Result<serde_json::Value, String> {
+    services::json_utils::parse_json_lenient(&text)
+}
+
+/// 对齐上游 `SystemNotificationBridge`：Windows 托盘气泡真实投递与点击回传。
+#[tauri::command]
+pub fn system_notification_supported() -> bool {
+    services::system_notification::supported()
+}
+
+#[tauri::command]
+pub fn system_notification_permission() -> bool {
+    services::system_notification::request_permission()
+}
+
+#[tauri::command]
+pub fn system_notification_show(id: String, title: String, body: String) -> bool {
+    services::system_notification::show(&id, &title, &body)
+}
+
+#[tauri::command]
+pub fn system_notification_cancel(ids: Vec<String>) {
+    services::system_notification::cancel(&ids);
+}
+
+#[tauri::command]
+pub fn system_notification_cancel_all() {
+    services::system_notification::cancel_all();
+}
+
+/// 对齐上游 `FollowNotificationClickRouter.handle`：通知点击前复核作用域/权限/订阅/剧集身份。
+#[tauri::command]
+pub fn follow_notification_click_handle(
+    store: State<'_, StateStore>,
+    raw: String,
+    active_scope: String,
+) -> services::follow_notification_click::FollowClickCheck {
+    let state = store.snapshot();
+    services::follow_notification_click::handle_notification_click(
+        &raw,
+        &active_scope,
+        services::system_notification::request_permission(),
+        state.settings.follow_reminder_enabled,
+        &|work_id| state.follow_reminders.get(work_id).copied().unwrap_or(false),
+        &|_, _| true,
+    )
+}
+
+/// 对齐上游 `parseTrustedFollowEnded`：按明确标记判断作品是否完结。
+#[tauri::command]
+pub fn follow_work_ended_from_remarks(remarks: String) -> Option<bool> {
+    services::follow_catalog::parse_trusted_follow_ended(&remarks)
+}
+
+/// 对齐上游 `homeCachePrune`：清理超龄/超额按源首页缓存。
+#[tauri::command]
+pub fn home_cache_store_prune(app: tauri::AppHandle) -> usize {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return 0;
+    };
+    services::home_cache_store::prune(&dir, services::home_cache_store::now_ms())
+}
+
+#[tauri::command]
+pub fn home_cache_store_status(app: tauri::AppHandle) -> serde_json::Value {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return serde_json::json!({ "entries": 0, "bytes": 0, "maxEntries": 24 });
+    };
+    let store_dir = dir.join("home_cache");
+    let mut entries = 0usize;
+    let mut bytes = 0u64;
+    if let Ok(list) = std::fs::read_dir(&store_dir) {
+        for item in list.flatten() {
+            if !item.path().to_string_lossy().to_ascii_lowercase().ends_with(".json") {
+                continue;
+            }
+            entries += 1;
+            bytes = bytes.saturating_add(item.metadata().map(|m| m.len()).unwrap_or(0));
+        }
+    }
+    serde_json::json!({
+        "entries": entries,
+        "bytes": bytes,
+        "maxEntries": services::home_cache_store::HOME_CACHE_MAX_ENTRIES,
+        "ttlDays": 14,
+    })
 }
 
 #[cfg(test)]

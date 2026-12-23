@@ -32,6 +32,7 @@ pub fn run() {
                 log::info!("旧目录迁移完成: {:?}", migration);
             }
             services::playback_in_use::configure(&dir.join("playback_in_use.json"));
+            services::system_notification::install(app.handle());
             services::app_log::init(&dir.join("logs"));
             log::info!("MisaTV-Rust 启动, 数据目录: {}", dir.display());
 
@@ -433,6 +434,17 @@ pub fn run() {
             commands::media_server_sync_enqueue,
             commands::media_server_sync_status,
             commands::media_server_sync_flush,
+            commands::process_job_adopt,
+            commands::parse_json_lenient,
+            commands::system_notification_supported,
+            commands::system_notification_permission,
+            commands::system_notification_show,
+            commands::system_notification_cancel,
+            commands::system_notification_cancel_all,
+            commands::follow_notification_click_handle,
+            commands::follow_work_ended_from_remarks,
+            commands::home_cache_store_prune,
+            commands::home_cache_store_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

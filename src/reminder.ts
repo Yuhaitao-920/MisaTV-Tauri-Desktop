@@ -5,13 +5,21 @@
  * 权限）、送达后如何去重与恢复补查。本模块在桌面端用纯前端实现同样的语义：
  * - 订阅来自 AppState.followReminders（追剧中心「提醒」按钮写入）；
  * - 检测复用 checkFavoriteUpdates（Rust 端回源比对签名，已标记 hasUpdate）；
- * - 送达走 Web Notification（Windows WebView2 支持），无权限时回退应用内回调；
+ * - 送达优先走 Windows 原生托盘气泡（对齐上游 SystemNotificationBridge，点击回传
+ *   notification-clicked 交 FollowNotificationClickRouter 复核），无权限时回退
+ *   Web Notification 与应用内回调；
  * - 已投递按 `作品 id|签名` 去重并落 localStorage，重启后不重复打扰；
  * - 静默时段（默认 23:00–07:00，可关、可跨午夜）内不弹，留到下次检查再送；
  * - 启动延迟补查一次（对齐上游 onAppResumed：错过更新后重新打开会补提醒）。
  *
  * 不记录任何播放地址/凭据，localStorage 只存提醒配置与去重键。
  */
+
+import {
+  systemNotificationSupported,
+  systemNotificationPermission,
+  systemNotificationShow,
+} from './api';
 
 export interface ReminderConfig {
   /** 静默时段是否开启（默认开）。 */
@@ -156,7 +164,11 @@ export async function runReminderCheck(deps: ReminderDeps): Promise<ReminderRunR
 
   try { localStorage.setItem(LAST_CHECK_KEY, String(nowMs)); } catch { /* 忽略 */ }
 
-  // 系统通知权限：仅 granted 走通知，其余回退应用内提示（对齐上游 permission 分支）。
+  // 系统通知权限：优先 Windows 原生托盘气泡，其次 Web Notification（对齐上游 permission 分支）。
+  let nativeGranted = false;
+  try {
+    nativeGranted = await systemNotificationSupported() && await systemNotificationPermission();
+  } catch { /* 忽略 */ }
   let granted = false;
   try {
     granted = typeof Notification !== 'undefined' && Notification.permission === 'granted';
@@ -175,7 +187,10 @@ export async function runReminderCheck(deps: ReminderDeps): Promise<ReminderRunR
     const title = `《${it.title}》有更新`;
     const body = it.note || '追剧中心查看更新内容';
     let ok = false;
-    if (granted) {
+    if (nativeGranted) {
+      try { ok = await systemNotificationShow(key, title, body); } catch { ok = false; }
+    }
+    if (!ok && granted) {
       try {
         const n = new Notification(title, { body, tag: key, icon: '', data: { follow: true } });
         n.onclick = () => { deps.openFollow(); try { n.close(); } catch { /* 忽略 */ } };
@@ -186,6 +201,17 @@ export async function runReminderCheck(deps: ReminderDeps): Promise<ReminderRunR
       delivered[key] = nowMs;
       sent.push(it);
     }
+  }
+  // Windows 托盘同时存在多条通知时无法可靠判断点击的是哪一条：
+  // 用 __multiple__ 哨兵打开追剧提醒列表，绝不按最后一条猜集数（对齐上游点击路由）。
+  if (nativeGranted && sent.length > 1) {
+    try {
+      await systemNotificationShow(
+        '__multiple__',
+        `有 ${sent.length} 部追剧有更新`,
+        '点击打开追剧提醒列表',
+      );
+    } catch { /* 忽略 */ }
   }
   if (sent.length) saveDelivered(delivered);
 
@@ -205,6 +231,11 @@ export async function runReminderCheck(deps: ReminderDeps): Promise<ReminderRunR
 
 /** 请求系统通知权限（由设置页「追剧更新提醒」开关打开时调用）。 */
 export async function requestNotificationPermission(): Promise<'granted' | 'denied' | 'unsupported'> {
+  try {
+    if (await systemNotificationSupported()) {
+      return await systemNotificationPermission() ? 'granted' : 'denied';
+    }
+  } catch { /* 回退 Web Notification */ }
   try {
     if (typeof Notification === 'undefined') return 'unsupported';
     if (Notification.permission === 'granted') return 'granted';

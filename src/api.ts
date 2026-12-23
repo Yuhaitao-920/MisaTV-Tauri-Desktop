@@ -1063,9 +1063,14 @@ export async function importLiveText(text: string, append = true): Promise<numbe
   return invoke<number>('import_live_text', { text, append });
 }
 
-/** 应用内下载 MSI 更新包到下载目录。 */
-export async function downloadUpdate(url: string, fileName: string): Promise<string> {
-  return invoke<string>('download_update', { url, fileName });
+/** 应用内下载 MSI 更新包到下载目录（支持断点续传与大小/SHA-256 校验）。 */
+export async function downloadUpdate(
+  url: string,
+  fileName: string,
+  expectedSize?: number,
+  sha256?: string,
+): Promise<string> {
+  return invoke<string>('download_update', { url, fileName, expectedSize, sha256 });
 }
 
 /** 启动 MSI 安装流程。 */
@@ -3551,4 +3556,74 @@ export async function mediaServerSyncFlush(args: {
     bindingJson: JSON.stringify(args.binding),
     limit: args.limit ?? 20,
   });
+}
+
+// ==== v3.10：上游 Windows 桌面缺口补齐 ====
+
+export async function processJobAdopt(pid: number): Promise<boolean> {
+  return invoke<boolean>('process_job_adopt', { pid });
+}
+
+export async function parseJsonLenient(text: string): Promise<unknown> {
+  return invoke('parse_json_lenient', { text });
+}
+
+export async function systemNotificationSupported(): Promise<boolean> {
+  return invoke<boolean>('system_notification_supported');
+}
+
+export async function systemNotificationPermission(): Promise<boolean> {
+  return invoke<boolean>('system_notification_permission');
+}
+
+export async function systemNotificationShow(id: string, title: string, body: string): Promise<boolean> {
+  return invoke<boolean>('system_notification_show', { id, title, body });
+}
+
+export async function systemNotificationCancel(ids: string[]): Promise<void> {
+  return invoke<void>('system_notification_cancel', { ids });
+}
+
+export async function systemNotificationCancelAll(): Promise<void> {
+  return invoke<void>('system_notification_cancel_all');
+}
+
+export interface FollowNotificationPayload {
+  scope: string;
+  workId: string;
+  episodeToken: string;
+  reminderKey: string;
+  versionId?: string | null;
+}
+
+export interface FollowClickCheck {
+  allowed: boolean;
+  reason: string;
+  message: string;
+  openFollowList: boolean;
+  payload: FollowNotificationPayload | null;
+}
+
+export async function followNotificationClickHandle(
+  raw: string,
+  activeScope: string,
+): Promise<FollowClickCheck> {
+  return invoke<FollowClickCheck>('follow_notification_click_handle', { raw, activeScope });
+}
+
+export async function followWorkEndedFromRemarks(remarks: string): Promise<boolean | null> {
+  return invoke<boolean | null>('follow_work_ended_from_remarks', { remarks });
+}
+
+export async function homeCacheStorePrune(): Promise<number> {
+  return invoke<number>('home_cache_store_prune');
+}
+
+export async function homeCacheStoreStatus(): Promise<{
+  entries: number;
+  bytes: number;
+  maxEntries: number;
+  ttlDays: number;
+}> {
+  return invoke('home_cache_store_status');
 }
