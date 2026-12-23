@@ -1284,6 +1284,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.95，2026-12-23，第五十轮：全量审计后一次补齐 11 项剩余真缺口）
+- **全量审计**：上游最新仍 `901525d07d6f`（v2.94 已跟进）。交叉核对 76 个 AppSettings 字段、173 个后端命令、14 页静态渲染与上游 `lib/services` 240+ 服务文件；确认所有命令均已接线、设置字段均有消费，筛出 11 项剩余可落地真缺口一次补齐（详见版本脉络行 v2.95）。
+- **本地校验**：TS/v2.95 自检 9/9、独立 rustc 纯逻辑单测 13/13（含 FIPS-197 AES-128 向量与 .NET AES-128-CBC-PKCS7 标准向量）、`tsc --noEmit && vite build` 59 模块通过、173 个后端命令全注册。
+- **CI**：Desktop `51230318537` success（head `15dd6ad0c4`；首次 `51229757815` 因 Rust 模块路径失败，已修 `use super::hls_download` 后重跑通过）。Android APK workflow 仍为非主线失败，交付以 Windows Desktop CI 为准。
+- **Release**：v2.95（id `493931947`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.95
+- 全内置 MSI `MisaTV-Tauri-v2.95-full.msi` 182,964,385 B，SHA256 `d043f2127d49dd353becbf883c71352bfd1197a0bc75036616caaee6368c3ce5`
+- 瘦包 MSI `MisaTV-Tauri-v2.95-thin.msi` 8,540,160 B，SHA256 `157d8af19120f5fb3d952aed2a0f821532c197ccf72267d4b8cd921e249a1cf1`
+- 便携 ZIP `MisaTV-Tauri-v2.95-portable.zip` 14,046,934 B，SHA256 `8979a784fdd89a6c2fcf3730aea10b42698483366dd0bc32ce49144992417cfa`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v295\`。**待真机验证**：HLS 点播离线下载与 AES-128 解密续传、订阅导入快照回滚、本地直播源文件导入、字幕偏移导出、应用内更新下载安装、音量跨启动恢复、弹幕扩大搜索。
+- **推送方式**：常规 push 因代理/schannel 超时改走 GitHub Data API 影子提交，功能提交 `c7f24d01f6` / 修复 `15dd6ad0c4`（tree `1da0be6276` 与本地一致），本段文档提交同步校准远端 tree。
+
 ### 交付校验（v2.94，2026-12-23，第四十九轮：一次补齐上游 1.7.2 三个新提交与平台能力的七项 Windows 桌面真缺口）
 - **同步与审计**：`git fetch origin main && git reset --hard origin/main` 确认 `HEAD...origin/main = 0 0`（起点 `0a86190`）；已读「接续开发须知」。上游 `yagami-hue/MisaTV` 三个新提交 `1f3da12bf838` / `a037d44104a4` / `901525d07d6f` 一次筛分，另下载 1.7.2 完整快照 `_upstream_v294/src_172.tar.gz` 对照（详见版本脉络行 v2.94）。
 - **补齐 7 项**：①Emby/Jellyfin 凭据改走 `Authorization` + `X-Emby-Token` 头（URL 与图片地址不泄漏 `api_key`）、401/403 精准提示、`openLibraries` 用 `/Users/Me` 纠正误填用户名、`/img` 代理透传认证头、错误态「重新登录 / 编辑 API Key」；②窗口 minHeight 640→380 允许分屏，记忆尺寸按当前显示器工作区收敛，老板键与小窗隐藏前记录最大化/置顶/几何并原样还原；③常驻专用线程调用 Windows `SetThreadExecutionState` 引用计数阻止休眠/关屏，播放器与窗口销毁成对释放；④Windows DPAPI `CryptProtectData`/`CryptUnprotectData` 加密 `state.json` 中媒体服务器 API Key 与代理密码，`dpapi1:` 加密 + `plain1:` 回退 + 旧明文兼容；⑤TS `trusted-local-media.ts` 还原 file URI/中文路径与可信本地预览白名单，`window_fit_video` 按视频宽高切横竖版小窗；⑥播放器加载提示独立于控制栏且与错误面板/中央按键互斥，字幕静音保留已选轨与时间偏移仅切换内核活动轨。四处版本统一 v2.94。
