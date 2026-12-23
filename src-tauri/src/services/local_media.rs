@@ -45,6 +45,15 @@ pub struct LocalMediaFile {
     pub excluded: bool,
     #[serde(default)]
     pub subtitle: String,
+    /// 授权根目录稳定键（对齐上游 `MediaLibraryIndex` 的 rootKey）。
+    #[serde(default)]
+    pub root_key: String,
+    /// 相对授权根目录的规范路径（统一 '/'），跨根同相对路径绝不共用身份。
+    #[serde(default)]
+    pub relative_path: String,
+    /// 稳定资源引用：`rootKey|relativePath`，用于连播列表移除与纠错精确作用。
+    #[serde(default)]
+    pub resource_id: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -147,9 +156,17 @@ pub fn is_link_entry(entry: &std::fs::DirEntry) -> bool {
 }
 
 /// 根状态探测（对齐上游 `probe()`）：在列文件前区分可读 / 不存在 / 权限撤销 / 非目录。
+pub fn root_key_of(dir: &str) -> String {
+    format!("dir:{}", dir.trim().replace('\\', "/").to_ascii_lowercase())
+}
+
+pub fn resource_id_of(root_key: &str, relative_path: &str) -> String {
+    format!("{}|{}", root_key, relative_path.replace('\\', "/"))
+}
+
 pub fn probe_root(dir: &str) -> MediaRootStatus {
     let path = std::path::Path::new(dir.trim());
-    let root_key = format!("dir:{}", path.to_string_lossy().to_ascii_lowercase());
+    let root_key = root_key_of(dir);
     let meta = match std::fs::metadata(path) {
         Ok(m) => m,
         Err(e) => {
@@ -302,6 +319,13 @@ pub fn scan_report(dirs: Vec<String>, limit: usize, excluded: &HashSet<String>) 
                     .map(|sub| super::subtitle_sidecar_rules::SubtitleSidecar::new(sub.clone(), ""))
                     .collect();
                 super::subtitle_sidecar_rules::SubtitleSidecar::sort_tracks(&mut sidecars);
+                // 稳定身份 = 根目录稳定 id + 规范相对路径；绝对路径只留在索引内供宿主解析。
+                let root_key = root_key_of(trimmed);
+                let relative = canonical_file
+                    .strip_prefix(&canonical)
+                    .unwrap_or(std::path::Path::new(&name));
+                let relative_path = relative.to_string_lossy().replace('\\', "/");
+                let resource_id = resource_id_of(&root_key, &relative_path);
                 out.push(LocalMediaFile {
                     path: path_str.clone(),
                     name: name.clone(),
@@ -309,8 +333,11 @@ pub fn scan_report(dirs: Vec<String>, limit: usize, excluded: &HashSet<String>) 
                     modified_ms: modified,
                     folder: folder_name(&folder),
                     sidecars: sidecars.into_iter().map(|s| s.name).collect(),
-                    excluded: excluded.contains(&path_str),
+                    excluded: excluded.contains(&path_str) || excluded.contains(&resource_id),
                     subtitle: folder_name(&folder),
+                    root_key,
+                    relative_path,
+                    resource_id,
                 });
             }
         }
@@ -356,9 +383,24 @@ pub fn playlist_for<'a>(files: &'a [LocalMediaFile], selected: &'a LocalMediaFil
 
 /// 加入 / 移出同目录连播列表（对齐 upstream togglePlaylist）。
 pub fn toggle_excluded(excluded: &[String], path: &str) -> Vec<String> {
+    toggle_excluded_resource(excluded, path, "")
+}
+
+/// 按稳定资源引用精确作用；同相对路径的两个授权根不会互相影响。
+/// 兼容旧数据里以绝对路径保存的移出记录。
+pub fn toggle_excluded_resource(excluded: &[String], path: &str, resource_id: &str) -> Vec<String> {
     let mut set: HashSet<String> = excluded.iter().cloned().collect();
-    if !set.remove(path) {
-        set.insert(path.to_string());
+    let key = if !resource_id.trim().is_empty() {
+        resource_id.trim().to_string()
+    } else {
+        path.trim().to_string()
+    };
+    let mut removed = set.remove(&key);
+    if !removed && key != path.trim() {
+        removed = set.remove(path.trim());
+    }
+    if !removed {
+        set.insert(key);
     }
     let mut out: Vec<String> = set.into_iter().collect();
     out.sort();
@@ -396,6 +438,8 @@ mod tests {
             path: format!("D:\\Movies\\{folder}\\{name}"),
             name: name.into(), size: 1, modified_ms: 0,
             folder: folder.into(), sidecars: vec![], excluded: false, subtitle: folder.into(),
+            root_key: "dir:d:\\movies".into(), relative_path: format!("{folder}/{name}"),
+            resource_id: format!("dir:d:\\movies|{folder}/{name}"),
         };
         let files = vec![
             mk("Season 1", "片段10.mp4"),

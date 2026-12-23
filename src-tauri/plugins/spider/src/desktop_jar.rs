@@ -9,6 +9,9 @@ use std::time::Duration;
 
 use crate::desktop_runtime::{d2j_class_path, Paths, SHIM_JARS};
 
+#[path = "../../../src/services/dex_big_string.rs"]
+mod dex_big_string;
+
 const CONVERTED_REV: u32 = 3;
 
 #[derive(Clone, Debug)]
@@ -102,6 +105,77 @@ fn dex2jar(java: &Path, d2j_cp: &str, raw: &Path, part: &Path) -> Result<(), Str
         return Err(format!("dex2jar 转换失败: {}", &tail[..tail.len().min(120)]));
     }
     Ok(())
+}
+
+/// DEX 超限字符串常量预修补（对齐上游 `dex_big_string.dart` / `jar_spider.dart::_prepatchBigStrings`）。
+/// 把超过 class 常量池 65535 字节上限的字符串换成短占位符，保存 sidecar 供 BigStrRepair 还原；
+/// 没有超限常量时返回 None，调用方照常用原包转换。
+fn prepatch_dex_big_strings(raw: &Path, part: &Path) -> Option<(PathBuf, PathBuf)> {
+    let bytes = std::fs::read(raw).ok()?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let patched_jar = PathBuf::from(format!("{}.dexpatch.jar", part.display()));
+    let sidecar = PathBuf::from(format!("{}.bigstr", part.display()));
+    let mut hits = Vec::new();
+    let mut changed = false;
+    let out = std::fs::File::create(&patched_jar).ok()?;
+    let mut zw = zip::ZipWriter::new(out);
+    let opts = zip::write::SimpleFileOptions::default();
+    for i in 0..archive.len() {
+        let mut f = archive.by_index(i).ok()?;
+        let name = f.name().to_string();
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).ok()?;
+        if name.to_lowercase().ends_with(".dex") {
+            let patch = dex_big_string::patch_dex_big_strings(&data, hits.len());
+            if patch.patched() {
+                changed = true;
+                hits.extend(patch.hits);
+                data = patch.bytes;
+            }
+        }
+        zw.start_file(&name, opts).ok()?;
+        zw.write_all(&data).ok()?;
+    }
+    zw.finish().ok()?;
+    if !changed {
+        let _ = std::fs::remove_file(&patched_jar);
+        return None;
+    }
+    std::fs::write(&sidecar, dex_big_string::encode_big_string_sidecar(&hits)).ok()?;
+    log::warn!("[JarManager] {}", dex_big_string::describe_big_string_hits(&hits));
+    Some((patched_jar, sidecar))
+}
+
+/// 用 BigStrRepair 把 dex2jar 产物里的占位符还原成完整字符串（失败保留原产物）。
+fn restore_big_strings(
+    java: &Path,
+    d2j_cp: &str,
+    bridge: &Path,
+    product: &Path,
+    sidecar: &Path,
+) -> Option<PathBuf> {
+    let tool = bridge.parent()?.join("bigstr-repair.jar");
+    if !tool.exists() { return None; }
+    let work = PathBuf::from(format!("{}.bigstr.jar", product.display()));
+    let cp = format!("{};{}", tool.display(), d2j_cp);
+    let mut cmd = Command::new(java);
+    crate::desktop_runtime::no_window(&mut cmd);
+    let ok = cmd
+        .args(["-Xmx384m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-Dfile.encoding=UTF-8",
+               "-cp", &cp, "com.kniephos.jarfix.BigStrRepair"])
+        .arg(sidecar).arg(product).arg(&work)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    if ok
+        && std::fs::metadata(&work).map(|m| m.len()).unwrap_or(0) > 1024
+        && zip_names(&work).iter().any(|n| n.to_lowercase().ends_with(".class"))
+    {
+        Some(work)
+    } else {
+        let _ = std::fs::remove_file(&work);
+        None
+    }
 }
 
 /// DexJarRepair：native-bridge.jar 的修 classifier，失败保留原产物。
@@ -202,12 +276,19 @@ fn prepare_one(spec: &JarSpec, java: &Path, d2j_cp: &str, paths: &Paths) -> Resu
     log::info!("[JarManager] {} 开始 dex2jar 转换（较慢）…", &spec.key[..spec.key.len().min(8)]);
     let part = paths.converted.join(format!("{}.part.jar", spec.key));
     let _ = std::fs::remove_file(&part);
-    dex2jar(java, d2j_cp, &raw, &part)?;
+    let prepatch = prepatch_dex_big_strings(&raw, &part);
+    let dex_input = prepatch.as_ref().map(|(p, _)| p.as_path()).unwrap_or(&raw);
+    dex2jar(java, d2j_cp, dex_input, &part)?;
     let mut product = part.clone();
     let bridge = paths.shims.join("native-bridge.jar");
     if bridge.exists() {
         if let Some(work) = repair(java, d2j_cp, &bridge, &raw, &part) {
             product = work;
+        }
+    }
+    if let Some((_, sidecar)) = prepatch.as_ref() {
+        if let Some(restored) = restore_big_strings(java, d2j_cp, &bridge, &product, sidecar) {
+            product = restored;
         }
     }
     merge_assets(&raw, &product);
@@ -295,11 +376,18 @@ fn convert_existing(spec: &JarSpec, raw: &Path, java: &Path, d2j_cp: &str, paths
     log::info!("[JarManager] {} 开始 dex2jar 转换…", &spec.key[..spec.key.len().min(8)]);
     let part = paths.converted.join(format!("{}.part.jar", spec.key));
     let _ = std::fs::remove_file(&part);
-    dex2jar(java, d2j_cp, raw, &part)?;
+    let prepatch = prepatch_dex_big_strings(raw, &part);
+    let dex_input = prepatch.as_ref().map(|(p, _)| p.as_path()).unwrap_or(raw);
+    dex2jar(java, d2j_cp, dex_input, &part)?;
     let mut product = part.clone();
     let bridge = paths.shims.join("native-bridge.jar");
     if bridge.exists() {
         if let Some(work) = repair(java, d2j_cp, &bridge, raw, &part) { product = work; }
+    }
+    if let Some((_, sidecar)) = prepatch.as_ref() {
+        if let Some(restored) = restore_big_strings(java, d2j_cp, &bridge, &product, sidecar) {
+            product = restored;
+        }
     }
     merge_assets(raw, &product);
     let _ = std::fs::remove_file(&target);

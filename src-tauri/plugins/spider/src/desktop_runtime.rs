@@ -10,6 +10,9 @@ use std::process::Command;
 #[cfg(desktop)]
 use tauri::{Manager, Runtime};
 
+#[path = "../../../src/services/bundled_runtime.rs"]
+mod bundled_runtime;
+
 /// Windows 下隐藏后台子进程（java.exe）的控制台窗口。
 /// 只影响窗口显示，不影响 stdin/stdout/stderr 管道通信。非 Windows 为空操作。
 pub(crate) fn no_window(cmd: &mut Command) {
@@ -203,7 +206,11 @@ pub fn prepare_resources<R: Runtime>(
     // find_java_plain 只查 data/jre，因此必须先在这里落地。
     let bundled_jre = base.join("jvm").join("jre");
     let data_jre = paths.root.join("jre");
-    if !data_jre.join("bin/java.exe").exists() && bundled_jre.join("bin/java.exe").exists() {
+    // 对齐上游 BundledRuntime.directMode：安装目录可写时直连随包 JRE，不复制整份副本。
+    let direct = bundled_runtime::direct_mode("jvm/jre", None);
+    if direct.is_some() {
+        log::info!("[JvmRuntime] 随包 JRE 直连模式，无需复制到 userdata");
+    } else if !data_jre.join("bin/java.exe").exists() && bundled_jre.join("bin/java.exe").exists() {
         if let Err(e) = copy_dir_recursive(&bundled_jre, &data_jre) {
             log::warn!("[JvmRuntime] JRE 释放失败: {e}（将尝试 JAVA_HOME/PATH）");
         } else {
@@ -218,20 +225,27 @@ pub fn prepare_resources<R: Runtime>(
 /// 定位 java 可执行文件：随包 jre > JAVA_HOME > PATH。要求版本 >= 17。
 pub fn find_java<R: Runtime>(app: &impl Manager<R>) -> Result<PathBuf, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    // 随包完整 JRE（CI 下载 Temurin JRE 17 放到 resources/jvm/jre/，首次释放到 data/jre）。
+    // 随包完整 JRE（CI 下载 Temurin JRE 17 放到 resources/jvm/jre/）。
+    // 安装目录可写时直连随包目录，否则复制到 data/jre（保持与 mpv 一致的可写策略）。
+    let direct = bundled_runtime::direct_mode("jvm/jre", None);
+    if let Some(ref dir) = direct {
+        let exe = dir.join("bin/java.exe");
+        if exe.exists() {
+            candidates.push(exe);
+        }
+    }
     if let Some(base) = resource_base(app) {
         let bundled = base.join("jvm").join("jre");
         let data_jre = app.path().app_data_dir().unwrap_or_default().join("jre");
-        for exe in [data_jre.join("bin/java.exe"), bundled.join("bin/java.exe")] {
-            if exe.exists() {
-                candidates.push(exe);
-            }
-        }
-        // 若随包 JRE 是目录且数据目录还没释放，先整体复制到 data/jre（保持与 mpv 一致的可写策略）。
-        let data_jre = app.path().app_data_dir().unwrap_or_default().join("jre");
         if !data_jre.join("bin/java.exe").exists() && bundled.join("bin/java.exe").exists() {
-            copy_dir_recursive(&bundled, &data_jre)?;
-            candidates.insert(0, data_jre.join("bin/java.exe"));
+            if direct.is_none() {
+                copy_dir_recursive(&bundled, &data_jre)?;
+                candidates.push(data_jre.join("bin/java.exe"));
+            } else {
+                candidates.push(bundled.join("bin/java.exe"));
+            }
+        } else if data_jre.join("bin/java.exe").exists() {
+            candidates.push(data_jre.join("bin/java.exe"));
         }
     }
     if let Ok(home) = std::env::var("JAVA_HOME") {

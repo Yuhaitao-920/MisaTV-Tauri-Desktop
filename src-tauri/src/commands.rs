@@ -902,9 +902,21 @@ pub fn validate_backup(json: String) -> Result<BackupValidation, String> {
 /// 从 JSON 备份恢复状态；仅覆盖已知字段，未知字段忽略。
 /// 调用前端必须先走 validate_backup 并让用户确认；此处做第二道类型校验防止绕过。
 #[tauri::command]
-pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize, String> {
+pub fn import_backup(store: State<'_, StateStore>, json: String, confirm: Option<bool>) -> Result<usize, String> {
+    // 上游 backup_import_policy：在归一化之前按原始来源守卫四类个人数据，
+    // 混合好坏整类拒绝、Win-Box 非字符串令牌绝不 toString、缺失/未知格式保留本地。
+    let decision = services::backup_import_policy::decide_backup_import(&json, confirm.unwrap_or(true));
+    if decision.has_corrupted() {
+        return Err(format!(
+            "备份个人数据损坏，已拒绝导入：\n{}",
+            decision.preview_lines().join("\n")
+        ));
+    }
+    if decision.needs_confirmation() {
+        return Err("备份包含待确认覆盖的个人数据，请先在预览中确认".to_string());
+    }
     let normalized = services::backup_data::normalize_backup(&json)?;
-    let value = normalized.native;
+    let value = services::backup_import_policy::prepare_backup_restore_data(&normalized.native, &decision);
     // 原生备份是完整 AppState；旧版 Win-Box / user-config 归一为补丁，
     // 按字段合入现有状态，绝不覆盖当前主题/成员/运行时设置。
     if normalized.kind == "native" {
@@ -2854,6 +2866,88 @@ pub fn open_log_dir(app: tauri::AppHandle) -> Result<String, String> {
     services::app_log::open_directory(&app)
 }
 
+/// 打开受控下载目录（对齐上游 `download_folder_io.dart::openDownloadFolder`）。
+#[tauri::command]
+pub fn open_download_folder(app: tauri::AppHandle) -> Result<String, String> {
+    let dir = services::download::downloads_dir(&app)?;
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer.exe")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("无法打开下载目录: {e}"))?;
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = dir;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+/// 备份导入决策预览（对齐上游 `backup_import_policy.dart::decideBackupImport`）。
+#[tauri::command]
+pub fn backup_import_preview(json: String, confirm: Option<bool>) -> serde_json::Value {
+    let decision = services::backup_import_policy::decide_backup_import(&json, confirm.unwrap_or(false));
+    serde_json::json!({
+        "format": decision.format.wire(),
+        "hasCorrupted": decision.has_corrupted(),
+        "needsConfirmation": decision.needs_confirmation(),
+        "previewLines": decision.preview_lines(),
+        "categories": decision.categories.iter().map(|c| serde_json::json!({
+            "category": c.category,
+            "presence": c.presence.wire(),
+            "action": c.action.wire(),
+            "count": c.imported_value.len(),
+            "reason": c.reason,
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// 观察本机 `/play` 请求的 HTTP 状态（对齐上游 `relay/play_response_watch.dart`）。
+#[tauri::command]
+pub fn play_response_watch_start(relay_url: String) -> Option<String> {
+    services::play_response_watch::start(&relay_url)
+}
+
+#[tauri::command]
+pub fn play_response_watch_status(query: String) -> Option<u16> {
+    services::play_response_watch::status_of(&query)
+}
+
+#[tauri::command]
+pub fn play_response_watch_close(query: String) {
+    services::play_response_watch::close(&query);
+}
+
+/// 注册起播预热令牌（对齐上游 `relay/playback_start.dart`），返回 token 与带 warm 的入口地址。
+/// 只传入本次剧集的首片 / 清单字节；客户端切集或退出时调用 playback_warm_detach。
+#[tauri::command]
+pub fn playback_warm_start(
+    url: String,
+    playlist: Option<String>,
+    segment: Option<String>,
+    bytes_base64: String,
+    content_type: Option<String>,
+    relay_url: String,
+) -> Result<serde_json::Value, String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes_base64.trim())
+        .map_err(|e| format!("预热数据解码失败: {e}"))?;
+    let (token, entry) = services::playback_start::start(
+        url,
+        playlist,
+        segment,
+        bytes,
+        content_type.unwrap_or_default(),
+        &relay_url,
+    );
+    Ok(serde_json::json!({ "token": token, "entry": entry }))
+}
+
+#[tauri::command]
+pub fn playback_warm_detach(token: String) -> bool {
+    services::playback_start::detach(&token)
+}
+
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
 #[tauri::command]
 pub fn read_logs(app: tauri::AppHandle, max_lines: usize) -> Result<String, String> {
@@ -3453,9 +3547,15 @@ pub fn local_media_scan(
 pub fn local_media_toggle_playlist(
     store: State<'_, StateStore>,
     path: String,
+    resource_id: Option<String>,
 ) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
     let state = store.snapshot();
-    let excluded = services::local_media::toggle_excluded(&state.local_media_excluded, &path);
+    // 对齐上游 media_library_index：按 rootKey|relativePath 精确作用，跨根同相对路径不串扰。
+    let excluded = services::local_media::toggle_excluded_resource(
+        &state.local_media_excluded,
+        &path,
+        resource_id.as_deref().unwrap_or(""),
+    );
     store.mutate(|s| s.local_media_excluded = excluded.clone())?;
     let set: std::collections::HashSet<String> = excluded.into_iter().collect();
     let report = services::local_media::scan_report(state.local_media_dirs.clone(), 800, &set);

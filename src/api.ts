@@ -1203,8 +1203,19 @@ export async function validateBackup(json: string): Promise<BackupValidation> {
   return invoke<BackupValidation>('validate_backup', { json });
 }
 
-export async function importBackup(json: string): Promise<number> {
-  return invoke<number>('import_backup', { json });
+export async function importBackup(json: string, confirm?: boolean): Promise<number> {
+  return invoke<number>('import_backup', { json, confirm });
+}
+
+/** 备份导入四类个人数据决策预览（对齐上游 backup_import_policy.dart）。 */
+export async function backupImportPreview(json: string, confirm = false): Promise<{
+  format: string;
+  hasCorrupted: boolean;
+  needsConfirmation: boolean;
+  previewLines: string[];
+  categories: Array<{ category: string; presence: string; action: string; count: number; reason: string }>;
+}> {
+  return invoke('backup_import_preview', { json, confirm });
 }
 
 /** 保存片头片尾设置（对齐上游 putResourceSkipRecord：资源级清理旧记录后写入当前一条）。 */
@@ -1252,6 +1263,40 @@ export async function exportLogs(): Promise<string> {
 /** 打开运行日志所在目录（对齐上游 AppLog.openDirectory）。 */
 export async function openLogDir(): Promise<string> {
   return invoke<string>('open_log_dir');
+}
+
+/** 打开受控下载目录（对齐上游 torrent/download_folder_io.dart）。 */
+export async function openDownloadDir(): Promise<string> {
+  return invoke<string>('open_download_folder');
+}
+
+/** 观察本机 /play 响应状态（对齐上游 relay/play_response_watch.dart）。 */
+export async function playResponseWatchStart(relayUrl: string): Promise<string | null> {
+  return invoke<string | null>('play_response_watch_start', { relayUrl });
+}
+
+export async function playResponseWatchStatus(query: string): Promise<number | null> {
+  return invoke<number | null>('play_response_watch_status', { query });
+}
+
+export async function playResponseWatchClose(query: string): Promise<void> {
+  return invoke<void>('play_response_watch_close', { query });
+}
+
+/** 注册起播预热令牌并返回带 warm 的入口地址（对齐上游 relay/playback_start.dart）。 */
+export async function playbackWarmStart(input: {
+  url: string;
+  playlist?: string;
+  segment?: string;
+  bytesBase64: string;
+  contentType?: string;
+  relayUrl: string;
+}): Promise<{ token: string; entry: string }> {
+  return invoke('playback_warm_start', input);
+}
+
+export async function playbackWarmDetach(token: string): Promise<boolean> {
+  return invoke<boolean>('playback_warm_detach', { token });
 }
 
 /** 应用内直接查看最近一份运行日志（倒序取末尾 maxLines 行）。 */
@@ -2662,6 +2707,10 @@ export interface LocalMediaFile {
   folder?: string;
   sidecars?: string[];
   excluded?: boolean;
+  /** 授权根稳定键 + 规范相对路径（跨根身份隔离，对齐上游 media_library_index）。 */
+  rootKey?: string;
+  relativePath?: string;
+  resourceId?: string;
 }
 
 export interface LanDevice {
@@ -2717,8 +2766,8 @@ export async function localMediaScanReport(limit = 800): Promise<LocalMediaScanR
   return invoke<LocalMediaScanReport>('local_media_scan_report', { limit });
 }
 
-export async function localMediaTogglePlaylist(path: string): Promise<LocalMediaFile[]> {
-  return invoke<LocalMediaFile[]>('local_media_toggle_playlist', { path });
+export async function localMediaTogglePlaylist(path: string, resourceId?: string): Promise<LocalMediaFile[]> {
+  return invoke<LocalMediaFile[]>('local_media_toggle_playlist', { path, resourceId });
 }
 
 export async function localMediaResetIndex(): Promise<LocalMediaFile[]> {

@@ -12,7 +12,7 @@ import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.08';
+export const APP_VERSION = 'v3.09';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -93,6 +93,7 @@ export interface SettingsHandlers {
   onStreamCacheInfo?: () => void;
   onPickPlayer?: () => void;
   onPickMagnetDir?: () => void;
+  onOpenDownloadDir?: () => void;
   onDownloadMpvExt?: () => void;
   onSpecialThanks?: () => void;
 }
@@ -453,6 +454,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${chipRow('downloadBackend', '下载后端', ['本机下载', '优先迅雷云盘'], s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载', '切换后磁力链接与下载入口按所选后端执行；未登录迅雷时自动回退')}
         ${toggleRow('magnetPreferThunder', '磁力优先使用迅雷云盘', s.magnetPreferThunder ?? false, '先提交到迅雷云盘离线下载，云端完成后播放；未登录、关闭或失败时回退系统播放器')}
         ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
+        ${actionRow('open-download-dir', '打开下载目录', '›', '在系统文件管理器中打开受控下载目录（对齐上游 openDownloadFolder）')}
       `, false, `下载后端：${s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载'} · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
       ${section('协同与媒体', 'group', '', `
         ${navRow('page:follow', '追剧中心', '逐集标记 / 追剧日历 / 更新提醒 / 家庭成员 / 年度报告 / 线路管理')}
@@ -699,6 +701,7 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'default-player': h.onFeature?.('default-player'); break;
     case 'third-party-player': h.onPickPlayer?.(); break;
     case 'magnet-dir': h.onPickMagnetDir?.(); break;
+    case 'open-download-dir': h.onOpenDownloadDir?.(); break;
     case 'download-mpv-ext': h.onDownloadMpvExt?.(); break;
     case 'play-diagnosis': h.onFeature?.('play-diagnosis'); break;
     case 'spider-debug': h.onFeature?.('spider-debug'); break;

@@ -113,6 +113,29 @@ pub fn start(data_dir: std::path::PathBuf) {
             } else {
                 &direct_client
             };
+            // 对齐上游 relay/play_response_watch.dart + playback_start.dart：
+            // 观察本次 /play 的 HTTP 状态（旧请求迟到不污染重试），并让起播预热令牌
+            // 直通首片 / 清单，避免播放器起播时再回源一次。
+            let watch_keys = super::play_response_watch::on_request(request.url());
+            let requested_url = format!("http://127.0.0.1:9978{}", request.url());
+            if let Some(warm) = super::playback_start::serve(&requested_url, request.method().as_str()) {
+                for q in &watch_keys {
+                    super::play_response_watch::record_status(q, 200);
+                }
+                super::play_speed_meter::global_add(warm.body.len() as u64);
+                let mut out = Response::from_data(warm.body).with_status_code(StatusCode(200));
+                if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], warm.content_type.as_bytes()) {
+                    out.add_header(header);
+                }
+                let allow_origin = origin
+                    .filter(|o| !o.trim().is_empty() && !o.eq_ignore_ascii_case("null"))
+                    .unwrap_or("*");
+                if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
+                    out.add_header(header);
+                }
+                let _ = request.respond(out);
+                continue;
+            }
             let client_range = headers.get("range").and_then(|v| super::relay_resume::parse_client_range(v));
             // 对齐上游 stream_cache_io.dart：整段 GET 的小文件先查边播缓存，命中直接读盘；
             // 带 Range 的请求、m3u8 清单与 gzip 响应都不进缓存。
@@ -137,6 +160,7 @@ pub fn start(data_dir: std::path::PathBuf) {
                     if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
                         out.add_header(header);
                     }
+                    for q in &watch_keys { super::play_response_watch::record_status(q, 200); }
                     let _ = request.respond(out);
                     continue;
                 }
@@ -166,6 +190,7 @@ pub fn start(data_dir: std::path::PathBuf) {
             let response = match builder.send() {
                 Ok(r) => r,
                 Err(e) => {
+                    for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
                     let _ = request.respond(
                         Response::from_string(format!("upstream error: {e}"))
                             .with_status_code(StatusCode(502)),
@@ -254,6 +279,7 @@ pub fn start(data_dir: std::path::PathBuf) {
                                 Err(e) => {
                                     log::warn!("[relay] /play 上游提前中断且补取校验失败: {e}");
                                     let _ = request.respond(
+                                    for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
                                         Response::from_string("upstream truncated")
                                             .with_status_code(StatusCode(502)),
                                     );
@@ -264,6 +290,7 @@ pub fn start(data_dir: std::path::PathBuf) {
                         Err(_) => {
                             log::warn!("[relay] /play 上游提前中断且补取失败");
                             let _ = request.respond(
+                            for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
                                 Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
                             );
                             continue;
@@ -272,6 +299,7 @@ pub fn start(data_dir: std::path::PathBuf) {
                 } else if declared_len.is_some() && body.len() < declared_len.unwrap_or(0) as usize {
                     log::warn!("[relay] /play 上游提前中断 received={} expected={:?}", body.len(), declared_len);
                     let _ = request.respond(
+                    for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
                         Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
                     );
                     continue;
@@ -340,6 +368,7 @@ pub fn start(data_dir: std::path::PathBuf) {
             if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
                 out.add_header(header);
             }
+            for q in &watch_keys { super::play_response_watch::record_status(q, status); }
             let _ = request.respond(out);
         }
     });

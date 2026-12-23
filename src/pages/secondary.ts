@@ -420,7 +420,7 @@ export function bindMediaLibrary(
               <span class="sub-list-row__title">${escapeHtml(f.name)}${f.excluded ? ' · 单独播放' : ''}</span>
               <span class="sub-list-row__sub">${(f.size / 1024 / 1024).toFixed(1)} MB${(f.sidecars?.length ?? 0) ? ` · ${f.sidecars!.length} 条随片字幕` : ''}</span>
             </button>
-            <button class="sub-list-row__trail" data-local-toggle="${escapeHtml(f.path)}" title="${f.excluded ? '加入播放列表' : '从播放列表移除'}">${f.excluded ? icons.plus : icons.back}</button>
+            <button class="sub-list-row__trail" data-local-toggle="${escapeHtml(f.path)}" data-local-resource="${escapeHtml(f.resourceId ?? '')}" title="${f.excluded ? '加入播放列表' : '从播放列表移除'}">${f.excluded ? icons.plus : icons.back}</button>
           </div>`).join('')}</div>`).join('')}`;
     box.querySelectorAll<HTMLElement>('[data-local-play]').forEach((row) =>
       row.addEventListener('click', () => {
@@ -436,7 +436,7 @@ export function bindMediaLibrary(
     );
     box.querySelectorAll<HTMLElement>('[data-local-toggle]').forEach((btn) =>
       btn.addEventListener('click', async () => {
-        try { paintLocalFiles(await localMediaTogglePlaylist(btn.dataset.localToggle ?? '')); }
+        try { paintLocalFiles(await localMediaTogglePlaylist(btn.dataset.localToggle ?? '', btn.dataset.localResource || undefined)); }
         catch (e) { showToastDialog(`更新播放列表失败：${describeAppError(e).message}`); }
       }),
     );

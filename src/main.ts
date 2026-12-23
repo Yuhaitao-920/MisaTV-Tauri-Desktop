@@ -8,6 +8,7 @@ import {
   exportBackup,
   exportLogs,
   openLogDir,
+  openDownloadDir,
   exportReport,
   readLogs,
   fetchDetail,
@@ -136,6 +137,7 @@ import { fetchText, localImportRewrite } from './api';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
+import { buildPlaybackTarget } from './playback-target';
 import { EpisodeQualities } from './quality-rules';
 import { effectiveNavPosition } from './nav-position';
 import { classifyFailure, failureText } from './play-rules';
@@ -1241,7 +1243,7 @@ function renderBackupImportDialog() {
         showToast('备份校验未通过，未导入');
         return;
       }
-      await importBackup(validatedText);
+      await importBackup(validatedText, true);
       await store.init();
       void renderTab();
       close();
@@ -5288,6 +5290,9 @@ async function renderTab() {
               void store.patch({ settings: { ...(store.state?.settings ?? {} as AppSettings), thirdPartyPlayer: v.trim() } }).then(() => void renderTab());
             });
         },
+        onOpenDownloadDir: () => {
+          void openDownloadDir().catch((e) => showToast(`打开下载目录失败：${describeAppError(e).message}`));
+        },
         onPickMagnetDir: () => {
           renderPromptDialog('磁力下载位置', '自定义磁力下载目录，留空则使用默认（应用数据目录/bt）。',
             store.state?.settings?.magnetDir ?? '', '留空 = 默认：应用数据目录/bt', (v) => {
@@ -5452,11 +5457,20 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
     }
     // 精确身份续播查询（对齐上游 playback_progress.dart）：完播/近尾/时长不匹配必须从 0 起播，
     // 无痕模式不读取进度；不使用数组下标猜集。
+    // 播放目标身份按上游 buildPlaybackTarget 推导：特辑 / 日期 / 明确集号 / 单片各自独立，
+    // 不再把所有无集号条目一律猜成 S-E1。
+    const targetIdentity = buildPlaybackTarget({
+      episodeName: ep.name || '',
+      episodeIndex: decision.index,
+      totalEpisodes: chosenLine.length,
+      sourceKey: currentVod?.source ?? hr.flag ?? '',
+      vodId: currentVod?.id ?? '',
+    });
     const query = {
       memberId: store.state?.activeViewerId || 'viewer-default',
       scopeKind: 'subscription',
       workId: `${currentVod?.source ?? hr.flag ?? ''}|${currentVod?.id ?? ''}`,
-      episodeToken: canonicalEpisodeTokenForName(ep.name || '') || 'S-E1',
+      episodeToken: targetIdentity.token,
       expectedDurationMs: hr.durationMs,
       allowRecord: !store.state?.settings?.incognito,
     };
