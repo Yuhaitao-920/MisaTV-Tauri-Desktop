@@ -22,7 +22,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::state::StateStore;
 
-pub mod hls_download;
+use super::hls_download;
 
 /// 任务控制标志：0=运行，1=暂停，2=取消。前端 pause/cancel 时写入，后台任务每个分片检查。
 static TASKS: OnceLock<Mutex<HashMap<String, Arc<AtomicU8>>>> = OnceLock::new();

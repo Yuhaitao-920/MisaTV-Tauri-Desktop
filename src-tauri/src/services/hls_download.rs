@@ -16,8 +16,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
-
 use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 use url::Url;
