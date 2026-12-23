@@ -15,6 +15,9 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::desktop_runtime::Paths;
 
+#[path = "../../../src/services/download_mirrors.rs"]
+mod download_mirrors;
+
 const RELEASE_TAG: &str = "runtime-v1";
 const ZIP_NAME: &str = "runtime-jvm.zip";
 
@@ -85,7 +88,7 @@ pub fn ensure_jvm<R: Runtime>(app: &AppHandle<R>, paths: &Paths) -> Result<(), S
     let zip_path = paths.root.join(ZIP_NAME);
     let mut last_err = String::new();
     let mut downloaded = false;
-    for url in mirror_urls() {
+    for url in download_mirrors::rank_with_fallback(mirror_urls()) {
         match download(&url, &part, app) {
             Ok(()) => {
                 if zip_path.exists() {

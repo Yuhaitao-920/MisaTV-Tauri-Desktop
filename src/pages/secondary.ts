@@ -27,6 +27,7 @@ import {
 } from '../api';
 import { escapeHtml } from './home';
 import { fetchMediaServerTimeline } from '../media-server-timeline';
+import { buildSyncDecision, startSecFromPlan, requestResumePlan } from '../media-server-playback';
 import { store } from '../store';
 import {
   davLooksVideo, davParentPath, davSizeLabel, isDavInlinePlayable, wrapDavPlayUrl, DAV_RELAY_BASE,
@@ -233,7 +234,7 @@ function renderLocalMedia(state: AppState | null): string {
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -475,15 +476,16 @@ function openMediaBrowser(
   body: HTMLElement,
   server: MediaServer,
   libs: MediaLibrary[],
-  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }) => void },
+  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number) => void },
 ) {
   let libraryId = libs[0]?.id ?? '';
   let search = '';
+  let currentItems: MediaItem[] = [];
 
   // 对齐上游 resolveEpisode：点播时先请求 PlaybackInfo 拿直链 + Authorization 头，
   // 外挂字幕流随片挂载；失败则回退旧的 streamUrl（原画直通）。
   // 同时拉取媒体服务器时间轴，只把通过区间校验的可靠片头/片尾交给播放器自动跳过。
-  async function playItem(id: string, name: string) {
+  async function playItem(id: string, name: string, item?: MediaItem) {
     let url = await mediaStreamUrl(server, id);
     let headers: Record<string, string> | undefined;
     let sidecars: import('../api').SubtitleSidecar[] | undefined;
@@ -503,13 +505,27 @@ function openMediaBrowser(
         ? Math.round((tl.durationMs - tl.outro.startMs) / 1000) : 0;
       if (introSec > 0 || outroSec > 0) extraSkip = { intro: introSec, outro: outroSec };
     } catch { /* 时间轴不可用时降级，不阻断播放 */ }
-    handlers.onPlay(url, name, headers, sidecars, extraSkip);
+    // 对齐上游 media_server_playback.dart：本机历史与远端已看/进度冲突时返回 choose，
+    // 不猜测起播位置；只有可信计划才带入续播位置。
+    let startAtSec = 0;
+    try {
+      const remote = item
+        ? { positionMs: item.positionMs ?? 0, played: Boolean(item.played) }
+        : null;
+      const decision = buildSyncDecision({ local: null, remote });
+      const plan = await requestResumePlan({
+        decision, serverId: server.id, itemId: id,
+      });
+      startAtSec = startSecFromPlan(plan);
+    } catch { /* 续播计划不可用时从 0 起播 */ }
+    handlers.onPlay(url, name, headers, sidecars, extraSkip, startAtSec);
   }
 
   async function showItems(parentId: string, term = '') {
     body.innerHTML = '<div class="sub-loading">正在读取媒体项…</div>';
     try {
       const items = await mediaItems(server, parentId, term);
+      currentItems = items;
       renderGrid(items);
     } catch (e) {
       body.innerHTML = subEmpty(icons.cloud, '读取失败', String(e));
@@ -558,12 +574,13 @@ function openMediaBrowser(
             bindSubBack(body, () => void showItems(libraryId, search));
             body.querySelectorAll<HTMLElement>('[data-ep-id]').forEach((b) =>
               b.addEventListener('click', async () => {
-                await playItem(b.dataset.epId ?? '', b.dataset.epName ?? name);
+                await playItem(b.dataset.epId ?? '', b.dataset.epName ?? name,
+                  eps.find((e) => e.id === b.dataset.epId));
               }),
             );
           } catch (e) { body.innerHTML = subEmpty(icons.cloud, '读取剧集失败', String(e)); }
         } else {
-          await playItem(id, name);
+          await playItem(id, name, currentItems.find((i) => i.id === id));
         }
       }),
     );

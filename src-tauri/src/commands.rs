@@ -4623,6 +4623,99 @@ pub fn media_server_timeline_parse(args_json: String) -> Result<serde_json::Valu
     Ok(services::media_server_timeline::parse_from_json(&args))
 }
 
+/// 同片同集续播与跨源关联决策（对齐上游 episode_continuation.dart）。
+#[tauri::command]
+pub fn episode_continuation_resolve(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("episode_continuation_resolve: {}", e))?;
+    Ok(services::episode_continuation::resolve_continuation(
+        &services::episode_continuation::args_from_json(&args),
+    ))
+}
+
+/// 同站唯一可信定位：仅自动续播命中时返回目标下标，否则 null。
+#[tauri::command]
+pub fn episode_continuation_locate(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("episode_continuation_locate: {}", e))?;
+    Ok(services::episode_continuation::locate_same_site_episode_index(
+        &services::episode_continuation::args_from_json(&args),
+    )
+    .map(serde_json::Value::from)
+    .unwrap_or(serde_json::Value::Null))
+}
+
+/// 跨源作品对键（与 matcher 同口径，供人工关联决策持久化）。
+#[tauri::command]
+pub fn episode_continuation_pair_key(
+    source_json: String,
+    candidate_json: String,
+) -> Result<String, String> {
+    let source: serde_json::Value =
+        serde_json::from_str(&source_json).map_err(|e| format!("source_json: {}", e))?;
+    let candidate: serde_json::Value =
+        serde_json::from_str(&candidate_json).map_err(|e| format!("candidate_json: {}", e))?;
+    Ok(services::episode_continuation::cross_source_association_pair_key(
+        &source, &candidate,
+    ))
+}
+
+/// 媒体服务器续播计划：冲突/远端已看/未知要求用户选择。
+/// 未显式传 local 时自动从本机历史读取 `media:<serverId>|<itemId>` 进度。
+#[tauri::command]
+pub fn media_server_resume_plan(
+    store: State<'_, StateStore>,
+    args_json: String,
+) -> Result<serde_json::Value, String> {
+    let mut args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("media_server_resume_plan: {}", e))?;
+    if args.get("local").is_none() || args["local"].is_null() {
+        if let (Some(server_id), Some(item_id)) = (
+            args.get("serverId").and_then(serde_json::Value::as_str),
+            args.get("itemId").and_then(serde_json::Value::as_str),
+        ) {
+            if let Ok(snap) = serde_json::to_value(store.snapshot()) {
+                let hist = snap.get("history").and_then(serde_json::Value::as_array)
+                    .cloned().unwrap_or_default();
+                if let Some(local) = services::media_server_playback::local_progress_of(
+                    &hist, server_id, item_id,
+                ) {
+                    args["local"] = local;
+                }
+            }
+        }
+    }
+    Ok(services::media_server_playback::plan_from_json(&args))
+}
+
+/// 媒体服务器本次播放结束归属：只认本次开始之后写入且条目名一致的历史。
+/// history 缺省时自动读取本机历史。
+#[tauri::command]
+pub fn media_server_playback_outcome(
+    store: State<'_, StateStore>,
+    args_json: String,
+) -> Result<serde_json::Value, String> {
+    let mut args: serde_json::Value = serde_json::from_str(&args_json)
+        .map_err(|e| format!("media_server_playback_outcome: {}", e))?;
+    if args.get("history").is_none() {
+        if let Ok(snap) = serde_json::to_value(store.snapshot()) {
+            if let Some(h) = snap.get("history").cloned() {
+                args["history"] = h;
+            }
+        }
+    }
+    Ok(services::media_server_playback::outcome_from_json(&args)
+        .unwrap_or(serde_json::Value::Null))
+}
+
+/// 运行时下载镜像并发测速择优（256KB / 5s 窗口，全不可达回退原顺序）。
+#[tauri::command]
+pub fn mirror_rank(urls_json: String) -> Result<Vec<String>, String> {
+    let urls: Vec<String> =
+        serde_json::from_str(&urls_json).map_err(|e| format!("mirror_rank: {}", e))?;
+    Ok(services::download_mirrors::rank_with_fallback(urls))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

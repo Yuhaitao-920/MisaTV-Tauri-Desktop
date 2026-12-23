@@ -13,6 +13,9 @@ use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Runtime};
 
+#[path = "../../../src/services/download_mirrors.rs"]
+mod download_mirrors;
+
 /// 精确字节数，与 CI 下载步骤校验一致（mpv v0.42.0）。
 const MPV_SIZE: u64 = 123_703_808;
 const RELEASE_TAG: &str = "runtime-v1";
@@ -71,7 +74,7 @@ pub fn ensure_mpv<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<PathBuf,
 
     let mut last_err = String::new();
     let part = PathBuf::from(format!("{}.part", target.display()));
-    for url in mirror_urls() {
+    for url in download_mirrors::rank_with_fallback(mirror_urls()) {
         match download(&url, &part, app) {
             Ok(()) => {
                 if target.exists() {

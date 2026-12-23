@@ -11,7 +11,7 @@ import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.04';
+export const APP_VERSION = 'v3.05';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 

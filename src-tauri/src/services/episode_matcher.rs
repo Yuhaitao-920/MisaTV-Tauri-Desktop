@@ -647,7 +647,7 @@ pub fn match_episode(query: &Value) -> Value {
             reports.push(json!({
                 "workIndex": wi, "workTrusted": false, "weak": work_eval.weak,
                 "rejected": work_eval.rejected, "humanRejected": human_rejected,
-                "splitAssociation": split_association, "matchedEpisodeIndices": [],
+                "splitAssociation": split_association, "matchedEpisodeIndices": Vec::<Value>::new(),
                 "partialClue": false, "reasons": cand_reasons, "workKey": work_key,
             }));
             continue;

@@ -62,7 +62,6 @@ import {
   type LanFlowPayload,
   type LanFlowProgress,
   type XunleiAccount,
-  driveHint,
   hasDriveAccount,
   promptDriveLogin,
   windowMinimize,
@@ -183,6 +182,9 @@ import { sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
 import { ctrlDigitTabIndex, isFindShortcut, isPlainEscape } from './shortcuts';
 import { episodeSignature, matchEpisodeIndex, nextLineCandidates } from './line-match';
 import { resolveLoginProvider } from './drive-provider';
+import { resolveDriveLineHint, shouldPromptDriveLogin, driveLoginPromptText } from './drive-line-hint';
+import { buildSameSiteContinuationArgs, verifyLineSwitchContinuation } from './episode-continuation';
+import { danmakuQueryCandidates, episodeFieldFromName, formatCandidateLabel } from './danmaku-query';
 import { bindSearch, renderSearch, activeSearchRound } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
@@ -3088,7 +3090,11 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       bindMediaLibrary(host, {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
-        onPlay: (url, title, headers, sidecars, extraSkip) => { void enterPlayer(title, url, true, headers, sidecars, extraSkip); },
+        onPlay: (url, title, headers, sidecars, extraSkip, startAtSec) => {
+          // 媒体服务器续播计划给出的安全起播位置（冲突时不猜测，startAtSec=0）。
+          pendingResumeAt = Math.max(0, startAtSec || 0);
+          void enterPlayer(title, url, true, headers, sidecars, extraSkip);
+        },
         onPlayLocal: (path, title, siblings, sidecars) => { void enterLocalPlayer(path, title, siblings, sidecars); },
       });
       break;
@@ -4001,10 +4007,18 @@ function openFeatureFromSettings(feature: string) {
         },
       );
       return;
-    case 'danmaku-api':
+    case 'danmaku-api': {
+      // 对齐上游 danmaku_query.dart：按当前片名生成推荐检索词与集号初值。
+      const dmTitle = currentTitle || store.state?.history?.[0]?.title || '';
+      const dmLabel = dmTitle ? formatCandidateLabel({ title: dmTitle }) : '';
+      const dmCandidates = danmakuQueryCandidates(dmLabel || dmTitle).slice(0, 3);
+      const dmEp = episodeFieldFromName(dmTitle);
+      const dmHint = dmCandidates.length
+        ? `\n推荐弹幕检索词：${dmCandidates.join(' / ')}${dmEp ? `（集号初值 ${dmEp}）` : ''}`
+        : '';
       renderPromptDialog(
         '弹幕接口',
-        '填写弹幕接口地址（每行一个，最多 5 路）。支持返回 XML <d>、JSON 字符串数组或纯文本，播放器会逐路拉取并滚动显示。',
+        `填写弹幕接口地址（每行一个，最多 5 路）。支持返回 XML <d>、JSON 字符串数组或纯文本，播放器会逐路拉取并滚动显示。${dmHint}`,
         (() => { try { return localStorage.getItem('misatv.danmakuUrls') ?? ''; } catch { return ''; } })(),
         'https://…/danmaku.xml',
         (v) => {
@@ -4015,6 +4029,7 @@ function openFeatureFromSettings(feature: string) {
         },
       );
       return;
+    }
     case 'font':
       openHeroFontDialog();
       return;
@@ -4289,6 +4304,24 @@ function switchToNextLine(resumeAt: number): boolean {
     void mpv.destroy().catch(() => {});
     currentEpisodes = next.episodes;
     pendingResumeAt = Math.max(0, resumeAt || 0);
+    // 对齐上游 episode_continuation.dart：换线后异步复核目标集身份，
+    // 版本/片长/季集冲突时提示人工确认，绝不静默把进度带到错误集。
+    const srcKey = siteKeyOf(currentVod?.source) || '';
+    void verifyLineSwitchContinuation(buildSameSiteContinuationArgs({
+      sourceWork: {
+        name: currentTitle,
+        year: currentVod?.year || '',
+        type: '',
+        siteKey: srcKey,
+        vodId: currentVod?.id || '',
+      },
+      sourceEpisodeName: epName || target.name || currentTitle,
+      positionMs: pendingResumeAt * 1000,
+      siteKey: srcKey,
+      flag: next.name,
+      episodes: next.episodes.map((e) => ({ name: e.name })),
+      memberKey: store.state?.activeViewerId || 'default',
+    })).then((v) => { if (!v.ok && v.message) showToast(v.message); });
     // 绕过 enterPlayer 去重锁，直接重新 resolve_play（线路地址变了）。
     void doEnterPlayer(currentTitle, target.url, false);
     return true;
@@ -5459,13 +5492,18 @@ async function doEnterPlayer(
     // > flag 线路名；最后才退回文案模糊匹配。日志佐证：id=base64({"a":"baidu"})、
     // message=[baidu](auth)，旧逻辑 flagHint=quark 直接误判。
     const combined = `${resolveError} ${play.message ?? ''}`;
-    const hint = resolveLoginProvider({ message: combined, descriptor: url, flag })
-      ?? driveHint(`${flag} ${play.message} ${resolveError}`);
+    const provider = resolveLoginProvider({ message: combined, descriptor: url, flag });
+    // 对齐上游 drive_line_hint.dart：B 站线路 optional（无凭据只降画质）绝不弹登录窗；
+    // UC 电视端令牌与不支持扫码的网盘走对应提示，不误弹其它网盘二维码。
+    const lineHint = resolveDriveLineHint({ message: combined, flag });
+    const hint = lineHint ?? (provider
+      ? { provider, name: provider, supported: true, webLogin: false, optional: false, needsToken: false }
+      : null);
     const credentialsMissing = /没有配置|未配置|请先(去)?(配置中心)?登录|需要登录|cookie.*(失效|过期|无效)|未登录/i.test(combined);
     const shareDead = /(404|失效|已取消|不存在|removed)/i.test(combined) && !credentialsMissing;
-    const needLogin = hint && (credentialsMissing || !(await hasDriveAccount(hint))) && !shareDead;
-    if (allowLogin && needLogin) {
-      const ready = await promptDriveLogin(hint, play.message || resolveError, true);
+    const needLogin = hint && (credentialsMissing || !(await hasDriveAccount(hint.provider))) && !shareDead;
+    if (allowLogin && needLogin && shouldPromptDriveLogin(hint)) {
+      const ready = await promptDriveLogin(hint.provider, driveLoginPromptText(hint), true);
       if (ready) {
         // 登录成功后重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
         // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。

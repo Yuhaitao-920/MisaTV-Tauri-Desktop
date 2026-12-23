@@ -3225,3 +3225,87 @@ export async function configProfileMergeExport(selectedIds: string[]): Promise<s
 export async function configProfileExportToFile(selectedIds: string[]): Promise<string> {
   return invoke('config_profile_export_to_file', { selectedIds });
 }
+
+/** v3.05：同片同集续播与跨源关联决策（对齐 episode_continuation.dart）。 */
+export interface ContinuationCandidateArgs {
+  siteKey: string;
+  siteName?: string;
+  flag: string;
+  work: Record<string, unknown>;
+  episodes: Array<Record<string, unknown>>;
+  candidateIndex?: number;
+}
+export interface ContinuationArgs {
+  sourceWork: Record<string, unknown>;
+  sourceEpisode: Record<string, unknown>;
+  positionMs: number;
+  memberKey?: string;
+  incognito?: boolean;
+  associations?: Record<string, unknown>;
+  candidates: ContinuationCandidateArgs[];
+  sameSiteDefaultIndex?: number;
+}
+export interface ContinuationOption {
+  candidateIndex: number;
+  siteKey: string;
+  siteName: string;
+  flag: string;
+  episodeIndex: number;
+  episodeName: string;
+  workName: string;
+  year: string;
+  type: string;
+  suggestedStartMs: number | null;
+  requiresConfirmation: boolean;
+  requiresRuntimeTimelineCheck: boolean;
+  fromStartOnly: boolean;
+  reasonCodes: string[];
+}
+export interface ContinuationResult {
+  status: 'autoPlay' | 'needsConfirmation' | 'noCandidate';
+  message: string;
+  options: ContinuationOption[];
+  chosen: ContinuationOption | null;
+  raw?: Record<string, unknown>;
+}
+export async function episodeContinuationResolve(args: ContinuationArgs): Promise<ContinuationResult> {
+  return invoke('episode_continuation_resolve', { argsJson: JSON.stringify(args) });
+}
+export async function episodeContinuationLocate(args: ContinuationArgs): Promise<number | null> {
+  return invoke('episode_continuation_locate', { argsJson: JSON.stringify(args) });
+}
+export async function episodeContinuationPairKey(
+  source: Record<string, unknown>, candidate: Record<string, unknown>,
+): Promise<string> {
+  return invoke('episode_continuation_pair_key', {
+    sourceJson: JSON.stringify(source), candidateJson: JSON.stringify(candidate),
+  });
+}
+
+/** v3.05：媒体服务器续播计划与本次播放归属（对齐 media_server_playback.dart）。 */
+export interface MediaServerResumePlan {
+  action: 'useLocal' | 'useRemote' | 'fromStart' | 'choose';
+  positionMs: number;
+  needsChoice: boolean;
+  local: Record<string, unknown> | null;
+  remote: Record<string, unknown> | null;
+  reason: string;
+}
+export interface MediaServerPlaybackOutcome {
+  itemId: string;
+  positionMs: number;
+  durationMs: number;
+  played: boolean;
+  updatedAtMs: number;
+}
+export async function mediaServerResumePlan(args: Record<string, unknown>): Promise<MediaServerResumePlan> {
+  return invoke('media_server_resume_plan', { argsJson: JSON.stringify(args) });
+}
+export async function mediaServerPlaybackOutcome(args: Record<string, unknown>): Promise<MediaServerPlaybackOutcome | null> {
+  return invoke('media_server_playback_outcome', { argsJson: JSON.stringify(args) });
+}
+
+/** v3.05：运行时下载镜像并发测速择优（对齐 download_mirrors.dart）。 */
+export async function mirrorRank(urls: string[]): Promise<string[]> {
+  return invoke('mirror_rank', { urlsJson: JSON.stringify(urls) });
+}
