@@ -2002,6 +2002,7 @@ pub async fn subtitle_sidecars_for_webdav(
         return Ok(Vec::new());
     };
     let cfg = services::webdav::WebDavConfig {
+        id: account.id.clone(),
         url: account.url.clone(),
         username: account.username.clone(),
         password: account.password.clone(),

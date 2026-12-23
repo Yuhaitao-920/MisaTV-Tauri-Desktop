@@ -1,3 +1,4 @@
+use base64::Engine;
 use reqwest::blocking::Client;
 use std::time::Duration;
 use tiny_http::{Header, Response, Server, StatusCode};
@@ -7,7 +8,7 @@ use tiny_http::{Header, Response, Server, StatusCode};
 /// 并可递归改写 m3u8 分片与密钥地址、过滤广告片段；
 /// `dav=<id>` 时按本机 WebDAV 服务器凭据注入 Basic 认证。
 pub fn start(data_dir: std::path::PathBuf) {
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         let server = match Server::http("127.0.0.1:9978") {
             Ok(s) => s,
             Err(e) => {
