@@ -254,11 +254,12 @@ pub async fn get_text_with_headers(
         default_client()
     };
     builder = builder.user_agent(user_agent).timeout(Duration::from_secs(20));
-    for (k, v) in headers {
-        builder = builder.header(*k, *v);
-    }
     let client = builder.build().map_err(|e| e.to_string())?;
-    let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let mut req = client.get(url);
+    for (k, v) in headers {
+        req = req.header(*k, *v);
+    }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
     }

@@ -192,7 +192,14 @@ pub fn free_disk_bytes(dir: &str) -> Option<u64> {
     let wide: Vec<u16> = OsStr::new(&folder).encode_wide().chain(Some(0)).collect();
     let mut available = 0u64;
     // SAFETY: `wide` is NUL-terminated and `available` is a valid out-pointer.
-    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), Some(&mut available), None, None) };
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            windows::core::PCWSTR(wide.as_ptr()),
+            Some(&mut available as *mut u64),
+            None,
+            None,
+        )
+    };
     if ok.is_ok() { Some(available) } else { None }
 }
 
