@@ -27,6 +27,7 @@ import {
   type LocalMediaFile, type LanDevice,
 } from '../api';
 import { escapeHtml } from './home';
+import { describeAppError } from '../app-error';
 import { fetchMediaServerTimeline } from '../media-server-timeline';
 import { buildSyncDecision, startSecFromPlan, requestResumePlan } from '../media-server-playback';
 import { store } from '../store';
@@ -436,7 +437,7 @@ export function bindMediaLibrary(
     box.querySelectorAll<HTMLElement>('[data-local-toggle]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         try { paintLocalFiles(await localMediaTogglePlaylist(btn.dataset.localToggle ?? '')); }
-        catch (e) { showToastDialog(`更新播放列表失败：${String(e)}`); }
+        catch (e) { showToastDialog(`更新播放列表失败：${describeAppError(e).message}`); }
       }),
     );
   };
@@ -455,7 +456,7 @@ export function bindMediaLibrary(
   });
   root.querySelector('[data-local-reset]')?.addEventListener('click', async () => {
     try { paintLocalFiles(await localMediaResetIndex()); }
-    catch (e) { showToastDialog(`清空索引失败：${String(e)}`); }
+    catch (e) { showToastDialog(`清空索引失败：${describeAppError(e).message}`); }
   });
   // 进入本地页时自动扫描一次，避免用户还要多点一次。
   if (store.state?.localMediaDirs?.length) {

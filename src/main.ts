@@ -132,7 +132,10 @@ import {
   offlinePlaybackCheck, cacheDownloadIdentity, offlineSourceRefresh,
   type EpisodeWatchStateStore, type ProgressMergeState,
 } from './api';
-import { fetchText } from './api';
+import { fetchText, localImportRewrite } from './api';
+import { describeAppError } from './app-error';
+import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
+import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
 import { EpisodeQualities } from './quality-rules';
 import { effectiveNavPosition } from './nav-position';
 import { classifyFailure, failureText } from './play-rules';
@@ -315,6 +318,7 @@ let pendingFollowEpisode: { key: string; index: number; name?: string; number?: 
 /** 历史续播源元数据（对齐上游 resolveHistoryResume）：历史条目点击后带入，详情就绪后安全定位。 */
 let pendingHistoryResume: {
   id: string; flag?: string; episodeName?: string; rawUrl?: string; resumeSec: number;
+  durationMs?: number; progress?: number; updatedAt?: number;
 } | null = null;
 let currentEpisodes: Array<{ name: string; url: string }> = [];
 /** 沉浸页当前焦点作品（自动匹配标题字体用；对齐上游 hero 卡片的地区/题材）。 */
@@ -507,8 +511,9 @@ function renderTextImportDialog(
   title: string,
   description: string,
   placeholder: string,
-  submit: (text: string) => Promise<number>,
+  submit: (text: string, packageRoot?: string) => Promise<number>,
   onDone: (count: number) => void,
+  withLocalRoot = false,
 ) {
   const el = document.createElement('div');
   el.className = 'overlay';
@@ -517,6 +522,7 @@ function renderTextImportDialog(
       <h2>${title}</h2>
       <p>${description}</p>
       <div class="search-bar"><input id="sub-input" placeholder="${placeholder}" /></div>
+      ${withLocalRoot ? '<div class="search-bar" style="margin-top:8px"><input id="pkg-root" placeholder="本地离线包目录（可选，用于改写 clan:// / assets:// / pkg:// 相对路径）" /></div>' : ''}
       <div class="dialog__actions">
         <button class="btn-ghost" data-close>取消</button>
         <button class="btn-primary" data-import>导入</button>
@@ -532,7 +538,7 @@ function renderTextImportDialog(
     const btn = el.querySelector<HTMLButtonElement>('[data-import]')!;
     btn.textContent = '导入中…';
     try {
-      const count = await submit(text);
+      const count = await submit(text, el.querySelector<HTMLInputElement>('#pkg-root')?.value.trim());
       close();
       await store.init();
       onDone(count);
@@ -716,6 +722,70 @@ function renderProxyDialog(current: ProxyConfig, onSave: (next: ProxyConfig) => 
     el.remove();
   });
   sync();
+}
+
+/**
+ * 下载中心 / 连播预取预算设置对话框（对齐上游 `download_settings.dart`）。
+ * 默认关闭高流量预取；仅 Wi-Fi 与空间/流量上限需要可判断才允许启动。
+ */
+function renderPrefetchSettingsDialog(): void {
+  const cur = parseDownloadSettings(store.state?.settings?.downloadSettings);
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog" style="width:min(520px,92vw)">
+      <h2>下载与连播预取</h2>
+      <p>对齐上游 PrefetchSettings：默认关闭，高流量预取需主动开启；预算不足或网络不满足时只预热当前集，不下载整段。</p>
+      <div class="chip-row" id="pf-mode">
+        ${(['off', 'next', 'nextTwo'] as const).map((m) =>
+          `<button class="btn-ghost btn-ghost--sm ${cur.prefetch.mode === m ? 'is-on' : ''}" data-mode="${m}">${PREFETCH_MODE_LABELS[m]}</button>`).join('')}
+      </div>
+      <label class="setting-item setting-item--toggle" style="margin-top:10px">
+        <span class="setting-item__label">仅 Wi-Fi / 有线网络<small>移动网络或网络未知时不启动预取</small></span>
+        <input id="pf-wifi" type="checkbox" ${cur.prefetch.wifiOnly ? 'checked' : ''} />
+      </label>
+      <label class="setting-item setting-item--toggle">
+        <span class="setting-item__label">看完自动清理缓存<small>仅清理符合条件的托管可清理缓存</small></span>
+        <input id="pf-auto-clean" type="checkbox" ${cur.autoCleanWatched ? 'checked' : ''} />
+      </label>
+      <div class="search-bar" style="margin-top:10px"><input id="pf-space" type="number" min="0" value="${cur.prefetch.spaceLimitMb}" placeholder="预取空间上限 MB（0=不限制但仍要求可判断）" /></div>
+      <div class="search-bar" style="margin-top:8px"><input id="pf-traffic" type="number" min="0" value="${cur.prefetch.trafficLimitMb}" placeholder="预取流量上限 MB" /></div>
+      <div class="search-bar" style="margin-top:8px"><input id="pf-quota" type="number" min="0" value="${cur.cacheQuotaMb}" placeholder="流式缓存配额 MB" /></div>
+      <div class="dialog__actions">
+        <button class="btn-ghost" data-close>取消</button>
+        <button class="btn-primary" data-save>保存</button>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  let mode = cur.prefetch.mode;
+  const sync = () => el.querySelectorAll<HTMLElement>('#pf-mode [data-mode]').forEach((b) => {
+    b.classList.toggle('is-on', b.dataset.mode === mode);
+  });
+  el.querySelectorAll<HTMLElement>('#pf-mode [data-mode]').forEach((b) => b.addEventListener('click', () => {
+    mode = b.dataset.mode as typeof mode;
+    sync();
+  }));
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    const intOf = (id: string, fallback: number, min: number, max: number) => {
+      const n = Number(el.querySelector<HTMLInputElement>(id)?.value);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.trunc(n))) : fallback;
+    };
+    const next: import('./prefetch-settings').DownloadSettings = {
+      prefetch: {
+        mode,
+        wifiOnly: !!el.querySelector<HTMLInputElement>('#pf-wifi')?.checked,
+        spaceLimitMb: intOf('#pf-space', 512, 0, 1 << 30),
+        trafficLimitMb: intOf('#pf-traffic', 200, 0, 1 << 30),
+        estimatedSegmentBytes: cur.prefetch.estimatedSegmentBytes,
+      },
+      autoCleanWatched: !!el.querySelector<HTMLInputElement>('#pf-auto-clean')?.checked,
+      cacheQuotaMb: intOf('#pf-quota', 1024, 0, 1 << 30),
+    };
+    void store.patch({ settings: { ...(store.state!.settings ?? ({} as AppSettings)), downloadSettings: next, prefetchNext: next.prefetch.mode !== 'off' } });
+    el.remove();
+    showToast(`已保存：${PREFETCH_MODE_LABELS[mode]}`);
+  });
 }
 
 /**
@@ -1054,13 +1124,19 @@ function renderSiteManager(
 function renderImportDialog(onDone: () => void) {
   renderTextImportDialog(
     '导入订阅',
-    '粘贴 TVBox JSON 的 URL，或直接粘贴 JSON 内容。本项目不内置任何站源。',
+    '粘贴 TVBox JSON 的 URL，或直接粘贴 JSON 内容。本项目不内置任何站源；本地离线包可同时填写包目录自动把相对路径改写为托管 file://。',
     '订阅 URL 或 JSON',
-    importSubscription,
+    async (text, packageRoot) => {
+      const rewritten = !/^https?:\/\//i.test(text) && packageRoot
+        ? await localImportRewrite(text, packageRoot)
+        : text;
+      return importSubscription(rewritten);
+    },
     (count) => {
       onDone();
       showToast(`已导入 ${count} 个站点`);
     },
+    true,
   );
 }
 
@@ -2219,8 +2295,11 @@ function openSpiderDebugDialog(): void {
           // 对齐上游 spider_failure.dart：原始堆栈旁给出归因与下一步动作。
           if (/fail|error|timeout|异常|失败/i.test(snap.state)) {
             const failure = await spiderFailureClassify(snap.result || snap.state).catch(() => null);
-            if (failure) {
+            const described = describeAppError(snap.result || snap.state);
+            if (failure && failure.kind !== 'unknown') {
               result.textContent = `归因：${failure.title}（${failure.hint}）\n\n${result.textContent}`;
+            } else if (described.kind !== 'unknown') {
+              result.textContent = `归因：${described.message}\n\n${result.textContent}`;
             }
           }
         }
@@ -2235,7 +2314,8 @@ function openSpiderDebugDialog(): void {
     } catch (e) {
       stopPolling();
       const failure = await spiderFailureClassify(String(e)).catch(() => null);
-      status.textContent = `启动失败：${failure ? failure.message : String(e)}`;
+      const described = describeAppError(e);
+      status.textContent = `启动失败：${failure && failure.kind !== 'unknown' ? failure.message : described.message}`;
     }
   });
 }
@@ -2580,7 +2660,7 @@ function openLibraryEntry(id: string, title: string, fromHistory: boolean) {
   if (fromHistory && found && 'progress' in found) {
     const h = found as typeof found & {
       flag?: string; episodeName?: string; rawUrl?: string; url?: string;
-      positionMs?: number; progress?: number;
+      positionMs?: number; progress?: number; durationMs?: number;
     };
     pendingHistoryResume = {
       id,
@@ -2588,6 +2668,9 @@ function openLibraryEntry(id: string, title: string, fromHistory: boolean) {
       episodeName: h.episodeName,
       rawUrl: h.rawUrl || h.url,
       resumeSec: h.positionMs ? h.positionMs / 1000 : (h.progress ?? 0),
+      durationMs: h.durationMs,
+      progress: h.progress,
+      updatedAt: h.updatedAt,
     };
   }
   const hFound = found as (typeof found & {
@@ -3953,6 +4036,9 @@ function openFeatureFromSettings(feature: string) {
     return store.patch({ settings: { ...s, [key]: value } });
   };
   switch (feature) {
+    case 'prefetchNext':
+      renderPrefetchSettingsDialog();
+      return;
     case 'doh-diag':
       renderDohDiagnoseDialog();
       return;
@@ -5361,7 +5447,27 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
       showToast('未定位到续播集，请手动选择');
       return true;
     }
-    pendingResumeAt = Math.max(0, hr.resumeSec);
+    // 精确身份续播查询（对齐上游 playback_progress.dart）：完播/近尾/时长不匹配必须从 0 起播，
+    // 无痕模式不读取进度；不使用数组下标猜集。
+    const query = {
+      memberId: store.state?.activeViewerId || 'viewer-default',
+      scopeKind: 'subscription',
+      workId: `${currentVod?.source ?? hr.flag ?? ''}|${currentVod?.id ?? ''}`,
+      episodeToken: canonicalEpisodeTokenForName(ep.name || '') || 'S-E1',
+      expectedDurationMs: hr.durationMs,
+      allowRecord: !store.state?.settings?.incognito,
+    };
+    const identity = playbackProgressKey(query);
+    const verdict = lookupPlaybackProgress(query, identity.key ? {
+      [identity.key]: {
+        key: identity.key,
+        status: (hr.progress ?? 0) >= 0.99 ? 'watched' : 'watching',
+        positionMs: Math.max(0, hr.resumeSec) * 1000,
+        durationMs: hr.durationMs ?? 0,
+        updatedAtMs: hr.updatedAt ?? 0,
+      },
+    } : {});
+    pendingResumeAt = Math.max(0, verdict.positionMs / 1000);
     pendingFollowEpisode = { key: ep.url, index: -1, name: ep.name };
     consumeFollowResume();
     return true;

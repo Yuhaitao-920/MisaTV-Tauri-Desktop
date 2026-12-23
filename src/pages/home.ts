@@ -3,18 +3,24 @@ import { relayImageUrl } from '../api';
 import avatarUrl from '../assets/avatar.png';
 import type { Vod, VodCategory } from '../api';
 import { getQuotes, subscribeQuotes } from '../quote-store';
+import { applyCoverFallback } from '../cover-resolver';
+
+declare global {
+  interface Window { __misatvCoverFallback?: typeof applyCoverFallback; }
+}
+window.__misatvCoverFallback = applyCoverFallback;
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 }
 
-/** 海报 HTML：走 /img 中继；加载失败时隐藏破图，露出底层首字占位（对齐上游 errorBuilder）。 */
+/** 海报 HTML：走 /img 中继；加载失败时按片名查豆瓣封面兜底，仍失败则隐藏破图露出首字占位。 */
 export function coverHtml(cover: string | null | undefined, title: string, lazy = true): string {
   const ph = `<div class="poster__placeholder">${escapeHtml((title || '?').slice(0, 1))}</div>`;
   const src = relayImageUrl(cover);
   if (!src) return ph;
   const lazyAttr = lazy ? ' loading="lazy"' : '';
-  return `${ph}<img class="poster__img"${lazyAttr} src="${escapeHtml(src)}" alt="" onerror="this.style.display='none'">`;
+  return `${ph}<img class="poster__img"${lazyAttr} src="${escapeHtml(src)}" alt="" data-cover-title="${escapeHtml(title || '')}" onerror="window.__misatvCoverFallback?.(this, this.dataset.coverTitle || '')">`;
 }
 
 /** 台词来自 quote-store：首帧为内置兜底，在线一言语句包加载后自动替换（对齐上游 QuoteService）。 */

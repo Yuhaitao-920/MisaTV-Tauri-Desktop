@@ -1,0 +1,91 @@
+/**
+ * 面向用户的统一错误分类（对齐上游 `core/errors/app_error.dart`）。
+ *
+ * 各服务层原本把 SocketException / TimeoutException / HandshakeException
+ * 的英文原文直接透到界面，用户只能看到技术细节、也不知道下一步做什么。
+ * 这里按异常文本归纳成少数几类，统一给出「结论 + 下一步」。
+ * 只做文本判定，不改变调用链；判断不出来时退回 `unknown`。
+ */
+export type AppErrorKind =
+  | 'network'
+  | 'timeout'
+  | 'tls'
+  | 'auth'
+  | 'notFound'
+  | 'rateLimited'
+  | 'server'
+  | 'httpStatus'
+  | 'format'
+  | 'cancelled'
+  | 'unknown';
+
+export interface AppErrorInfo {
+  kind: AppErrorKind;
+  title: string;
+  hint: string;
+  retryable: boolean;
+  /** 给界面用的一行文案。 */
+  message: string;
+}
+
+function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
+  return { kind, title, hint, retryable, message: hint ? `${title}（${hint}）` : title };
+}
+
+function fromStatus(code: number): AppErrorInfo {
+  if (code === 401 || code === 403) {
+    return info('auth', '需要登录或权限不足', '更新网盘 / 站点凭据后重试');
+  }
+  if (code === 404) {
+    return info('notFound', '资源不存在（HTTP 404）', '源站可能已删除该内容，换源试试');
+  }
+  if (code === 429) {
+    return info('rateLimited', '请求过于频繁（HTTP 429）', '稍等一会儿再试');
+  }
+  if (code >= 500) {
+    return info('server', `站点服务异常（HTTP ${code}）`, '稍后重试或换源');
+  }
+  return info('httpStatus', `请求失败（HTTP ${code}）`, '稍后重试或换源');
+}
+
+/** 把任意异常归到一个用户能理解的类别；已知 statusCode 时优先按状态码判断。 */
+export function describeAppError(error: unknown, statusCode?: number | null): AppErrorInfo {
+  if (typeof statusCode === 'number' && Number.isFinite(statusCode)) {
+    return fromStatus(statusCode);
+  }
+  const text = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
+  const lower = text.toLowerCase();
+  const httpCode = /http\s*(\d{3})/.exec(lower);
+  if (httpCode) {
+    const code = Number(httpCode[1]);
+    if (Number.isFinite(code)) return fromStatus(code);
+  }
+  if (!text) {
+    return info('unknown', '请求失败', '可到设置 → 运行日志查看详情', false);
+  }
+  if (lower.includes('timeout') || lower.includes('timed out') || text.includes('超时')) {
+    return info('timeout', '请求超时', '检查网络或代理后重试');
+  }
+  if (lower.includes('handshake') || lower.includes('certificate') || lower.includes('tls') || text.includes('证书')) {
+    return info('tls', '证书校验失败', '检查系统时间、代理证书或更换网络');
+  }
+  if (
+    lower.includes('socketexception') ||
+    lower.includes('connection refused') ||
+    lower.includes('connection reset') ||
+    lower.includes('connection closed') ||
+    lower.includes('failed host lookup') ||
+    lower.includes('network is unreachable') ||
+    text.includes('网络请求失败') ||
+    text.includes('网络连接失败')
+  ) {
+    return info('network', '网络请求失败', '检查网络与代理设置后重试');
+  }
+  if (lower.includes('formatexception') || lower.includes('unexpected character') || text.includes('json 解析')) {
+    return info('format', '返回内容格式不正确', '可能是源站变更或网络劫持，换源或稍后重试');
+  }
+  if (lower.includes('cancel') || text.includes('取消')) {
+    return info('cancelled', '已取消', '', false);
+  }
+  return info('unknown', '请求失败', '可到设置 → 运行日志查看详情');
+}

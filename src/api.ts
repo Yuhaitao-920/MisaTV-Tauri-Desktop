@@ -3,6 +3,7 @@ import { parseQualityChoices, variantName } from './quality-rules';
 import { classifyWebMedia, type WebMediaKind } from './web-media';
 import { parseSidecars, sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
 import { hymsResolve, showHymsCaptcha } from './hyms-captcha';
+import { defaultDownloadSettings } from './prefetch-settings';
 
 // 供外部（播放器清晰度切换）复用；types 层只导出类型，避免运行期循环依赖。
 export type { EpisodeQualities } from './quality-rules';
@@ -210,6 +211,8 @@ export interface AppSettings {
   embeddedSubtitle?: boolean;
   /** 连播预取下一集连接（默认开） */
   prefetchNext?: boolean;
+  /** v3.07：下载中心 / 缓存配额 / 连播预取预算（对齐 download_settings.dart，默认关闭） */
+  downloadSettings?: import('./prefetch-settings').DownloadSettings;
   /** 预加载下一集首个分片（对齐上游 preloadNext，默认关）：需自动连播+边播缓存，播到 80% 后预热 */
   preloadNext?: boolean;
   /** 按剧记住倍速（默认开） */
@@ -562,6 +565,7 @@ export const defaultSettings: AppSettings = {
   timelinePreview: false,
   embeddedSubtitle: false,
   prefetchNext: true,
+  downloadSettings: defaultDownloadSettings,
   preloadNext: false,
   rememberRatePerTitle: true,
   followReminderEnabled: true,
@@ -670,6 +674,11 @@ export function externalPlayerDisplayName(path: string): string {
  */
 export async function launchExternalPlayer(path: string, url: string, seekSec = 0): Promise<boolean> {
   return invoke<boolean>('launch_external_player', { path, url, seekSec });
+}
+
+/** v3.07：本地离线包相对路径改写（对齐 local_import_service_io.dart::rewriteLocalPaths）。 */
+export async function localImportRewrite(text: string, packageRoot = ''): Promise<string> {
+  return invoke<string>('local_import_rewrite', { text, packageRoot });
 }
 
 export async function importSubscription(text: string): Promise<number> {
@@ -1229,8 +1238,11 @@ export async function exportReport(fileName: string, content: string): Promise<s
   return invoke<string>('export_report', { fileName, content });
 }
 
-export async function fetchText(url: string): Promise<string> {
-  return invoke<string>('fetch_text', { url });
+export async function fetchText(
+  url: string,
+  opts?: { userAgent?: string; referer?: string },
+): Promise<string> {
+  return invoke<string>('fetch_text', { url, userAgent: opts?.userAgent, referer: opts?.referer });
 }
 
 export async function exportLogs(): Promise<string> {

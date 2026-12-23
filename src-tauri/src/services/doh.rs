@@ -232,6 +232,15 @@ pub fn client_for_host(host: &str) -> reqwest::ClientBuilder {
 
 /// 异步取文本（用于 fetch_text / 订阅导入等）：必要时先 DoH 解析再发请求。
 pub async fn get_text(url: &str, user_agent: &str) -> Result<String, String> {
+    get_text_with_headers(url, user_agent, &[]).await
+}
+
+/// 带自定义头取文本（用于豆瓣封面补全：移动端 UA + Referer）。
+pub async fn get_text_with_headers(
+    url: &str,
+    user_agent: &str,
+    headers: &[(&str, &str)],
+) -> Result<String, String> {
     let parsed = url::Url::parse(url).map_err(|e| e.to_string())?;
     let host = parsed.host_str().unwrap_or("").to_string();
     let mut builder = if enabled() && crate::services::proxy::effective().is_none() {
@@ -245,6 +254,9 @@ pub async fn get_text(url: &str, user_agent: &str) -> Result<String, String> {
         default_client()
     };
     builder = builder.user_agent(user_agent).timeout(Duration::from_secs(20));
+    for (k, v) in headers {
+        builder = builder.header(*k, *v);
+    }
     let client = builder.build().map_err(|e| e.to_string())?;
     let resp = client.get(url).send().await.map_err(|e| e.to_string())?;
     if !resp.status().is_success() {

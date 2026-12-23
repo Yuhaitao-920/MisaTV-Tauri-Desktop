@@ -9,9 +9,10 @@ import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel, extern
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
+import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.06';
+export const APP_VERSION = 'v3.07';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -423,7 +424,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('rememberRatePerTitle', '按剧记住倍速', s.rememberRatePerTitle ?? true, '每部作品单独记住你选的倍速，下次播放自动恢复（对齐上游 per-title speed）')}
         ${toggleRow('crossSourceResume', '跨源续播', s.crossSourceResume ?? true, '换线路时核对作品/季集/版本，匹配后从上次进度接着看（对齐上游 episode_continuation）')}
         ${valueRow('preferQuality', '画质偏好', ({ auto: '自动', high1080: '优先 1080P', uhd4k: '优先 4K' } as Record<string, string>)[s.preferQuality ?? 'auto'] ?? '自动', '按画质偏好与近期线路表现选源；可在追剧中心 → 线路里手动屏蔽站点/线路')}
-        ${toggleRow('prefetchNext', '连播预取下一集', s.prefetchNext ?? true, '播放当前集时预热下一集连接首字节，切集首帧更快；关闭可省流量')}
+        ${valueRow('prefetchNext', '连播预取', (PREFETCH_MODE_LABELS[parsePrefetchSettings(s.downloadSettings).mode] ?? '关闭'), '默认关闭；高流量预取需主动开启，受仅 Wi-Fi / 空间 / 流量预算限制（对齐上游 PrefetchSettings）')}
         ${toggleRow('preloadNext', '预加载下一集首片', s.preloadNext ?? false, '需开启自动连播和边播缓存；播到 70% 后仅预热本机 /chunk 下一集首片 1024B（对齐上游 NextEpisodePreload.due）')}
         ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
         ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_processor，需 mpv 支持 loudnorm）`)}

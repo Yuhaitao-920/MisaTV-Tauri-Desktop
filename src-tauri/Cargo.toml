@@ -1,6 +1,6 @@
 [package]
 name = "misatv-rust"
-version = "3.6.0"
+version = "3.7.0"
 description = "Rust + Tauri 2 + libmpv client, ported from yagami-hue/MisaTV"
 authors = ["Yuhaitao-920"]
 edition = "2021"
@@ -46,5 +46,5 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
 windows-core = "0.62"

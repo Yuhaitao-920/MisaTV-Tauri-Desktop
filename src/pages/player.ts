@@ -45,6 +45,8 @@ import {
 import { swipeSeekTarget, isHorizontalSeekGesture, swipeSeekHint } from '../seek-gesture';
 import { PlayDiagnosisRecorder, type PlayDiagnosisReport } from '../play-diagnosis';
 import { parseVttIndex, findVttCue, PreviewImageCache, type VttIndex } from '../timeline-preview';
+import { parsePrefetchSettings, prefetchBudget, migratedDownloadSettings } from '../prefetch-settings';
+import { createTimelineSource, createCancel, type CompositeTimelineSource, type TimelineCancel, type TimelineUnitLoader } from '../timeline-source';
 import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../timeline-budget';
 import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
 import { loudnessFilterForMpv } from '../audio-loudness';
@@ -2013,8 +2015,36 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let vttImages: Record<string, string> = {};
   const previewCache = new PreviewImageCache();
   let previewGeneration = 0;
+  /** 对齐上游 timeline_preview_source.dart 的复合 provider 链（trickplay → chapter → vtt → cached → onDemand）。 */
+  let previewSource: CompositeTimelineSource | null = null;
+  let previewCancel: TimelineCancel | null = null;
   if (localPath && s.timelinePreview) {
     const gen = ++previewGeneration;
+    const vttProvider: TimelineUnitLoader = {
+      tileIdentitiesFor: (ms) => {
+        const cue = vttIndex ? findVttCue(vttIndex.cues, ms) : null;
+        return cue ? [cue.identity] : [];
+      },
+      loadIdentified: async (ms, cancel) => {
+        const cue = vttIndex ? findVttCue(vttIndex.cues, ms) : null;
+        if (!cue || cancel.cancelled) return null;
+        const url = previewCache.get(cue.identity) ?? vttImages[cue.imagePath];
+        return url ? { bytes: new TextEncoder().encode(url), identity: cue.identity } : null;
+      },
+    };
+    const cachedProvider: TimelineUnitLoader = {
+      tileIdentitiesFor: () => [],
+      loadIdentified: async (ms) => {
+        const cue = vttIndex ? findVttCue(vttIndex.cues, ms) : null;
+        const url = cue ? previewCache.get(cue.identity) : null;
+        return url ? { bytes: new TextEncoder().encode(url), identity: cue!.identity } : null;
+      },
+    };
+    previewSource = createTimelineSource({
+      localVtt: vttProvider,
+      cached: cachedProvider,
+      providerTimeoutMs: TIMELINE_BUDGET.loadTimeoutMs,
+    });
     // 对齐上游 timeline_preview_internals.dart::runBoundedProvider：
     // 超时或代次变化时先取消并丢弃迟到结果，不让过期缩略图覆盖当前会话。
     void runBoundedProvider(
@@ -2023,7 +2053,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       TIMELINE_BUDGET.loadTimeoutMs,
       () => timelinePreviewData(localPath),
     ).then((data) => {
-      if (!data || gen !== previewGeneration) return;
+      if (!data || gen !== previewGeneration || !previewSource) return;
       vttIndex = parseVttIndex(data.vtt);
       vttImages = data.images;
     }).catch(() => {});
@@ -2062,29 +2092,46 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const chapter = chapters.filter((c) => c.time <= target).pop();
       const label = `${fmt(target)} / ${fmt(duration)}${chapter?.title ? ` · ${chapter.title}` : ''}`;
       const cue = vttIndex ? findVttCue(vttIndex.cues, target * 1000) : null;
-      const img = cue ? (previewCache.get(cue.identity) ?? vttImages[cue.imagePath]) : null;
-      if (img) {
-        if (cue) previewCache.put(cue.identity, img);
-        // 对齐上游 decodeAndEncodeTimelineImage：裁剪矩形与输出尺寸必须落在预算内。
-        const cropBox = cue?.width && cue?.height
-          ? validateTimelineCrop(
-              1,
-              TIMELINE_BUDGET.maxImageDimension,
-              TIMELINE_BUDGET.maxImageDimension,
-              TIMELINE_BUDGET.maxDecodeWidth,
-              TIMELINE_BUDGET.maxDecodeHeight,
-              { x: cue.x ?? 0, y: cue.y ?? 0, width: cue.width, height: cue.height },
-            )
-          : null;
-        const cropStyle = cropBox
-          ? `width:${cropBox.outW}px;height:${cropBox.outH}px;transform:translate(${-(cue!.x ?? 0)}px,${-(cue!.y ?? 0)}px)`
-          : '';
-        preview.innerHTML = `<div class="player-progress__thumb-box"><img class="player-progress__thumb-img" src="${img}" style="${cropStyle}" alt="" /></div><span>${esc(label)}</span>`;
-      } else {
-        preview.textContent = label;
+      const showPreview = (img: string | null) => {
+        if (img && cue) {
+          previewCache.put(cue.identity, img);
+          // 对齐上游 decodeAndEncodeTimelineImage：裁剪矩形与输出尺寸必须落在预算内。
+          const cropBox = cue.width && cue.height
+            ? validateTimelineCrop(
+                1,
+                TIMELINE_BUDGET.maxImageDimension,
+                TIMELINE_BUDGET.maxImageDimension,
+                TIMELINE_BUDGET.maxDecodeWidth,
+                TIMELINE_BUDGET.maxDecodeHeight,
+                { x: cue.x ?? 0, y: cue.y ?? 0, width: cue.width, height: cue.height },
+              )
+            : null;
+          const cropStyle = cropBox
+            ? `width:${cropBox.outW}px;height:${cropBox.outH}px;transform:translate(${-(cue.x ?? 0)}px,${-(cue.y ?? 0)}px)`
+            : '';
+          preview.innerHTML = `<div class="player-progress__thumb-box"><img class="player-progress__thumb-img" src="${img}" style="${cropStyle}" alt="" /></div><span>${esc(label)}</span>`;
+        } else {
+          preview.textContent = label;
+        }
+        preview.hidden = false;
+        preview.style.left = `${ratio * 100}%`;
+      };
+      // 复合 provider 链按单位身份去重；命中缓存立即显示，未命中时经 provider 异步回退。
+      const identities = previewSource?.tileIdentitiesFor(target * 1000) ?? [];
+      const identity = identities[0] ?? cue?.identity ?? '';
+      const img = (identity ? previewCache.get(identity) : null)
+        ?? (cue ? vttImages[cue.imagePath] : null);
+      showPreview(img ?? null);
+      if (!img && previewSource && identity) {
+        if (previewCancel) previewCancel.cancel();
+        previewCancel = createCancel();
+        const token = previewCancel;
+        void previewSource.loadIdentified(target * 1000, token).then((res) => {
+          if (!res || token.cancelled || !seeking) return;
+          const url = new TextDecoder().decode(res.bytes);
+          if (url) showPreview(url);
+        }).catch(() => {});
       }
-      preview.hidden = false;
-      preview.style.left = `${ratio * 100}%`;
     }
   };
   progress?.addEventListener('pointerdown', (e) => { seeking = true; seekToRatio(e.clientX); });
@@ -2892,7 +2939,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
 
     // 连播预取下一集连接（对齐上游 prefetch_controls）：开启后预热下一集连接首字节，
     // 减少切集首帧等待；只建立连接、不缓存整段、不落盘，失败静默不影响当前播放。
-    if (s.prefetchNext && episodes.length > 1) {
+    const pfSettings = s.downloadSettings
+      ? parsePrefetchSettings(s.downloadSettings.prefetch)
+      : migratedDownloadSettings(!!s.prefetchNext).prefetch;
+    const pfVerdict = prefetchBudget({ settings: pfSettings, networkKind: 'ethernet', sessionBytes: 0 });
+    if (pfVerdict.allowed && episodes.length > 1) {
       const nextEp = episodes[(currentEpisode + 1) % episodes.length];
       if (nextEp?.url) {
         void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
@@ -2950,6 +3001,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     clearInterval(dmTimer);
     clearTimeout(clickTimer);
     clearTimeout(skipTapTimer);
+    if (previewCancel) previewCancel.cancel();
+    previewSource?.dispose();
     cancelHold(); // 离开页面时恢复倍速并清掉长按定时器
     // 上报本次有效观看时长（对齐上游 ViewingEvent，用于年度报告）。
     if (viewingActiveMs > 0) ctx.onViewingEvent?.(viewingActiveMs);

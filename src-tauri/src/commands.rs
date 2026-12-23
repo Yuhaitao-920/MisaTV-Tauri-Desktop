@@ -400,6 +400,34 @@ async fn download_subscription(url: &str) -> Result<String, String> {
     ))
 }
 
+/// v3.07：本地离线包导入路径改写（对齐 `local_import_service_io.dart::rewriteLocalPaths`）。
+/// 递归枚举包目录内文件，把 `clan://` / `assets://` / `pkg://` 与相对路径改写为 `file://`。
+#[tauri::command]
+pub fn local_import_rewrite(text: String, package_root: String) -> String {
+    let root = package_root.trim();
+    if root.is_empty() {
+        return text;
+    }
+    fn collect(dir: &std::path::Path, out: &mut Vec<String>, depth: usize) {
+        if depth > 6 || out.len() >= 4000 { return; }
+        let Ok(entries) = std::fs::read_dir(dir) else { return; };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else { continue; };
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || name == "__MACOSX" { continue; }
+            let path = entry.path();
+            if file_type.is_file() {
+                out.push(path.to_string_lossy().into_owned());
+            } else if file_type.is_dir() {
+                collect(&path, out, depth + 1);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    collect(std::path::Path::new(root), &mut files, 0);
+    services::local_import::rewrite_local_paths_with_files(&text, root, &files)
+}
+
 #[tauri::command]
 pub async fn import_subscription(
     store: State<'_, StateStore>,
@@ -2341,8 +2369,18 @@ pub fn export_report(
 
 /// 拉取用户自行配置的弹幕接口文本（XML / JSON / 纯文本），供播放器本地解析。
 #[tauri::command]
-pub async fn fetch_text(url: String) -> Result<String, String> {
-    let text = crate::services::doh::get_text(&url, "MisaTV-Desktop/2.90").await?;
+pub async fn fetch_text(
+    url: String,
+    user_agent: Option<String>,
+    referer: Option<String>,
+) -> Result<String, String> {
+    let ua = user_agent.unwrap_or_else(|| "MisaTV-Desktop/2.90".into());
+    let mut headers: Vec<(&str, &str)> = Vec::new();
+    if let Some(ref r) = referer {
+        headers.push(("Referer", r.as_str()));
+        headers.push(("Accept", "application/json, text/plain, */*"));
+    }
+    let text = crate::services::doh::get_text_with_headers(&url, &ua, &headers).await?;
     if text.len() > 2 * 1024 * 1024 {
         return Err("弹幕接口返回内容超过 2MB".to_string());
     }
@@ -2792,9 +2830,25 @@ pub fn download_open_dir(app: tauri::AppHandle) -> Result<(), String> {
 // ---------- 连播预取（对齐上游 prefetch_controls）：预热下一集连接首字节 ----------
 #[tauri::command]
 pub async fn prefetch_url(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
     url: String,
     headers: Option<HashMap<String, String>>,
 ) -> Result<bool, String> {
+    // 对齐上游 download_settings.dart：默认关闭高流量预取，先过预算门禁再连首片。
+    let state = store.snapshot();
+    let settings = &state.settings.download_settings.prefetch;
+    let free = app.path().app_data_dir().ok()
+        .and_then(|d| services::download_file_ops::free_disk_bytes(&d.to_string_lossy()));
+    let budget = services::prefetch_settings::prefetch_budget(
+        settings,
+        "ethernet",
+        free.map(|v| v.min(i64::MAX as u64) as i64),
+        Some(0),
+    );
+    if !budget.allowed {
+        return Ok(false);
+    }
     let client = crate::services::proxy::client_builder()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::limited(3))

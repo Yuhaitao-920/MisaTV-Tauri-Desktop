@@ -599,6 +599,9 @@ pub struct AppSettings {
     /// 连播预取下一集（对齐上游 prefetch 连接预热：播放开始预热下一集连接）。
     #[serde(default = "default_true")]
     pub prefetch_next: bool,
+    /// v3.07：下载中心 / 缓存配额 / 连播预取预算设置（对齐 download_settings.dart）。
+    #[serde(default)]
+    pub download_settings: crate::services::prefetch_settings::DownloadSettings,
     /// 预加载下一集首个分片（对齐上游 PlayerSettings.preloadNext，默认关）：
     /// 需开启自动连播 + 边播缓存，播放到 80% 后通过本地中继预取下一集首个 HLS 分片。
     #[serde(default)]
@@ -877,6 +880,7 @@ impl Default for AppSettings {
             timeline_preview: false,
             embedded_subtitle: false,
             prefetch_next: true,
+            download_settings: Default::default(),
             preload_next: false,
             remember_rate_per_title: true,
             follow_reminder_enabled: true,
