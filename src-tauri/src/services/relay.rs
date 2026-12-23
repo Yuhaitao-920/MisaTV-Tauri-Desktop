@@ -72,9 +72,14 @@ pub fn start() {
                     continue;
                 }
             }
+            let ng = params.get("ng").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
             let ua = params.get("ua").cloned();
-            let referer = params.get("referer").cloned();
-            let cookie = params.get("cookie").cloned();
+            // 对齐上游 drive_guest.dart：游客直链不能带 Cookie（夸克连 Referer 都不能带）。
+            let (referer, cookie) = super::drive_guest::sanitize_relay_headers(
+                ng,
+                params.get("referer").cloned(),
+                params.get("cookie").cloned(),
+            );
             let rewrite_m3u8 = params.get("m3u8").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
             // 对齐上游 73f58a9aa6：嗅探确认的 HLS 有时无后缀、响应仅 text/plain。
             // hls=1 仅用于本地路由判定，不修改带签名的源地址，也不传给分片。
@@ -309,11 +314,14 @@ fn resolve(uri: &str, base: Option<&reqwest::Url>) -> String {
 }
 
 fn proxy_url(url: &str, params: &std::collections::HashMap<String, String>) -> String {
+    let ng = params.get("ng").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("url", url);
     for key in ["ua", "referer", "cookie"] {
+        if ng && (key == "referer" || key == "cookie") { continue; }
         if let Some(v) = params.get(key) { q.append_pair(key, v); }
     }
+    if ng { q.append_pair("ng", "1"); }
     q.append_pair("tk", super::relay_access::access_token());
     format!("http://127.0.0.1:9978/?{}", q.finish())
 }

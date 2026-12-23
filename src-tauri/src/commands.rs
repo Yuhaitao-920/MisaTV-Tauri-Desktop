@@ -3917,6 +3917,195 @@ pub fn progress_merge_maintenance(
     Ok(serde_json::json!({ "state": state, "events": events }))
 }
 
+// ==== v2.98：一次补齐上游 11 项真缺口（后端命令）====
+
+#[tauri::command]
+pub fn persistent_playback_check(
+    request_json: String,
+    active_member_id: String,
+    active_profile_id: String,
+    work_title: Option<String>,
+    allows_vod: bool,
+    allows_scope: Option<bool>,
+    saved_position_ms: i64,
+) -> Result<serde_json::Value, String> {
+    use services::persistent_playback::{allows_persistent_playback, resolve_start_position, PersistentPlaybackRequest};
+    let request: PersistentPlaybackRequest =
+        serde_json::from_str(&request_json).map_err(|e| e.to_string())?;
+    let (allowed, status) = allows_persistent_playback(
+        &request,
+        &active_member_id,
+        &active_profile_id,
+        work_title.as_deref(),
+        allows_vod,
+        allows_scope,
+    );
+    let resolved = if allowed {
+        resolve_start_position(&request, saved_position_ms)
+    } else {
+        0
+    };
+    Ok(serde_json::json!({
+        "allowed": allowed,
+        "status": status.as_str(),
+        "resolvedStartPositionMs": resolved,
+        "requestId": request.request_id,
+    }))
+}
+
+#[tauri::command]
+pub fn viewing_events_append(
+    state_json: String,
+    events_json: String,
+    viewer_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    use services::viewing_event_store::{append_events, load_events, to_store_json};
+    let current: serde_json::Value =
+        serde_json::from_str(&state_json).unwrap_or(serde_json::json!({"version": 1, "events": []}));
+    let incoming: Vec<serde_json::Value> =
+        serde_json::from_str(&events_json).map_err(|e| e.to_string())?;
+    let existing = load_events(&current);
+    let (events, changed) = append_events(&existing, &incoming, viewer_id.as_deref());
+    let state = to_store_json(&events);
+    Ok(serde_json::json!({ "state": state, "changed": changed, "count": events.len() }))
+}
+
+#[tauri::command]
+pub fn association_decide(
+    state_json: String,
+    decision_json: String,
+    incognito: bool,
+) -> Result<serde_json::Value, String> {
+    use services::association_store::{human_decision, AssociationDecision, AssociationStoreData};
+    let data: AssociationStoreData = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let decision: AssociationDecision =
+        serde_json::from_str(&decision_json).map_err(|e| e.to_string())?;
+    let next = human_decision(&data, decision, incognito, now_millis());
+    Ok(serde_json::to_value(next).map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+pub fn association_suggest(
+    state_json: String,
+    suggestion_json: String,
+    incognito: bool,
+) -> Result<serde_json::Value, String> {
+    use services::association_store::{
+        apply_automatic_suggestion, AssociationDecision, AssociationStoreData,
+    };
+    let data: AssociationStoreData = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let suggestion: AssociationDecision =
+        serde_json::from_str(&suggestion_json).map_err(|e| e.to_string())?;
+    let next = apply_automatic_suggestion(&data, suggestion, incognito, now_millis());
+    Ok(serde_json::to_value(next).map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+pub fn association_undo(state_json: String) -> Result<serde_json::Value, String> {
+    use services::association_store::{undo, AssociationStoreData};
+    let data: AssociationStoreData = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    Ok(serde_json::to_value(undo(&data)).map_err(|e| e.to_string())?)
+}
+
+#[tauri::command]
+pub fn association_list(
+    state_json: String,
+    member_key: String,
+    subscription_key: String,
+) -> Result<serde_json::Value, String> {
+    use services::association_store::{book_for, AssociationStoreData};
+    let data: AssociationStoreData = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({
+        "book": book_for(&data, &member_key, &subscription_key),
+        "undoDepth": data.undo_stack.len(),
+    }))
+}
+
+#[tauri::command]
+pub fn drive_guest_plan(
+    provider: String,
+    response_status: u16,
+    response_text: String,
+    response_content_type: String,
+) -> Result<serde_json::Value, String> {
+    use services::drive_guest::{guest_headers, GuestProvider, GuestResponse, GUEST_WARM_TAG};
+    let p = GuestProvider::parse(&provider)
+        .ok_or_else(|| format!("unknown guest provider: {provider}"))?;
+    let response = GuestResponse {
+        status: response_status,
+        text: response_text,
+        content_type: response_content_type,
+    };
+    let (api_host, ua) = p.api_host_and_ua();
+    Ok(serde_json::json!({
+        "provider": p.as_str(),
+        "apiHost": api_host,
+        "directHost": p.direct_host(),
+        "userAgent": ua,
+        "noCookie": true,
+        "warmTag": GUEST_WARM_TAG,
+        "headers": guest_headers(p, &std::collections::BTreeMap::new()),
+        "ok": response.ok(),
+        "code": response.code(),
+        "errorText": response.error_text(),
+        "looksLikeHtml": response.looks_like_html(),
+    }))
+}
+
+#[tauri::command]
+pub fn external_playlist_create(
+    app: tauri::AppHandle,
+    episodes_json: String,
+    current_index: usize,
+    current_url: Option<String>,
+    relay_base: String,
+) -> Result<serde_json::Value, String> {
+    use services::external_playlist::{write_playlist, ExternalPlaylistEpisode};
+    let episodes: Vec<ExternalPlaylistEpisode> =
+        serde_json::from_str(&episodes_json).map_err(|e| e.to_string())?;
+    let support_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let result = write_playlist(
+        &support_dir,
+        &episodes,
+        current_index,
+        current_url.as_deref(),
+        &relay_base,
+        services::external_playlist::DEFAULT_MAX_SESSIONS,
+    )?;
+    match result {
+        Some((token, path, content)) => Ok(serde_json::json!({
+            "token": token, "path": path, "content": content, "count": episodes.len(),
+        })),
+        None => Ok(serde_json::json!({ "token": "", "path": "", "content": "", "count": 0 })),
+    }
+}
+
+fn tv_assist_guard() -> &'static services::tv_assist_guard::TvAssistGuard {
+    static GUARD: std::sync::OnceLock<services::tv_assist_guard::TvAssistGuard> =
+        std::sync::OnceLock::new();
+    GUARD.get_or_init(services::tv_assist_guard::TvAssistGuard::new)
+}
+
+#[tauri::command]
+pub fn tv_assist_guard_set(blocked: bool) -> Result<serde_json::Value, String> {
+    tv_assist_guard().set_blocked(blocked);
+    Ok(serde_json::json!({ "blocked": tv_assist_guard().blocked() }))
+}
+
+#[tauri::command]
+pub fn tv_assist_intent_dispatch(intent: String) -> Result<serde_json::Value, String> {
+    use services::tv_assist_guard::TvAssistIntent;
+    let parsed = TvAssistIntent::parse(&intent)
+        .ok_or_else(|| format!("unknown tv assist intent: {intent}"))?;
+    let (dispatched, reason) = tv_assist_guard().dispatch(parsed, now_millis() as u64);
+    Ok(serde_json::json!({
+        "dispatched": dispatched,
+        "reason": reason,
+        "intent": parsed.as_str(),
+        "pageKeyHint": parsed.key_hint(),
+    }))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

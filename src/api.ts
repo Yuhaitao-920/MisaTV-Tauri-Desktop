@@ -307,12 +307,16 @@ export interface SourceQualityPrefs {
 export interface ViewingEvent {
   id: string;
   memberId: string;
+  profileId?: string;
   workId: string;
   workTitle: string;
   episodeId: string;
+  sessionId?: string;
   activeMs: number;
   startedAtMs: number;
+  endedAtMs?: number;
   utcOffsetMinutes: number;
+  source?: string;
   incognito: boolean;
 }
 
@@ -417,6 +421,8 @@ export interface AppState {
   liveFavorites?: string[];
   /** 迅雷云盘登录态（只含令牌与设备指纹，不含密码） */
   xunleiAccount?: XunleiAccount;
+  /** 跨源关联账本（对齐上游 association_store.dart） */
+  associationStore?: { decisions: unknown[]; undoStack: unknown[][] };
 }
 
 /** 观看历史条目（对齐上游 HistoryItem，含单集续播元数据）。 */
@@ -2932,4 +2938,74 @@ export async function progressMergeMaintenance(
   return invoke('progress_merge_maintenance', {
     stateJson: JSON.stringify(state), op, key, limit,
   });
+}
+
+/** v2.98：持久播放入口守卫（对齐上游 persistent_playback.dart）。 */
+export interface PersistentPlaybackRequest {
+  requestId: string;
+  memberId: string;
+  scopeKind: string;
+  subscriptionId?: string;
+  mediaScopeId?: string;
+  workId: string;
+  episodeToken: string;
+  sourceKind?: string;
+  resourceRef: string;
+  startPositionMs?: number;
+  resumeMode?: 'resume' | 'fromStart' | 'newSession';
+  allowRecord?: boolean;
+  allowReport?: boolean;
+  launchedAtMs?: number;
+}
+export async function persistentPlaybackCheck(
+  request: PersistentPlaybackRequest,
+  activeMemberId: string,
+  activeProfileId: string,
+  workTitle: string | null,
+  allowsVod: boolean,
+  allowsScope: boolean | null,
+  savedPositionMs: number,
+): Promise<{ allowed: boolean; status: string; resolvedStartPositionMs: number; requestId: string }> {
+  return invoke('persistent_playback_check', {
+    requestJson: JSON.stringify(request), activeMemberId, activeProfileId,
+    workTitle, allowsVod, allowsScope, savedPositionMs,
+  });
+}
+
+/** v2.98：网盘游客态取链契约（对齐上游 drive_guest.dart）。 */
+export async function driveGuestPlan(
+  provider: string,
+  responseStatus: number,
+  responseText: string,
+  responseContentType: string,
+): Promise<{
+  provider: string; apiHost: string; directHost: string; userAgent: string;
+  noCookie: boolean; warmTag: string; headers: Record<string, string>;
+  ok: boolean; code: number | null; errorText: string; looksLikeHtml: boolean;
+}> {
+  return invoke('drive_guest_plan', {
+    provider, responseStatus, responseText, responseContentType,
+  });
+}
+
+/** v2.98：多集 M3U 外部播放列表（对齐上游 external_playlist_io.dart）。 */
+export async function externalPlaylistCreate(
+  episodes: Array<{ name: string; url: string }>,
+  currentIndex: number,
+  currentUrl: string | null,
+  relayBase: string,
+): Promise<{ token: string; path: string; content: string; count: number }> {
+  return invoke('external_playlist_create', {
+    episodesJson: JSON.stringify(episodes), currentIndex, currentUrl, relayBase,
+  });
+}
+
+/** v2.98：TV 助手导航意图与本地确认守卫（对齐上游 tv_assist_host/*）。 */
+export async function tvAssistGuardSet(blocked: boolean): Promise<{ blocked: boolean }> {
+  return invoke('tv_assist_guard_set', { blocked });
+}
+export async function tvAssistIntentDispatch(
+  intent: string,
+): Promise<{ dispatched: boolean; reason: string; intent: string; pageKeyHint: string | null }> {
+  return invoke('tv_assist_intent_dispatch', { intent });
 }

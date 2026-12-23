@@ -40,6 +40,7 @@ import {
   startSleepForDuration, startSleepAtEndOfVideo, checkSleepExpired, handleSleepVideoEnded,
   type SleepTimerState,
 } from '../sleep-timer';
+import { swipeSeekTarget, isHorizontalSeekGesture, swipeSeekHint } from '../seek-gesture';
 import { PlayDiagnosisRecorder, type PlayDiagnosisReport } from '../play-diagnosis';
 import { parseVttIndex, findVttCue, PreviewImageCache, type VttIndex } from '../timeline-preview';
 
@@ -2243,6 +2244,13 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         // 无系统亮度插件：左半屏滑动给出提示，不改变 mpv 音量。
         toast('左半屏为亮度区（本设备未启用）');
       }
+    } else if (isHorizontalSeekGesture(dx, dy, looksLive) && inSafeDragZone(e.clientY)) {
+      // 对齐上游 seek_gesture.dart：横滑微调进度，整屏最多两分钟；进度条仍可定位全片。
+      const rect = surface.getBoundingClientRect();
+      const startMs = lastPos * 1000;
+      const targetMs = swipeSeekTarget(startMs, duration * 1000, dx / Math.max(1, rect.width));
+      void mpv.setProperty('time-pos', String(Math.round(targetMs / 1000))).catch(() => {});
+      toast(swipeSeekHint(startMs, targetMs));
     } else if (Math.abs(dx) < 30 && Math.abs(dy) < 30 && dt < 400) {
       // 对齐上游：单击要等过双击判定窗口再执行，否则双击会顺带触发两次播放/暂停。
       clearTimeout(clickTimer);

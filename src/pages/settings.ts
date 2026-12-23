@@ -10,7 +10,7 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.97';
+export const APP_VERSION = 'v2.98';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -460,6 +460,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('feature:doh-diag', 'DNS 污染诊断', '检测 api.themoviedb.org 的实际解析与 DoH 结果')}
         ${actionRow('feature:cred-vault', '本地凭据保护', '媒体服务器密钥 / 代理密码落盘加密（Windows DPAPI）')}
         ${actionRow('spider-debug', '蜘蛛调试', '对接口跑一次原始请求，查看耗时与返回内容')}
+        ${actionRow('association-ledger', '跨源关联账本', '按成员与订阅隔离；人工决定优先、20 步撤销（对齐上游 association_store.dart）')}
         ${actionRow('migrate-legacy', '旧数据目录迁移', '从旧版 Kniephos 目录搬迁订阅 / 登录态 / WebView2 会话')}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `

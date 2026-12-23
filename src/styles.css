@@ -2052,3 +2052,10 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .thanks-avatar { position: relative; width: 30px; height: 30px; flex: 0 0 30px; display: inline-grid; place-items: center; }
 .thanks-avatar img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; display: block; }
 .thanks-avatar__fallback { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 13px; }
+
+/* 悬停跑马灯标题（对齐上游 hover_marquee_text.dart） */
+.marquee-active { overflow: hidden; text-overflow: clip; white-space: nowrap; }
+.marquee-track { display: inline-flex; align-items: center; gap: 36px; white-space: nowrap; will-change: transform; animation: misatv-marquee var(--marquee-duration, 4000ms) linear infinite; }
+.marquee-copy { flex: 0 0 auto; white-space: nowrap; }
+@keyframes misatv-marquee { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--marquee-shift, 200px))); } }
+@media (pointer: coarse) { .marquee-track { animation: none; } }

@@ -113,6 +113,9 @@ pub struct AppState {
     /// 迅雷云盘登录态（对齐上游 XunleiAccount）：只存令牌与设备指纹，不存账号密码。
     #[serde(default)]
     pub xunlei_account: XunleiAccount,
+    /// 跨源关联账本（对齐上游 association_store.dart）：按成员 + 订阅隔离，含人工决定撤销栈。
+    #[serde(default)]
+    pub association_store: serde_json::Value,
 }
 
 /// 迅雷云盘登录态（对齐上游 `models/xunlei_account.dart`）。
@@ -241,22 +244,38 @@ pub struct ViewingEvent {
     /// 成员 ID。
     #[serde(default)]
     pub member_id: String,
+    /// 订阅/档案 ID（对齐上游 ViewingEvent.profileId）。
+    #[serde(default)]
+    pub profile_id: String,
     /// 作品 ID（跨线路稳定）。
     pub work_id: String,
     #[serde(default)]
     pub work_title: String,
     #[serde(default)]
     pub episode_id: String,
+    /// 会话 ID（对齐上游 ViewingEvent.sessionId）。
+    #[serde(default)]
+    pub session_id: String,
     /// 有效观看毫秒数。
     pub active_ms: i64,
     /// 起始时间戳（毫秒）。
     pub started_at_ms: i64,
+    /// 结束时间戳（毫秒，对齐上游 ViewingEvent.endedAtMs；旧存档回退 startedAtMs + activeMs）。
+    #[serde(default)]
+    pub ended_at_ms: i64,
     /// 本地时区偏移分钟。
     #[serde(default)]
     pub utc_offset_minutes: i32,
+    /// 事件来源（对齐上游 ViewingEvent.source）。
+    #[serde(default = "default_player_source")]
+    pub source: String,
     /// 无痕事件不计入统计。
     #[serde(default)]
     pub incognito: bool,
+}
+
+fn default_player_source() -> String {
+    "player".into()
 }
 
 /// 视频书签（对齐上游 playback bookmark：按剧+集+时间点）。
@@ -1149,6 +1168,7 @@ impl Default for AppState {
             skip_segments: std::collections::HashMap::new(),
             live_favorites: Vec::new(),
             xunlei_account: XunleiAccount::default(),
+            association_store: serde_json::json!({ "decisions": [], "undoStack": [] }),
         }
     }
 }

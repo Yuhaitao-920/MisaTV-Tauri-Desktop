@@ -337,6 +337,20 @@ pub fn run() {
             commands::progress_merge_open_session,
             commands::progress_merge_apply,
             commands::progress_merge_maintenance,
+            commands::persistent_playback_check,
+            commands::viewing_events_append,
+            commands::association_decide,
+            commands::association_suggest,
+            commands::association_undo,
+            commands::association_list,
+            commands::drive_guest_plan,
+            commands::external_playlist_create,
+            commands::tv_assist_guard_set,
+            commands::tv_assist_intent_dispatch,
+            commands::import_live_text,
+            commands::download_update,
+            commands::install_update,
+            commands::subtitle_export_shifted,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

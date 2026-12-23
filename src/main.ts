@@ -187,6 +187,11 @@ import { resolveEpisodeIndexForTarget, canonicalEpisodeTokenForName } from './ma
 import {
   FamilyAllowanceBook, familyContentVerdict, type FamilyAllowance,
 } from './family-rules';
+import { installHoverMarquee } from './hover-marquee';
+import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
+import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan } from './api';
+import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
@@ -792,8 +797,11 @@ function renderConfirmDialog(title: string, description: string, onConfirm: () =
       </div>
     </div>`;
   document.body.appendChild(el);
-  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
-  el.querySelector('[data-confirm]')?.addEventListener('click', () => { el.remove(); onConfirm(); });
+  // 对齐上游 tv_assist_local_confirm_guard.dart：本机敏感确认打开时，手机导航不得穿透。
+  void tvAssistGuardSet(true).catch(() => {});
+  const close = () => { el.remove(); void tvAssistGuardSet(false).catch(() => {}); };
+  el.querySelector('[data-close]')?.addEventListener('click', close);
+  el.querySelector('[data-confirm]')?.addEventListener('click', () => { close(); onConfirm(); });
 }
 
 /** 最近一次源审计结果（仅本次会话，对齐上游 _health 只在当前会话有效）。 */
@@ -2675,7 +2683,7 @@ function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { ki
   const glyph: Record<string, string> = { avatar_builtin_default: '🙂', avatar_builtin_star: '⭐', avatar_builtin_cat: '🐱', avatar_builtin_leaf: '🍃', avatar_builtin_moon: '🌙', avatar_builtin_bolt: '⚡' };
   box.innerHTML = `<div class="dlg-card">
     <div class="dlg-title">${edit ? '编辑成员' : '添加成员'}</div>
-    <div class="dlg-field"><label>名称</label><input id="mf-name" type="text" value="${edit ? escapeHtml(edit.name) : ''}" placeholder="成员名称"></div>
+    <div class="dlg-field"><label>名称</label><input id="mf-name" type="text" maxlength="${FAMILY_NAME_MAX_LENGTH}" value="${edit ? escapeHtml(edit.name) : ''}" placeholder="成员名称（最多 ${FAMILY_NAME_MAX_LENGTH} 字）"></div>
     <div class="dlg-field"><label>头像</label><div class="mf-avatars">${avatarKeys.map((k) => `<button class="mf-avatar ${(edit?.avatarKey ?? avatarKeys[0]) === k ? 'is-active' : ''}" data-avatar="${k}">${glyph[k]}</button>`).join('')}</div></div>
     <div class="dlg-field"><label>类型</label><select id="mf-kind"><option value="standard" ${!edit?.child ? 'selected' : ''}>普通</option><option value="child" ${edit?.child ? 'selected' : ''}>儿童档案</option></select></div>
     <div class="dlg-field"><label>分级上限</label><select id="mf-rating">${[0, 6, 12, 16, 18].map((r) => `<option value="${r}" ${(edit?.maxRating ?? 18) === r ? 'selected' : ''}>${r === 18 ? '不限 (18)' : `${r}+`}</option>`).join('')}</select></div>
@@ -2683,35 +2691,62 @@ function openMemberDialog(host: HTMLElement, state: Extract<SecondaryState, { ki
       <label><input id="mf-search" type="checkbox" ${edit?.allowSearch !== false ? 'checked' : ''}> 允许搜索</label>
       <label><input id="mf-download" type="checkbox" ${edit?.allowDownloads !== false ? 'checked' : ''}> 允许下载</label>
     </div></div>
+    <div class="dlg-field" id="mf-error" style="color:var(--danger,#e05353);font-size:12px;min-height:16px"></div>
     <div class="dlg-actions"><button class="btn-tonal" data-mf-cancel>取消</button><button class="btn-primary" data-mf-save>保存</button></div>
   </div>`;
   document.body.appendChild(box);
   let picked = edit?.avatarKey ?? avatarKeys[0];
+  let saving = false;
+  let closed = false;
+  const setError = (msg: string) => { const el = box.querySelector<HTMLElement>('#mf-error'); if (el) el.textContent = msg; };
+  const draftOf = () => ({
+    id: edit?.id ?? '',
+    name: (box.querySelector('#mf-name') as HTMLInputElement).value.trim(),
+    avatarKey: picked,
+    child: (box.querySelector('#mf-kind') as HTMLSelectElement).value === 'child',
+    isDefault: Boolean(edit?.isDefault),
+    maxRating: Number((box.querySelector('#mf-rating') as HTMLSelectElement).value),
+    allowSearch: (box.querySelector('#mf-search') as HTMLInputElement).checked,
+    allowDownloads: (box.querySelector('#mf-download') as HTMLInputElement).checked,
+  });
   box.querySelectorAll<HTMLElement>('[data-avatar]').forEach((el) => el.addEventListener('click', () => {
     picked = el.dataset.avatar!;
     box.querySelectorAll('[data-avatar]').forEach((x) => x.classList.remove('is-active'));
     el.classList.add('is-active');
   }));
-  box.querySelector('[data-mf-cancel]')?.addEventListener('click', () => box.remove());
+  // 对齐上游 family_member_editor.dart：切换儿童档案套用保守预设，切回成人恢复默认不限。
+  box.querySelector('#mf-kind')?.addEventListener('change', () => {
+    const cur = draftOf();
+    const next = applyChildPreset(cur.child, cur);
+    (box.querySelector('#mf-rating') as HTMLSelectElement).value = String(next.maxRating);
+    (box.querySelector('#mf-search') as HTMLInputElement).checked = next.allowSearch;
+    (box.querySelector('#mf-download') as HTMLInputElement).checked = next.allowDownloads;
+    setError('');
+  });
+  box.querySelector('[data-mf-cancel]')?.addEventListener('click', () => { closed = true; box.remove(); });
   box.querySelector('[data-mf-save]')?.addEventListener('click', () => {
-    const name = (box.querySelector('#mf-name') as HTMLInputElement).value.trim();
-    if (!name) { showToast('请输入成员名称'); return; }
-    const child = (box.querySelector('#mf-kind') as HTMLSelectElement).value === 'child';
-    const maxRating = Number((box.querySelector('#mf-rating') as HTMLSelectElement).value);
-    // 对齐上游 family_profile_rules：权限逐项取更严，并落到成员档案持久化。
-    const allowSearch = (box.querySelector('#mf-search') as HTMLInputElement).checked;
-    const allowDownloads = (box.querySelector('#mf-download') as HTMLInputElement).checked;
+    if (saving || closed) return;
+    const draft = draftOf();
+    const active = (store.state?.viewerProfiles ?? []).find((m) => m.id === store.state?.activeViewerId)
+      ?? (store.state?.viewerProfiles ?? [])[0];
+    if (!active) { setError('当前档案状态不允许本次保存，请刷新后重试。'); return; }
+    const err = validateMemberDraft({ active, target: draft, action: edit ? 'edit' : 'create', previous: edit });
+    if (err) { setError(err); return; }
     const members = [...(store.state?.viewerProfiles ?? [])];
     if (edit) {
       const i = members.findIndex((m) => m.id === edit.id);
-      if (i >= 0) members[i] = { ...members[i], name, avatarKey: picked, child, maxRating, allowSearch, allowDownloads };
+      if (i >= 0) members[i] = { ...members[i], ...draft };
     } else {
       members.push({
-        id: `viewer-${Date.now().toString(16)}`, name, avatarKey: picked, child,
-        isDefault: false, maxRating, allowSearch, allowDownloads,
+        id: `viewer-${Date.now().toString(16)}`, name: draft.name, avatarKey: picked, child: draft.child,
+        isDefault: false, maxRating: draft.maxRating, allowSearch: draft.allowSearch, allowDownloads: draft.allowDownloads,
       });
     }
-    void store.patch({ viewerProfiles: members }).then(() => { box.remove(); renderFollowPage(host, state); });
+    saving = true;
+    void store.patch({ viewerProfiles: members }).then(() => {
+      if (closed) { box.remove(); return; }
+      box.remove(); renderFollowPage(host, state);
+    }).catch(() => { saving = false; setError('未保存：已取消或未通过家长验证，档案未改变。'); });
   });
 }
 
@@ -2763,6 +2798,12 @@ async function runDiagnosis(host: HTMLElement) {
         : probe.tailTouched ? '已触达文件尾索引区间' : '读盘模式正常'}`);
     }
   } catch { /* 诊断面板在无代理环境下不展示读盘观测 */ }
+  // 网盘游客态契约自检（对齐上游 drive_guest.dart）：ng=1 不注入账号 Cookie / Referer。
+  try {
+    const gp = await driveGuestPlan('quark', 200, '{"code":0}', 'application/json');
+    lines.push('');
+    lines.push(`网盘游客态：${gp.provider} · ${gp.warmTag} · noCookie=${gp.noCookie} · 契约${gp.ok ? '正常' : '异常'}`);
+  } catch { /* 忽略 */ }
   result.innerHTML = lines.map((l) => l.startsWith('●')
     ? `<span class="diag-ok">${escapeHtml(l)}</span>`
     : l.startsWith('○') ? `<span class="diag-bad">${escapeHtml(l)}</span>` : escapeHtml(l)).join('<br>');
@@ -3661,6 +3702,18 @@ function openFeatureFromSettings(feature: string) {
     case 'spider-debug':
       openSpiderDebugDialog();
       return;
+    case 'association-ledger': {
+      const initial = (store.state?.associationStore as unknown as AssociationStoreData) ?? emptyAssociationStore();
+      openAssociationPanel(initial, {
+        memberKey: store.state?.activeViewerId || 'viewer-default',
+        subscriptionKey: 'default',
+        incognito: store.state?.settings?.incognito === true,
+        onChange: (next) => {
+          void store.patch({ associationStore: next as unknown as { decisions: unknown[]; undoStack: unknown[][] } });
+        },
+      });
+      return;
+    }
     case 'migrate-legacy':
       openLegacyMigrationDialog();
       return;
@@ -4007,15 +4060,34 @@ async function renderTab() {
       },
       onViewingEvent: (activeMs: number) => {
         if (activeMs <= 0) return;
-        const ev = {
-          id: `ve-${Date.now().toString(16)}`,
-          memberId: store.state?.activeViewerId || 'viewer-default',
-          workId: workKey, workTitle: currentTitle, episodeId: '',
-          activeMs, startedAtMs: Date.now() - activeMs,
-          utcOffsetMinutes: -new Date().getTimezoneOffset(),
+        const now = Date.now();
+        const memberId = store.state?.activeViewerId || 'viewer-default';
+        const ev = buildViewingEvent({
+          memberId,
+          profileId: 'default',
+          workId: workKey,
+          workTitle: currentTitle,
+          episodeId: currentEpisodes[Math.max(0, currentEpisodes.findIndex((e) => e.url === currentPlayUrl))]?.name ?? '',
+          startedAtMs: now - activeMs,
+          endedAtMs: now,
+          activeMs,
           incognito: store.state?.settings?.incognito ?? false,
+          source: 'player',
+        });
+        if (!ev) return;
+        // 对齐上游 viewing_event_store.dart：按 id 去重追加、累计快照不回退、白名单不含地址/凭据。
+        const current = {
+          version: 1,
+          events: (store.state?.viewingEvents ?? []).map((e) => ({
+            ...e,
+            endedAtMs: e.endedAtMs ?? e.startedAtMs + e.activeMs,
+          })),
         };
-        void store.patch({ viewingEvents: [...(store.state?.viewingEvents ?? []), ev] });
+        void appendViewingEvents(current, [ev], memberId).then((r) => {
+          void store.patch({ viewingEvents: r.state.events });
+        }).catch(() => {
+          void store.patch({ viewingEvents: [...current.events, ev] });
+        });
       },
       onScreenshot: () => { /* mpv 已落盘到应用数据目录，截图路径可在日志查看 */ },
       initialVolume: store.state?.settings?.volume ?? 100,
@@ -4997,14 +5069,22 @@ async function doEnterPlayer(
   if (settings.player && settings.player !== 'libmpv') {
     const exe = (settings.thirdPartyPlayer ?? '').trim();
     try {
+      // 对齐上游 cast_part.dart::_externalPlaylistPath：多集时生成选集 M3U（当前集排首位），
+      // 让外部播放器能直接切集，而不是只拿到当前一集地址。
+      let externalTarget = currentPlayUrl;
+      if (currentEpisodes.length >= 2 && !currentPlayUrl.includes('://127.0.0.1')) {
+        const curIdx = Math.max(0, currentEpisodes.findIndex((e) => e.url === currentPlayUrl));
+        const pl = await externalPlaylistCreate(currentEpisodes, curIdx, currentPlayUrl, '');
+        if (pl.path) externalTarget = pl.path;
+      }
       if (exe) {
-        const ok = await launchExternalPlayer(exe, currentPlayUrl, 0);
+        const ok = await launchExternalPlayer(exe, externalTarget, 0);
         if (ok) {
           showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`);
           return; // 外部播放器接手：不进内置播放器页、不写观看历史。
         }
       } else {
-        await openExternal(currentPlayUrl);
+        await openExternal(externalTarget);
         showToast('已在系统默认播放器中打开');
         return;
       }
@@ -5012,6 +5092,35 @@ async function doEnterPlayer(
       showToast(`外部播放器启动失败，已回退内置播放器：${e instanceof Error ? e.message : String(e)}`);
     }
   }
+
+  // 对齐上游 persistent_playback.dart：统一持久化播放入口守卫（成员/范围/稳定身份）。
+  try {
+    const memberId = store.state?.activeViewerId || 'viewer-default';
+    const epToken = currentEpisodes[Math.max(0, currentEpisodes.findIndex((e) => e.url === currentPlayUrl))]?.name ?? currentTitle;
+    const verdict = await persistentPlaybackCheck(
+      {
+        requestId: `pp-${Date.now().toString(36)}`,
+        memberId,
+        scopeKind: 'subscription',
+        subscriptionId: 'default',
+        workId: currentVod?.id || currentTitle,
+        episodeToken: epToken,
+        resourceRef: currentVod?.id || currentTitle,
+        startPositionMs: Math.round((pendingResumeAt || 0) * 1000),
+        resumeMode: 'resume',
+      },
+      memberId,
+      'default',
+      currentTitle,
+      true, // 内容分级由详情页/家庭门禁处理；此处只校验成员/范围/稳定身份
+      null,
+      0,
+    );
+    if (!verdict.allowed) {
+      showToast('当前成员或范围不允许播放该内容');
+      return;
+    }
+  } catch { /* 守卫不可用时保持原播放链路，不阻断用户 */ }
 
   if (overlay !== 'player') pushHistory();
   // 桌面端「播放时自动横屏」= 进入播放页时把窗口铺满（对齐上游 autoLandscape）。
@@ -5041,12 +5150,18 @@ function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' |
     const isHls = kind === 'hls' || u.pathname.toLowerCase().endsWith('.m3u8');
     // 对齐上游 73f58a9aa6：嗅探确认的无后缀 HLS 也走本机中继并带 hls=1 提示。
     if (!isHls) return raw;
+    // 对齐上游 drive_guest.dart：夸克/UC 游客直链不能带账号 Cookie（夸克连 Referer 都不能带）。
+    const guest = /(^|\.)(quark\.cn|uc\.cn)$/i.test(u.hostname);
     const q = new URLSearchParams();
     q.set('url', raw);
     q.set('m3u8', '1');
     if (kind === 'hls') q.set('hls', '1');
     if (ua.trim()) q.set('ua', ua.trim());
-    if (referer.trim()) q.set('referer', referer.trim());
+    if (guest) {
+      q.set('ng', '1');
+    } else if (referer.trim()) {
+      q.set('referer', referer.trim());
+    }
     if (relayToken) q.set('tk', relayToken);
     return `http://127.0.0.1:9978/?${q.toString()}`;
   } catch {
@@ -5474,6 +5589,7 @@ void mpvExtensionStatus().then((st) => {
 try { savedWindowSize = await windowGetSize(); } catch { savedWindowSize = null; }
 await applySafeArea();
 bindDragHandles();
+installHoverMarquee();
 render();
 // "跟随系统"：系统外观变化时若当前是 system 模式则实时重算主题。
 try {
@@ -5635,13 +5751,19 @@ async function handleTvAssistAction(cmd: TvAssistAction) {
       case 'direction':
       case 'confirm':
       case 'back': {
-        // 映射到播放器方向键 / 确认 / 返回；仅在播放器页有效。
+        // 对齐上游 tv_assist_navigation_intent.dart：只向当前焦点页面派发，
+        // 不经过系统键盘或全局快捷键；返回是页面级操作，不模拟 Esc 以免退出应用。
+        const intent = action === 'direction' ? str('direction') : action;
+        const verdict = await tvAssistIntentDispatch(intent);
+        if (!verdict.dispatched) {
+          return assistReply(requestId, false, '本机正在确认或操作过快，手机导航未穿透', {}, verdict.reason);
+        }
+        if (action === 'back') { goBack(); return assistReply(requestId, true, '已返回'); }
         if (overlay !== 'player') {
-          if (action === 'back') { goBack(); return assistReply(requestId, true, '已返回'); }
           return assistReply(requestId, false, '电视当前页面不接受遥控操作', {}, 'targetUnavailable');
         }
         const keyMap: Record<string, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
-        const key = action === 'direction' ? (keyMap[str('direction')] || '') : (action === 'confirm' ? 'Enter' : 'Escape');
+        const key = action === 'direction' ? (keyMap[intent] || '') : 'Enter';
         if (!key) return assistReply(requestId, false, '方向无效', {}, 'invalidParams');
         window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
         return assistReply(requestId, true, '已发送');
