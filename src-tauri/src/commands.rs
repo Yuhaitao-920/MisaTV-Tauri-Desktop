@@ -3665,6 +3665,258 @@ pub fn timeline_preview_data(video_path: String) -> Option<services::timeline_pr
     services::timeline_preview::load(&video_path)
 }
 
+// ---- v2.97：播放助手 / 下一集首片预热 / 离线播放守卫 / 成员进度合并 ----
+
+#[tauri::command]
+pub fn assistant_episode_state_key(
+    subscription_key: String,
+    source_key: String,
+    vod_id: String,
+    episode_name: String,
+    episode_index: i32,
+    version_id: Option<String>,
+) -> String {
+    let work = services::player_assistant::playback_work_key(&subscription_key, &source_key, &vod_id);
+    services::player_assistant::episode_state_key_for(
+        &work,
+        &episode_name,
+        episode_index,
+        version_id.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub fn assistant_watch_apply(
+    state_json: String,
+    key: String,
+    position_ms: i64,
+    duration_ms: i64,
+    evidence: String,
+    now_ms: i64,
+    trusted_identity: bool,
+    session_generation: u64,
+    replayed_watched: bool,
+) -> Result<String, String> {
+    let mut store: services::player_assistant::EpisodeWatchStateStore =
+        serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    store.apply_position(
+        &key,
+        position_ms,
+        duration_ms,
+        &evidence,
+        now_ms,
+        trusted_identity,
+        session_generation,
+        replayed_watched,
+    );
+    serde_json::to_string(&store).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn assistant_watch_mark(
+    state_json: String,
+    key: String,
+    action: String,
+    now_ms: i64,
+) -> Result<String, String> {
+    let mut store: services::player_assistant::EpisodeWatchStateStore =
+        serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    match action.as_str() {
+        "unwatched" => store.mark_unwatched(&key, now_ms),
+        "delete" => store.delete(&key, now_ms),
+        "clear" => store.clear_all(),
+        _ => return Err(format!("未知操作: {}", action)),
+    }
+    serde_json::to_string(&store).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn assistant_watch_status(
+    state_json: String,
+    key: String,
+    trusted_identity: bool,
+    session_generation: u64,
+) -> Result<String, String> {
+    let store: services::player_assistant::EpisodeWatchStateStore =
+        serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    Ok(store.status_for(&key, trusted_identity, session_generation).as_str().to_string())
+}
+
+#[tauri::command]
+pub fn assistant_bookmarks_dedupe(items_json: String, limit: usize) -> Result<String, String> {
+    let items: Vec<services::player_assistant::VideoBookmark> =
+        serde_json::from_str(&items_json).map_err(|e| e.to_string())?;
+    let out = services::player_assistant::dedupe_bookmarks(items, limit);
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn assistant_series_speed(speed: f64) -> f64 {
+    services::player_assistant::clamp_series_speed(speed)
+}
+
+/// 只预热下一集 /chunk 首片 1024B，不跟随重定向，2 秒超时，失败静默返回统计。
+#[tauri::command]
+pub async fn preload_next_episode(
+    current: Option<String>,
+    next: String,
+) -> services::next_episode_preload::WarmupSnapshot {
+    use services::next_episode_preload as p;
+    let mut warm = p::NextEpisodeWarmup::new();
+    let Some((gen, query)) = warm.begin(current.as_deref(), &next) else {
+        return warm.snapshot();
+    };
+    let Some(parts) = p::parse_chunk_url(&next) else {
+        warm.finish(gen, "invalidUrl");
+        return warm.snapshot();
+    };
+    let url = format!("http://{}:{}/chunk?{}", parts.host, parts.port, query);
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(2_000))
+        .redirect(reqwest::redirect::Policy::none())
+        .build();
+    let Ok(client) = client else {
+        warm.finish(gen, "clientFailed");
+        return warm.snapshot();
+    };
+    if !warm.record_request(gen) {
+        return warm.snapshot();
+    }
+    match client
+        .get(&url)
+        .header("Range", "bytes=0-1023")
+        .header("Accept-Encoding", "identity")
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                warm.finish(gen, "badStatus");
+                return warm.snapshot();
+            }
+            match resp.bytes().await {
+                Ok(bytes) => {
+                    let n = p::parse_chunk_probe_response(&bytes).unwrap_or(0);
+                    warm.record_bytes(gen, n);
+                    warm.finish(gen, if n == 0 { "emptyBody" } else { "" });
+                }
+                Err(_) => warm.finish(gen, "readFailed"),
+            }
+        }
+        Err(_) => warm.finish(gen, "networkFailed"),
+    }
+    warm.snapshot()
+}
+
+#[tauri::command]
+pub fn offline_playback_check(
+    record: Option<services::offline_playback::OfflineRecordView>,
+    request: services::offline_playback::OfflineOpenRequest,
+) -> services::offline_playback::OfflineOpenResult {
+    services::offline_playback::evaluate_offline_open(record.as_ref(), &request)
+}
+
+#[tauri::command]
+pub fn offline_source_refresh(
+    request_member_id: String,
+    active_member_id: String,
+    request_subscription_id: String,
+    active_subscription_id: String,
+    work_id: String,
+) -> Result<(String, String), String> {
+    services::offline_playback::evaluate_source_refresh(
+        &request_member_id,
+        &active_member_id,
+        &request_subscription_id,
+        &active_subscription_id,
+        &work_id,
+    )
+    .map_err(|(code, msg)| format!("{}: {}", code, msg))
+}
+
+#[tauri::command]
+pub fn cache_download_identity(
+    member_id: String,
+    subscription_id: String,
+    cache_key: String,
+) -> services::offline_playback::CacheDownloadIdentity {
+    services::offline_playback::cache_entry_download_identity(&member_id, &subscription_id, &cache_key)
+}
+
+#[tauri::command]
+pub fn progress_merge_authorize(
+    state_json: String,
+    viewer_id: String,
+    credential_ref: String,
+) -> Result<serde_json::Value, String> {
+    use services::progress_merge::ProgressMergeEngine;
+    let mut engine: ProgressMergeEngine = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let epoch = engine.auth.authorize(&viewer_id, &credential_ref)?;
+    let state = serde_json::to_value(&engine).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "state": state, "epoch": epoch }))
+}
+
+#[tauri::command]
+pub fn progress_merge_revoke(
+    state_json: String,
+    viewer_id: String,
+) -> Result<serde_json::Value, String> {
+    use services::progress_merge::ProgressMergeEngine;
+    let mut engine: ProgressMergeEngine = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let epoch = engine.auth.revoke(&viewer_id);
+    let state = serde_json::to_value(&engine).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "state": state, "epoch": epoch }))
+}
+
+#[tauri::command]
+pub fn progress_merge_open_session(
+    state_json: String,
+    viewer_id: String,
+    mode: String,
+    sequence: u64,
+    replay: bool,
+) -> Result<services::progress_merge::PlaybackSession, String> {
+    use services::progress_merge::{ProgressMergeEngine, SessionMode};
+    let engine: ProgressMergeEngine = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    Ok(engine.open_session(&viewer_id, SessionMode::parse(&mode), sequence, replay))
+}
+
+#[tauri::command]
+pub fn progress_merge_apply(
+    state_json: String,
+    session: services::progress_merge::PlaybackSession,
+    key: String,
+    position_ms: i64,
+    duration_ms: i64,
+    now_ms: i64,
+) -> Result<serde_json::Value, String> {
+    use services::progress_merge::ProgressMergeEngine;
+    let mut engine: ProgressMergeEngine = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let accepted = engine.apply(&session, &key, position_ms, duration_ms, now_ms);
+    let state = serde_json::to_value(&engine).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "state": state, "accepted": accepted }))
+}
+
+#[tauri::command]
+pub fn progress_merge_maintenance(
+    state_json: String,
+    op: String,
+    key: String,
+    limit: usize,
+) -> Result<serde_json::Value, String> {
+    use services::progress_merge::ProgressMergeEngine;
+    let mut engine: ProgressMergeEngine = serde_json::from_str(&state_json).map_err(|e| e.to_string())?;
+    let mut events = Vec::new();
+    match op.as_str() {
+        "delete" => engine.delete(&key),
+        "clear" => engine.clear(),
+        "takePending" => events = engine.take_pending(limit),
+        _ => return Err(format!("未知操作: {}", op)),
+    }
+    let state = serde_json::to_value(&engine).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "state": state, "events": events }))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

@@ -122,6 +122,12 @@ import {
   tmdbBackdrop,
   tmdbCredentialLabel,
   liveExport,
+  assistantBookmarksDedupe, assistantSeriesSpeed,
+  assistantWatchMark, assistantWatchStatus, assistantWatchApply,
+  progressMergeAuthorize, progressMergeRevoke, progressMergeOpenSession,
+  progressMergeApply, progressMergeMaintenance,
+  offlinePlaybackCheck, cacheDownloadIdentity, offlineSourceRefresh,
+  type EpisodeWatchStateStore, type ProgressMergeState,
 } from './api';
 import { fetchText } from './api';
 import { EpisodeQualities } from './quality-rules';
@@ -135,6 +141,15 @@ import { localMediaFilePath, localMediaFileUri } from './trusted-local-media';
 import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
 import { lineStats } from './line-stats';
 import { recentPlaybackPerformance, recentDiagnosisReports } from './pages/player';
+import {
+  CHROME_ACTION_IDS, loadChromePrefs, saveChromePrefs, visibleChromeOrder,
+  reorderChromeAction, setChromeHidden,
+} from './chrome-prefs';
+import {
+  PLAYER_SHORTCUT_IDS, CODE_TO_KEY_ID, loadPlayerShortcuts, savePlayerShortcuts,
+  rebindPlayerShortcut, restoreDefaultShortcuts, playerShortcutLabel,
+  logicalKeyDisplayName,
+} from './player-shortcuts';
 import { resolveHistoryResume } from './history-resume';
 import { checkUpdate, checkUpdateOnStartup } from './update';
 import {
@@ -1775,6 +1790,227 @@ function openPlayPerfDialog(): void {
 }
 
 /** 匿名播放诊断报告（对齐上游 diagnostics/play_diagnosis.dart）。 */
+/** 播放器控制栏与快捷键偏好（对齐上游 PlayerChromePrefs / PlayerShortcuts）。 */
+function openPlayerChromeDialog(): void {
+  const member = store.state?.activeViewerId || 'viewer-default';
+  let chrome = loadChromePrefs(member);
+  let shortcuts = loadPlayerShortcuts(member);
+  let pendingBind: (typeof PLAYER_SHORTCUT_IDS)[number] | null = null;
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = '<div class="dialog" style="max-width:640px"><h2>控制栏与快捷键</h2><div data-body></div><div class="dialog__actions"><button class="btn-ghost" data-reset>恢复默认</button><button class="btn-ghost" data-close>关闭</button></div></div>';
+  const body = el.querySelector<HTMLElement>('[data-body]')!;
+  const render = () => {
+    const order = visibleChromeOrder(chrome);
+    const chromeRows = CHROME_ACTION_IDS.map((id) => {
+      const idx = order.indexOf(id);
+      const visible = idx >= 0;
+      return `<div class="setting-item" style="gap:8px">
+        <span class="setting-item__label">${escapeHtml(id)}<small>${visible ? `第 ${idx + 1} 位` : '已隐藏'}</small></span>
+        <span style="display:flex;gap:4px">
+          <button class="setting-chip" data-chrome-up="${id}" ${!visible ? 'disabled' : ''}>↑</button>
+          <button class="setting-chip" data-chrome-down="${id}" ${!visible ? 'disabled' : ''}>↓</button>
+          <button class="setting-chip" data-chrome-vis="${id}" ${id === 'settings' ? 'disabled' : ''}>${visible ? '隐藏' : '显示'}</button>
+        </span>
+      </div>`;
+    }).join('');
+    const shortcutRows = PLAYER_SHORTCUT_IDS.map((id) => `<div class="setting-item" style="gap:8px">
+      <span class="setting-item__label">${escapeHtml(playerShortcutLabel(id))}<small>${escapeHtml(id)}</small></span>
+      <span style="display:flex;gap:8px;align-items:center">
+        <b>${escapeHtml(logicalKeyDisplayName(shortcuts[id]))}</b>
+        <button class="setting-chip" data-rebind="${id}" ${id === 'back' ? 'disabled' : ''}>${pendingBind === id ? '请按键…' : '重绑'}</button>
+      </span>
+    </div>`).join('');
+    body.innerHTML = `<p>按成员隔离；设置入口永不可隐藏。修改后重新进入播放器生效。</p>
+      <div class="panel__title">控制栏动作顺序</div>${chromeRows}
+      <div class="panel__title">播放器快捷键</div>${shortcutRows}`;
+    body.querySelectorAll<HTMLElement>('[data-chrome-vis]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.chromeVis as (typeof CHROME_ACTION_IDS)[number];
+        chrome = setChromeHidden(chrome, id, visibleChromeOrder(chrome).includes(id));
+        saveChromePrefs(member, chrome);
+        render();
+      }));
+    body.querySelectorAll<HTMLElement>('[data-chrome-up],[data-chrome-down]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const id = (btn.dataset.chromeUp || btn.dataset.chromeDown) as (typeof CHROME_ACTION_IDS)[number];
+        const cur = visibleChromeOrder(chrome).indexOf(id);
+        if (cur < 0) return;
+        const target = btn.dataset.chromeUp ? cur - 1 : cur + 1;
+        if (target < 0 || target >= visibleChromeOrder(chrome).length) return;
+        chrome = reorderChromeAction(chrome, id, target);
+        saveChromePrefs(member, chrome);
+        render();
+      }));
+    body.querySelectorAll<HTMLElement>('[data-rebind]').forEach((btn) =>
+      btn.addEventListener('click', () => {
+        pendingBind = btn.dataset.rebind as (typeof PLAYER_SHORTCUT_IDS)[number];
+        render();
+      }));
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (!pendingBind) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const id = pendingBind;
+    pendingBind = null;
+    const keyId = CODE_TO_KEY_ID[e.code] ?? 0;
+    if (!keyId) {
+      showToast('该按键暂不支持绑定，请选择 Space / 方向键 / F / M / H / 字母键');
+      render();
+      return;
+    }
+    shortcuts = rebindPlayerShortcut(shortcuts, id, keyId);
+    savePlayerShortcuts(member, shortcuts);
+    render();
+    showToast(`已重绑「${playerShortcutLabel(id)}」为 ${logicalKeyDisplayName(keyId)}`);
+  };
+  window.addEventListener('keydown', onKey, true);
+  el.querySelector('[data-reset]')?.addEventListener('click', () => {
+    chrome = { order: [...CHROME_ACTION_IDS], hidden: [] };
+    restoreDefaultShortcuts(member);
+    shortcuts = loadPlayerShortcuts(member);
+    saveChromePrefs(member, chrome);
+    render();
+    showToast('已恢复默认控制栏与快捷键');
+  });
+  el.querySelector('[data-close]')?.addEventListener('click', () => {
+    window.removeEventListener('keydown', onKey, true);
+    el.remove();
+  });
+  render();
+  document.body.appendChild(el);
+}
+
+/** 单集观看状态与成员进度合并内核（对齐上游 episode_watch_state / progress_merge）。 */
+function openPlayerAssistantDialog(): void {
+  const member = store.state?.activeViewerId || 'viewer-default';
+  const watchKey = `misatv.episodeWatchStates.${member}`;
+  const mergeKey = `misatv.progressMergeState.${member}`;
+  const readWatch = (): EpisodeWatchStateStore => {
+    try { return JSON.parse(localStorage.getItem(watchKey) || '') as EpisodeWatchStateStore; }
+    catch { return { entries: {}, deleted: {}, generation: 0, clearGeneration: 0 }; }
+  };
+  const writeWatch = (v: EpisodeWatchStateStore) => {
+    localStorage.setItem(watchKey, JSON.stringify(v));
+  };
+  const readMerge = (): ProgressMergeState => {
+    try { return JSON.parse(localStorage.getItem(mergeKey) || '') as ProgressMergeState; }
+    catch {
+      return {
+        grants: {}, entries: {}, deleted: {}, generation: 0, clearGeneration: 0,
+        pending: [], maxPending: 200,
+      };
+    }
+  };
+  const writeMerge = (v: ProgressMergeState) => {
+    localStorage.setItem(mergeKey, JSON.stringify(v));
+  };
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = '<div class="dialog" style="max-width:640px"><h2>单集状态与进度合并</h2><div data-body></div><div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div></div>';
+  const body = el.querySelector<HTMLElement>('[data-body]')!;
+  const render = () => {
+    const w = readWatch();
+    const m = readMerge();
+    const watchRows = Object.values(w.entries).slice(0, 12).map((r) =>
+      `<div class="set-mini-hint">${escapeHtml(r.key)} · ${escapeHtml(r.status)} · ${Math.round(r.positionMs / 1000)}s / ${Math.round(r.durationMs / 1000)}s · 代次 ${r.generation}</div>`
+    ).join('') || '<div class="set-mini-hint">暂无单集观看状态记录。</div>';
+    const grantRows = Object.entries(m.grants).map(([id, g]) =>
+      `<div class="set-mini-hint">${escapeHtml(id)} · ${g.authorized ? '已授权' : '已撤销'} · 代次 ${g.epoch} · 引用 ${escapeHtml(g.credentialRef)}</div>`
+    ).join('') || '<div class="set-mini-hint">尚未授权任何成员。</div>';
+    const progressRows = Object.values(m.entries).slice(0, 10).map((r) =>
+      `<div class="set-mini-hint">${escapeHtml(r.key)} · ${Math.round(r.positionMs / 1000)}s · 序号 ${r.sequence} · 代次 ${r.generation}</div>`
+    ).join('') || '<div class="set-mini-hint">暂无合并进度条目。</div>';
+    body.innerHTML = `<p>按成员隔离。进度按序号推进、允许回拖，不按设备时钟取最大；删除/清空提升代次使旧会话写入失效。</p>
+      <div class="panel__title">单集观看状态<small>代次 ${w.generation} · 清空代次 ${w.clearGeneration}</small></div>
+      ${watchRows}
+      <div class="dialog__actions" style="margin:8px 0">
+        <button class="setting-chip" data-w-clear>清空单集状态</button>
+        <button class="setting-chip" data-w-status>读取示例状态</button>
+        <button class="setting-chip" data-w-apply>写入示例单集状态</button>
+      </div>
+      <div class="panel__title">成员授权与进度合并<small>代次 ${m.generation} · 待发 ${m.pending.length}</small></div>
+      ${grantRows}${progressRows}
+      <div class="dialog__actions" style="margin:8px 0">
+        <button class="setting-chip" data-p-auth>授权当前成员</button>
+        <button class="setting-chip" data-p-revoke>撤销授权</button>
+        <button class="setting-chip" data-p-apply>写入示例进度</button>
+        <button class="setting-chip" data-p-take>拉取待发事件</button>
+        <button class="setting-chip" data-p-clear>清空进度</button>
+      </div>
+      <div class="panel__title">离线副本身份与守卫</div>
+      <div class="set-mini-hint" data-offline-info>缓存 key 转稳定身份：cache|&lt;key&gt; · kMovieEpisodeToken</div>
+      <div class="dialog__actions" style="margin:8px 0">
+        <button class="setting-chip" data-offline-check>校验守卫与来源刷新</button>
+      </div>`;
+    body.querySelector('[data-w-clear]')?.addEventListener('click', () => {
+      void assistantWatchMark(readWatch(), '', 'clear', Date.now()).then((next) => {
+        writeWatch(next); render(); showToast('已清空单集观看状态并提升代次');
+      });
+    });
+    body.querySelector('[data-w-status]')?.addEventListener('click', () => {
+      const w2 = readWatch();
+      const first = Object.keys(w2.entries)[0] || 'example';
+      void assistantWatchStatus(w2, first, true, w2.generation).then((v) =>
+        showToast(`状态 ${first} = ${v}`));
+    });
+    body.querySelector('[data-w-apply]')?.addEventListener('click', () => {
+      const w2 = readWatch();
+      void assistantWatchApply(w2, `sample|${member}|S-1E1|vunknown`, 30000, 60000,
+        'manual', Date.now(), true, w2.generation, false).then((next) => {
+        writeWatch(next); render(); showToast('已写入示例单集观看状态');
+      });
+    });
+    body.querySelector('[data-p-auth]')?.addEventListener('click', () => {
+      void progressMergeAuthorize(readMerge(), member, `local://${member}`).then((r) => {
+        writeMerge(r.state); render(); showToast(`已授权 ${member} · 代次 ${r.epoch}`);
+      });
+    });
+    body.querySelector('[data-p-revoke]')?.addEventListener('click', () => {
+      void progressMergeRevoke(readMerge(), member).then((r) => {
+        writeMerge(r.state); render(); showToast(`已撤销授权 · 代次 ${r.epoch}`);
+      });
+    });
+    body.querySelector('[data-p-apply]')?.addEventListener('click', () => {
+      const m2 = readMerge();
+      void progressMergeOpenSession(m2, member, 'normal', Date.now(), false).then((session) =>
+        void progressMergeApply(m2, session, `sample|${member}`, 12000, 60000, Date.now()).then((r) => {
+          writeMerge(r.state); render();
+          showToast(r.accepted ? '已按序号写入示例进度' : '会话未授权或代次过期，写入被拒绝');
+        }));
+    });
+    body.querySelector('[data-p-take]')?.addEventListener('click', () => {
+      void progressMergeMaintenance(readMerge(), 'takePending', '', 200).then((r) => {
+        writeMerge(r.state); render(); showToast(`已取出 ${r.events.length} 条待发事件（仅含标识与进度）`);
+      });
+    });
+    body.querySelector('[data-p-clear]')?.addEventListener('click', () => {
+      void progressMergeMaintenance(readMerge(), 'clear', '', 0).then((r) => {
+        writeMerge(r.state); render(); showToast('已清空进度并提升清空代次');
+      });
+    });
+    body.querySelector('[data-offline-check]')?.addEventListener('click', () => {
+      void cacheDownloadIdentity(member, 'default', 'a1b2c3d4e5f6').then((id) =>
+        void offlinePlaybackCheck(null, {
+          resourceRef: id.vodId, memberId: member, subscriptionId: 'default',
+          familyRestricted: false, startPositionMs: 0,
+        }).then((r) =>
+          void offlineSourceRefresh(member, member, 'default', 'default', `${id.sourceKey}|${id.vodId}`)
+            .then(([source, vod]) => {
+              const node = body.querySelector<HTMLElement>('[data-offline-info]');
+              if (node) node.textContent = `身份 ${id.workId} · 单集 ${id.episodeToken} · 打开守卫 ${r.status}（${r.message || '正常'}）· 来源刷新 ${source}|${vod}`;
+            }).catch((e) => {
+              const node = body.querySelector<HTMLElement>('[data-offline-info]');
+              if (node) node.textContent = `缓存身份 ${id.workId} · 来源刷新拒绝：${String(e)}`;
+            })));
+    });
+  };
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  render();
+  document.body.appendChild(el);
+}
+
 function openPlayDiagnosisDialog(): void {
   const reports = recentDiagnosisReports();
   const rows = reports.length
@@ -3416,6 +3652,12 @@ function openFeatureFromSettings(feature: string) {
     case 'play-diagnosis':
       openPlayDiagnosisDialog();
       return;
+    case 'player-chrome':
+      openPlayerChromeDialog();
+      return;
+    case 'player-assistant':
+      openPlayerAssistantDialog();
+      return;
     case 'spider-debug':
       openSpiderDebugDialog();
       return;
@@ -3737,15 +3979,28 @@ async function renderTab() {
       onBufferRetry,
       sidecars: currentSidecars,
       onAutoLineSwitch: (resumeAt: number) => switchToNextLine(resumeAt),
+      memberId: store.state?.activeViewerId || 'viewer-default',
+      episodeName: currentEpisodes[Math.max(0, currentEpisodes.findIndex((e) => e.url === currentPlayUrl))]?.name ?? currentTitle,
+      episodeIndex: Math.max(0, currentEpisodes.findIndex((e) => e.url === currentPlayUrl)),
+      versionId: '',
+      subscriptionKey: 'default',
+      sourceKey: siteKeyOf(currentVod?.source) || '',
+      vodId: currentVod?.id || '',
+      incognito: store.state?.settings?.incognito ?? false,
       onSaveBookmark: (positionMs: number, label: string, episodeName: string) => {
         const bm = {
           id: `bm-${Date.now().toString(16)}`, workKey, title: currentTitle,
           episodeName: episodeName || currentTitle, positionMs, label, createdAt: Date.now(),
         };
-        void store.patch({ bookmarks: [...(store.state?.bookmarks ?? []), bm] });
+        // 对齐上游 VideoBookmarkStore：按作品/集/位置去重并排序。
+        void assistantBookmarksDedupe([...(store.state?.bookmarks ?? []), bm], 200)
+          .then((items) => void store.patch({ bookmarks: items }))
+          .catch(() => void store.patch({ bookmarks: [...(store.state?.bookmarks ?? []), bm] }));
       },
       onSaveRate: (rate: number) => {
-        void store.patch({ perTitleRates: { ...(store.state?.perTitleRates ?? {}), [workKey]: rate } });
+        void assistantSeriesSpeed(rate).then((safe) => {
+          void store.patch({ perTitleRates: { ...(store.state?.perTitleRates ?? {}), [workKey]: safe } });
+        });
       },
       onSaveSubShift: (sec: number) => {
         void store.patch({ subtitleShifts: { ...(store.state?.subtitleShifts ?? {}), [workKey]: sec } });

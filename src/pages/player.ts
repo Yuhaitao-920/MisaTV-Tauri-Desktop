@@ -5,6 +5,8 @@ import {
   syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
   timelinePreviewData, playbackInUseAdd, playbackInUseRemove,
+  preloadNextEpisode, assistantWatchApply, assistantWatchMark, assistantWatchStatus,
+  type EpisodeWatchStateStore,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
@@ -25,6 +27,14 @@ import {
   type DriveSlowSwitchState,
 } from '../drive-slow-switch';
 import { copyableText } from '../shortcuts';
+import { NextEpisodeCountdown } from '../next-episode-countdown';
+import {
+  CODE_TO_KEY_ID, isShortcutBound, loadPlayerShortcuts, shortcutActionForKeyId,
+} from '../player-shortcuts';
+import { loadChromePrefs, visibleChromeOrder, type ChromeActionId } from '../chrome-prefs';
+import {
+  SubtitleOffsetStore, subtitleOffsetKey, playbackWorkKey, episodeStateKeyFor,
+} from '../subtitle-offset-store';
 import {
   SLEEP_TIMER_OFF, isSleepTimerActive, sleepRemainingMs, formatSleepDuration,
   startSleepForDuration, startSleepAtEndOfVideo, checkSleepExpired, handleSleepVideoEnded,
@@ -125,6 +135,18 @@ export interface PlayerContext {
   // ==== 对齐上游 1.7.0 播放工具 ====
   /** 作品稳定 key（workKey），用于按剧记住倍速/字幕偏移/书签。 */
   workKey?: string;
+  /** 成员作用域（对齐上游 LocalStore.readScopedStringForViewer）。 */
+  memberId?: string;
+  /** 当前集名称/序号/可信剪辑版本，用于单集状态键与字幕偏移记忆。 */
+  episodeName?: string;
+  episodeIndex?: number;
+  versionId?: string;
+  /** 订阅与来源标识，用于上游 playbackWorkKey。 */
+  subscriptionKey?: string;
+  sourceKey?: string;
+  vodId?: string;
+  /** 无痕会话不写入助手偏好与字幕偏移记忆。 */
+  incognito?: boolean;
   /** 保存书签（对齐上游 playback bookmark）。 */
   onSaveBookmark?: (positionMs: number, label: string, episodeName: string) => void;
   /** 查询本作品已保存的书签（跳转用）。 */
@@ -541,6 +563,62 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   const episodes = ctx.episodes ?? [];
   const page = root.querySelector<HTMLElement>('#page-player')!;
   const surface = root.querySelector<HTMLElement>('#player-surface')!;
+  // v2.97 播放助手偏好（对齐上游 player_assistant_prefs.dart）：
+  // 成员作用域快捷键 / 控制栏排序隐藏 / 字幕毫秒偏移记忆 / 下一集倒计时。
+  const assistantMember = ctx.memberId || 'viewer-default';
+  const playerShortcuts = loadPlayerShortcuts(assistantMember);
+  const chromePrefs = loadChromePrefs(assistantMember);
+  const subtitleOffsetStore = new SubtitleOffsetStore(assistantMember, Boolean(ctx.incognito));
+  const assistantWorkKey = ctx.workKey || (ctx.subscriptionKey && ctx.sourceKey && ctx.vodId
+    ? playbackWorkKey(ctx.subscriptionKey, ctx.sourceKey, ctx.vodId) : '');
+  const subOffsetKey = assistantWorkKey
+    ? subtitleOffsetKey(assistantWorkKey, ctx.episodeName ?? ctx.title, ctx.episodeIndex ?? 0, ctx.versionId)
+    : '';
+  const watchStateKey = assistantWorkKey
+    ? episodeStateKeyFor(assistantWorkKey, ctx.episodeName ?? ctx.title, ctx.episodeIndex ?? 0, ctx.versionId)
+    : '';
+  const watchStateStorageKey = `misatv.episodeWatchStates.${assistantMember}`;
+  let lastWatchStateAt = 0;
+  const loadWatchState = (): EpisodeWatchStateStore => {
+    try {
+      const raw = localStorage.getItem(watchStateStorageKey);
+      if (raw) return JSON.parse(raw) as EpisodeWatchStateStore;
+    } catch { /* 忽略损坏状态 */ }
+    return { entries: {}, deleted: {}, generation: 0, clearGeneration: 0 };
+  };
+  const saveWatchState = (st: EpisodeWatchStateStore) => {
+    if (ctx.incognito) return;
+    try { localStorage.setItem(watchStateStorageKey, JSON.stringify(st)); } catch { /* 忽略配额 */ }
+  };
+  // 控制栏动作排序与隐藏（settings 永不隐藏）。
+  const CHROME_BUTTON_MAP: Partial<Record<ChromeActionId, string>> = {
+    episodes: '#btn-episodes', lines: '#btn-quality', danmaku: '#btn-danmaku',
+    skip: '#btn-skip', details: '#btn-detail', diagnosis: '#btn-live-diagnose',
+    speed: '#btn-rate', refresh: '#btn-live-refresh', volume: '#btn-volume-toggle',
+  };
+  const chromeRight = root.querySelector<HTMLElement>('#player-controls .player-row__right');
+  if (chromeRight) {
+    const visible = visibleChromeOrder(chromePrefs);
+    const mapped: HTMLElement[] = [];
+    for (const id of visible) {
+      const sel = CHROME_BUTTON_MAP[id];
+      if (!sel || id === 'settings') continue;
+      const el = chromeRight.querySelector<HTMLElement>(sel);
+      if (el) mapped.push(el);
+    }
+    for (const [id, sel] of Object.entries(CHROME_BUTTON_MAP)) {
+      if (id === 'settings') continue;
+      const el = chromeRight.querySelector<HTMLElement>(sel!);
+      if (el) el.hidden = !visible.includes(id as ChromeActionId);
+    }
+    // 只对已映射按钮重排，未映射按钮保持原顺序，避免打乱直播专用控件。
+    let anchor: HTMLElement | null = null;
+    for (const el of mapped) {
+      if (anchor) chromeRight.insertBefore(el, anchor.nextSibling);
+      else chromeRight.insertBefore(el, chromeRight.firstChild);
+      anchor = el;
+    }
+  }
   // 播放诊断匿名采集（对齐上游 diagnostics/play_diagnosis.dart）：不收自由文本。
   const diagnosis = new PlayDiagnosisRecorder();
   const diagnosisReq = diagnosis.beginRequest(ctx.live ? 'live' : 'vod', 'warm', ctx.url, ctx.workKey);
@@ -558,6 +636,32 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 小窗状态：Rust 侧 windowTogglePip 是切换语义，前端需记住当前是否处于小窗，
   // 离开播放器时只在真处于小窗时退出一次（否则 cleanup 会误把正常窗口切成小窗）。
   let pipActive = false;
+
+  // 下一集倒计时（对齐上游 NextEpisodeCountdown）：默认 5 秒，可取消/立即播放，只触发一次。
+  const countdown = new NextEpisodeCountdown();
+  let countdownUrl = '';
+  let countdownNextIdx = -1;
+  const countdownEl = document.createElement('div');
+  countdownEl.className = 'next-episode-countdown';
+  countdownEl.style.cssText = 'position:absolute;right:20px;bottom:100px;z-index:30;display:none;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:rgba(0,0,0,.86);color:#fff;font-size:13px;box-shadow:0 4px 18px rgba(0,0,0,.45);';
+  const showCountdown = () => { countdownEl.style.display = 'flex'; };
+  const hideCountdown = () => { countdownEl.style.display = 'none'; };
+  countdownEl.innerHTML = '<span class="next-episode-countdown__text">即将播放下一集</span><button class="setting-chip" data-countdown-now>立即播放</button><button class="setting-chip" data-countdown-cancel>取消</button>';
+  countdownEl.querySelector('[data-countdown-now]')?.addEventListener('click', () => countdown.playNow());
+  countdownEl.querySelector('[data-countdown-cancel]')?.addEventListener('click', () => {
+    countdown.cancel();
+    hideCountdown();
+  });
+  surface.appendChild(countdownEl);
+  countdown.onTick = (left) => {
+    const label = countdownEl.querySelector<HTMLElement>('.next-episode-countdown__text');
+    if (label) label.textContent = `${left} 秒后播放下一集`;
+  };
+  countdown.onElapsed = () => {
+    hideCountdown();
+    const idx = countdownNextIdx;
+    if (idx >= 0) ctx.onPlayNext?.(idx);
+  };
 
   // 「允许拖动小窗」：小窗尺寸下按住画面即可拖动窗口（对齐上游 miniWindowDrag）。
   if (s.miniWindowDrag) {
@@ -1323,9 +1427,21 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }));
   });
 
-  // 字幕时间偏移（对齐上游 subtitle_shift）：从按剧保存值恢复。
-  let subShift = s.rememberRatePerTitle !== false ? (ctx.savedSubShift ?? 0) : 0;
+  // 字幕时间偏移（对齐上游 subtitle_shift / SubtitleOffsetStore）：
+  // 优先从按成员 + 作品/集/可信版本记忆的毫秒偏移恢复，回退旧的按剧秒数。
+  const rememberedSubMs = subOffsetKey ? subtitleOffsetStore.get(subOffsetKey) : 0;
+  let subShift = rememberedSubMs !== 0
+    ? SubtitleOffsetStore.toSeconds(rememberedSubMs)
+    : (s.rememberRatePerTitle !== false ? (ctx.savedSubShift ?? 0) : 0);
   const applySubShift = () => { mpv.setProperty('sub-delay', String(subShift)).catch(() => {}); };
+  let watchStatus = 'unknown';
+  const watchStateLabelOf = (v: string) =>
+    v === 'watched' ? '已看' : v === 'inProgress' ? '观看中' : v === 'unwatched' ? '未看' : '未知';
+  if (watchStateKey) {
+    const st = loadWatchState();
+    void assistantWatchStatus(st, watchStateKey, true, st.generation)
+      .then((v) => { watchStatus = v; }).catch(() => {});
+  }
   if (subShift !== 0) applySubShift();
 
   // 书签（对齐上游 playback bookmark）：保存当前进度。
@@ -1430,6 +1546,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <button class="setting-chip" data-subshift="1">+1s</button>
         <button class="setting-chip" data-subshift="5">+5s</button>
       </div>
+      ${watchStateKey ? `<div class="setting-item" data-watch-mark><span class="setting-item__label">单集观看状态<small>对齐上游 episode_watch_state · 按成员/版本隔离，抵抗旧窗口重放</small></span><span class="setting-item__value">${watchStateLabelOf(watchStatus)} · 标记未看 ›</span></div>` : ''}
       ${(ctx.bookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${ctx.bookmarks!.length} 个</small></div>
       ${ctx.bookmarks!.map((b) => `<div class="setting-item" data-jump-bm="${b.positionMs}"><span class="setting-item__label">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}</span><span class="setting-item__value">${b.label ? esc(b.label) : '跳转 ›'}</span></div>`).join('')}` : ''}
       <div class="panel__title">播放方向</div>
@@ -1485,11 +1602,24 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         const delta = Number(el.dataset.subshift);
         subShift = delta === 0 ? 0 : Math.round((subShift + delta) * 10) / 10;
         applySubShift();
+        if (subOffsetKey) subtitleOffsetStore.set(subOffsetKey, SubtitleOffsetStore.fromSeconds(subShift));
         ctx.onSaveSubShift?.(subShift);
         const mid = sheet.querySelector('[data-subshift="0"]');
         if (mid) mid.textContent = `${subShift.toFixed(1)}s`;
         toast(`字幕偏移 ${subShift > 0 ? '+' : ''}${subShift.toFixed(1)}s`);
       }));
+    sheet.querySelector<HTMLElement>('[data-watch-mark]')?.addEventListener('click', () => {
+      if (!watchStateKey) return;
+      const st = loadWatchState();
+      void assistantWatchMark(st, watchStateKey, 'unwatched', Date.now())
+        .then((next) => {
+          saveWatchState(next);
+          watchStatus = 'unwatched';
+          sheet.style.display = 'none';
+          toast('已标记本集未看，旧窗口「已看」重放将被拒绝');
+        })
+        .catch(() => toast('标记未看失败'));
+    });
     sheet.querySelectorAll<HTMLElement>('[data-jump-bm]').forEach((el) =>
       el.addEventListener('click', () => {
         const pos = Number(el.dataset.jumpBm) / 1000;
@@ -2254,16 +2384,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         lastProgressAt = Date.now();
       }
       const ratio = duration ? Math.min(1, lastPos / duration) : 0;
-      // 预加载下一集首个分片（对齐上游 NextEpisodePreload.due，播到 80% 后触发）：
-      // 独立开关 preloadNext，需自动连播 + 边播缓存；只触发一次；失败静默不影响当前播放。
+      // 预加载下一集首片（对齐上游 NextEpisodePreload.due 70% + canWarmChunk 严格校验）：
+      // Rust 只预热本机 /chunk 首片 1024B，不跟随重定向、2s 超时，失败静默不影响当前播放。
       if (s.preloadNext && s.autoPlay && s.edgeCache && !looksLive && !nextPreloadFired
-          && duration > 0 && ratio >= 0.8 && ratio < 1) {
+          && duration > 0 && lastPos > 0 && lastPos * 10 >= duration * 7 && ratio < 1) {
         const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
         const nextEp = ctx.episodes?.[idx + 1];
         if (nextEp?.url) {
           nextPreloadFired = true;
-          void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
-            pdiag(`预加载下一集首片 ${ok ? '成功' : '失败'} idx=${idx + 1}`);
+          void preloadNextEpisode(ctx.url, nextEp.url).then((r) => {
+            pdiag(`预热下一集首片 started=${r.started} bytes=${r.bytesFetched} failure=${r.failure || '-'}`);
           }).catch(() => { nextPreloadFired = false; });
         }
       }
@@ -2324,17 +2454,34 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           await recordHistory(ctx.vod, ratio).catch(() => {});
         }
       }
-      // 自动连播（睡眠定时「播完当前视频」优先：暂停且不切下一集）
+      // 单集观看状态（对齐上游 EpisodeWatchStateStore）：按序号推进、允许回拖、
+      // 95% 视为已看；用户手工改回未看后旧窗口重放由 Rust 内核拒绝。
+      if (!looksLive && started && watchStateKey && lastPos > 1
+          && duration > 0 && Date.now() - lastWatchStateAt > 5000) {
+        lastWatchStateAt = Date.now();
+        const st = loadWatchState();
+        void assistantWatchApply(
+          st, watchStateKey, Math.round(lastPos * 1000), Math.round(duration * 1000),
+          'play', Date.now(), !s.incognito && !ctx.incognito, st.generation, false,
+        ).then(saveWatchState).catch(() => {});
+      }
+      // 自动连播（对齐上游 NextEpisodeCountdown：5 秒倒计时，可取消/立即播放，只触发一次；
+      // 睡眠定时「播完当前视频」优先：暂停且不切下一集）
       if (s.autoPlay && duration > 0 && st.eofReached) {
         if (sleepEndedPause()) return;
         const idx = ctx.episodes?.findIndex((ep) => ep.url === ctx.url) ?? -1;
-        if (ctx.onPlayNext && idx >= 0 && idx < (ctx.episodes?.length ?? 0) - 1) {
-          toast('自动播放下一集'); ctx.onPlayNext(idx + 1); return;
+        if (ctx.onPlayNext && idx >= 0 && idx < (ctx.episodes?.length ?? 0) - 1
+            && countdownUrl !== ctx.url && !countdown.active) {
+          countdownUrl = ctx.url;
+          countdownNextIdx = idx + 1;
+          showCountdown();
+          countdown.start();
         }
       }
     } catch { /* 预览态忽略 */ }
   };
   const poll = window.setInterval(() => void tick(), 1000);
+  const countdownTimer = window.setInterval(() => { if (countdown.active) countdown.tick(); }, 250);
 
   // 独立卡死看门狗：不调用任何 IPC，只看 tick 回填的进度缓存。
   // 关键：mpv 卡死时 getState 内多条串行 IPC 命令旧版会阻塞 6 秒且持锁不释放，
@@ -2450,31 +2597,27 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 直播模式优先处理 ↑/↓ 换台、Enter 全屏（对齐上游 live_player_page.dart）。
     const liveKeys = (page as unknown as { _liveKeys?: (e: KeyboardEvent) => boolean })._liveKeys;
     if (liveKeys?.(e)) return;
-    switch (e.code) {
-      case 'Space':
-        e.preventDefault(); void togglePlay(); break;
-      case 'ArrowUp':
-        e.preventDefault(); setVolume(volume + 5); break;
-      case 'ArrowDown':
-        e.preventDefault(); setVolume(volume - 5); break;
-      case 'ArrowLeft':
-        e.preventDefault(); mpv.seek(-10).catch(() => {}); onUserSeek('← -10s'); showControls(); break;
-      case 'ArrowRight':
-        e.preventDefault(); mpv.seek(10).catch(() => {}); onUserSeek('→ +10s'); showControls(); break;
-      case 'KeyF':
-        e.preventDefault(); toggleFullscreen(); break;
-      case 'KeyM':
-        e.preventDefault(); toggleMute(); break;
-      case 'Escape':
-        e.preventDefault();
-        if (immersive) toggleFullscreen(); else onBack();
-        break;
-      case 'KeyH':
-      case 'F1':
-        e.preventDefault(); showKeyHelp(); break;
-      default:
-        break;
+    // 可配置快捷键（对齐上游 PlayerShortcuts）：按成员作用域绑定，冲突已在保存时处理。
+    const keyId = e.code === 'F1' ? CODE_TO_KEY_ID.F1 : CODE_TO_KEY_ID[e.code] ?? 0;
+    const action = isShortcutBound(keyId) ? shortcutActionForKeyId(playerShortcuts, keyId) : null;
+    if (action) {
+      e.preventDefault();
+      switch (action) {
+        case 'togglePlay': void togglePlay(); break;
+        case 'volumeUp': setVolume(volume + 5); break;
+        case 'volumeDown': setVolume(volume - 5); break;
+        case 'seekBackward': mpv.seek(-10).catch(() => {}); onUserSeek('← -10s'); showControls(); break;
+        case 'seekForward': mpv.seek(10).catch(() => {}); onUserSeek('→ +10s'); showControls(); break;
+        case 'toggleFullscreen': toggleFullscreen(); break;
+        case 'toggleMute': toggleMute(); break;
+        case 'showHelp': showKeyHelp(); break;
+        case 'back': if (immersive) toggleFullscreen(); else onBack(); break;
+        case 'nextEpisode': ctx.onPlayNext?.(currentEpisode + 1); break;
+        case 'previousEpisode': ctx.onPlayNext?.(Math.max(0, currentEpisode - 1)); break;
+      }
+      return;
     }
+    if (e.code === 'F1') { e.preventDefault(); showKeyHelp(); }
   };
   window.addEventListener('keydown', onKeyDown);
 
@@ -2733,6 +2876,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   // 清理函数挂到 page，供 goBack 调用
   (page as unknown as { _cleanup?: () => void })._cleanup = () => {
     clearInterval(poll);
+    clearInterval(countdownTimer);
+    countdown.dispose();
     clearInterval(watchdogTimer);
     clearInterval(dmTimer);
     clearTimeout(clickTimer);

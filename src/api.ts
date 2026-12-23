@@ -2755,3 +2755,181 @@ export interface TimelinePreviewData {
 export async function timelinePreviewData(videoPath: string): Promise<TimelinePreviewData | null> {
   return invoke<TimelinePreviewData | null>('timeline_preview_data', { videoPath });
 }
+
+/** 播放助手偏好与单集观看状态（对齐上游 player_assistant_prefs.dart）。 */
+export interface EpisodeWatchStateStore {
+  entries: Record<string, {
+    key: string;
+    status: string;
+    positionMs: number;
+    durationMs: number;
+    updatedAtMs: number;
+    evidence: string;
+    manualUnwatchedAtMs: number;
+    generation: number;
+  }>;
+  deleted: Record<string, number>;
+  generation: number;
+  clearGeneration: number;
+}
+export async function assistantEpisodeStateKey(
+  subscriptionKey: string, sourceKey: string, vodId: string,
+  episodeName: string, episodeIndex: number, versionId?: string,
+): Promise<string> {
+  return invoke<string>('assistant_episode_state_key', {
+    subscriptionKey, sourceKey, vodId, episodeName, episodeIndex, versionId,
+  });
+}
+export async function assistantWatchApply(
+  state: EpisodeWatchStateStore, key: string, positionMs: number, durationMs: number,
+  evidence: string, nowMs: number, trustedIdentity: boolean,
+  sessionGeneration: number, replayedWatched: boolean,
+): Promise<EpisodeWatchStateStore> {
+  return invoke<EpisodeWatchStateStore>('assistant_watch_apply', {
+    stateJson: JSON.stringify(state), key, positionMs, durationMs, evidence,
+    nowMs, trustedIdentity, sessionGeneration, replayedWatched,
+  });
+}
+export async function assistantWatchMark(
+  state: EpisodeWatchStateStore, key: string, action: 'unwatched' | 'delete' | 'clear', nowMs: number,
+): Promise<EpisodeWatchStateStore> {
+  return invoke<EpisodeWatchStateStore>('assistant_watch_mark', {
+    stateJson: JSON.stringify(state), key, action, nowMs,
+  });
+}
+export async function assistantWatchStatus(
+  state: EpisodeWatchStateStore, key: string, trustedIdentity: boolean, sessionGeneration: number,
+): Promise<string> {
+  return invoke<string>('assistant_watch_status', {
+    stateJson: JSON.stringify(state), key, trustedIdentity, sessionGeneration,
+  });
+}
+export async function assistantBookmarksDedupe(
+  items: Array<{ id: string; workKey: string; title: string; episodeName: string; positionMs: number; label: string; createdAt: number }>,
+  limit: number,
+): Promise<Array<{ id: string; workKey: string; title: string; episodeName: string; positionMs: number; label: string; createdAt: number }>> {
+  return invoke('assistant_bookmarks_dedupe', { itemsJson: JSON.stringify(items), limit });
+}
+export async function assistantSeriesSpeed(speed: number): Promise<number> {
+  return invoke<number>('assistant_series_speed', { speed });
+}
+
+/** 下一集首片预热（对齐上游 next_episode_preload.dart）。 */
+export interface NextEpisodeWarmupSnapshot {
+  started: boolean;
+  firstSegmentFetched: boolean;
+  bytesFetched: number;
+  requests: number;
+  failure: string;
+  canceled: boolean;
+  attempted: boolean;
+}
+export async function preloadNextEpisode(current: string | null, next: string): Promise<NextEpisodeWarmupSnapshot> {
+  return invoke<NextEpisodeWarmupSnapshot>('preload_next_episode', { current, next });
+}
+
+/** 离线副本播放守卫与缓存身份（对齐上游 offline_playback_hooks.dart）。 */
+export interface OfflineRecordView {
+  id: string;
+  memberId: string;
+  subscriptionId: string;
+  filePath: string;
+  exists: boolean;
+  offlinePlayable: boolean;
+  title: string;
+  sourceKey: string;
+  vodId: string;
+  versionId: string;
+}
+export interface OfflineOpenRequest {
+  resourceRef: string;
+  memberId: string;
+  subscriptionId: string;
+  familyRestricted: boolean;
+  startPositionMs: number;
+}
+export interface OfflineOpenResult {
+  status: string;
+  message: string;
+  localPath: string;
+}
+export async function offlinePlaybackCheck(
+  record: OfflineRecordView | null, request: OfflineOpenRequest,
+): Promise<OfflineOpenResult> {
+  return invoke<OfflineOpenResult>('offline_playback_check', { record, request });
+}
+export async function offlineSourceRefresh(
+  requestMemberId: string, activeMemberId: string,
+  requestSubscriptionId: string, activeSubscriptionId: string, workId: string,
+): Promise<[string, string]> {
+  return invoke<[string, string]>('offline_source_refresh', {
+    requestMemberId, activeMemberId, requestSubscriptionId, activeSubscriptionId, workId,
+  });
+}
+export async function cacheDownloadIdentity(
+  memberId: string, subscriptionId: string, cacheKey: string,
+): Promise<{
+  memberId: string; scopeKind: string; subscriptionId: string; workId: string;
+  episodeToken: string; sourceKey: string; vodId: string; provider: string;
+}> {
+  return invoke('cache_download_identity', { memberId, subscriptionId, cacheKey });
+}
+
+/** 独立成员授权与进度合并内核（对齐上游 progress_merge.dart）。 */
+export interface ProgressMergeState {
+  grants: Record<string, { authorized: boolean; epoch: number; credentialRef: string }>;
+  entries: Record<string, {
+    key: string; positionMs: number; durationMs: number;
+    sequence: number; generation: number; updatedAtMs: number;
+  }>;
+  deleted: Record<string, number>;
+  generation: number;
+  clearGeneration: number;
+  pending: Array<{
+    viewerId: string; key: string; positionMs: number; durationMs: number; sequence: number;
+  }>;
+  maxPending: number;
+}
+export interface PlaybackSession {
+  viewerId: string;
+  grantEpoch: number;
+  mode: 'normal' | 'temporary' | 'incognito';
+  generation: number;
+  sequence: number;
+  replay: boolean;
+}
+export async function progressMergeAuthorize(
+  state: ProgressMergeState, viewerId: string, credentialRef: string,
+): Promise<{ state: ProgressMergeState; epoch: number }> {
+  return invoke('progress_merge_authorize', {
+    stateJson: JSON.stringify(state), viewerId, credentialRef,
+  });
+}
+export async function progressMergeRevoke(
+  state: ProgressMergeState, viewerId: string,
+): Promise<{ state: ProgressMergeState; epoch: number }> {
+  return invoke('progress_merge_revoke', { stateJson: JSON.stringify(state), viewerId });
+}
+export async function progressMergeOpenSession(
+  state: ProgressMergeState, viewerId: string, mode: string, sequence: number, replay: boolean,
+): Promise<PlaybackSession> {
+  return invoke('progress_merge_open_session', {
+    stateJson: JSON.stringify(state), viewerId, mode, sequence, replay,
+  });
+}
+export async function progressMergeApply(
+  state: ProgressMergeState, session: PlaybackSession, key: string,
+  positionMs: number, durationMs: number, nowMs: number,
+): Promise<{ state: ProgressMergeState; accepted: boolean }> {
+  return invoke('progress_merge_apply', {
+    stateJson: JSON.stringify(state), session, key, positionMs, durationMs, nowMs,
+  });
+}
+export async function progressMergeMaintenance(
+  state: ProgressMergeState, op: 'delete' | 'clear' | 'takePending',
+  key: string, limit: number,
+): Promise<{ state: ProgressMergeState; events: unknown[] }> {
+  return invoke('progress_merge_maintenance', {
+    stateJson: JSON.stringify(state), op, key, limit,
+  });
+}
