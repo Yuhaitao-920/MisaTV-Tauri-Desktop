@@ -408,6 +408,47 @@ pub fn client_builder() -> reqwest::ClientBuilder {
     builder
 }
 
+/// 与 [client_builder] 同口径的阻塞客户端构造器（供本机中继透传订阅代理规则）。
+pub fn blocking_client_builder() -> reqwest::blocking::ClientBuilder {
+    let mut builder = reqwest::blocking::Client::builder();
+    let rt = runtime().lock().expect("proxy runtime poisoned");
+    let config = if rt.config.valid() {
+        Some(rt.config.clone())
+    } else if rt.config.follow_system {
+        system_proxy()
+    } else {
+        None
+    };
+    let bridge_port = rt.bridge_port;
+    drop(rt);
+    let Some(config) = config else {
+        return builder;
+    };
+    let url = if config.is_socks5() {
+        match bridge_port {
+            Some(port) => format!("http://127.0.0.1:{port}"),
+            None => return builder,
+        }
+    } else {
+        proxy_url(&config)
+    };
+    let with_auth = |p: reqwest::Proxy| {
+        let p = p.no_proxy(reqwest::NoProxy::from_string(NO_PROXY));
+        if config.username.trim().is_empty() {
+            p
+        } else {
+            p.basic_auth(config.username.trim(), config.password.as_str())
+        }
+    };
+    if let Ok(p) = reqwest::Proxy::http(&url).map(with_auth) {
+        builder = builder.proxy(p);
+    }
+    if let Ok(p) = reqwest::Proxy::https(&url).map(with_auth) {
+        builder = builder.proxy(p);
+    }
+    builder
+}
+
 /// 构造 HTTP 代理 URL（不含认证，认证由 reqwest basic_auth 注入 Proxy-Authorization）。
 pub fn proxy_url(config: &ProxyConfig) -> String {
     let host = config.host.trim();

@@ -164,6 +164,8 @@ struct PartMeta {
     etag: String,
     last_modified: String,
     url: String,
+    #[serde(default)]
+    expected_total: u64,
 }
 
 fn meta_path(dir: &PathBuf, key: &str) -> PathBuf {
@@ -303,8 +305,19 @@ pub async fn start(
         for (k, v) in &headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        if existing > 0 {
+        let range_requested = existing > 0;
+        if range_requested {
             req = req.header("Range", format!("bytes={existing}-"));
+            if let Some(meta) = load_meta(&dir, &key) {
+                let validator = if !meta.etag.is_empty() {
+                    meta.etag.clone()
+                } else {
+                    meta.last_modified.clone()
+                };
+                if !validator.is_empty() {
+                    req = req.header("If-Range", validator);
+                }
+            }
         }
         let resp = match req.send().await {
             Ok(r) => r,
@@ -320,42 +333,83 @@ pub async fn start(
                 return Err(last_err);
             }
         };
-        let status = resp.status();
-        if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
-            let code = status.as_u16().to_string();
-            report(&app, &id, &title, "failed", "http", existing, 0, &part_str);
-            finish(&id);
-            return Err(format!("HTTP {code}"));
-        }
-        let is_partial = status == reqwest::StatusCode::PARTIAL_CONTENT;
+        let status = resp.status().as_u16();
         let etag = resp.headers().get("etag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         let last_modified = resp.headers().get("last-modified").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-        if is_partial && existing > 0 {
-            if let Some(meta) = load_meta(&dir, &key) {
-                let server_changed = (!meta.etag.is_empty() && !etag.is_empty() && meta.etag != etag)
-                    || (!meta.last_modified.is_empty() && !last_modified.is_empty() && meta.last_modified != last_modified);
-                if server_changed {
-                    // 服务端文件已更新，不能把旧分片与新分片拼接。
-                    existing = 0;
-                    let _ = fs::remove_file(&part);
-                    clear_meta(&dir, &key);
+        let content_range = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).map(str::to_string);
+        let (stored_total, stored_etag, stored_last_modified) = load_meta(&dir, &key)
+            .map(|m| (m.expected_total, m.etag, m.last_modified))
+            .unwrap_or((0, String::new(), String::new()));
+        // 对齐上游 download_resume.dart：206 严格核对起点/区间/总长/版本；
+        // 忽略 Range 的 200 重写而非拼接；416 仅在本地长度等于总长时完成。
+        let decision = super::download_resume::decide_download_response(
+            status,
+            content_range.as_deref(),
+            resp.content_length().map(|v| v as i64).unwrap_or(-1),
+            existing,
+            stored_total,
+            &stored_etag,
+            &stored_last_modified,
+            &etag,
+            &last_modified,
+            range_requested,
+        );
+        match decision.action {
+            super::download_resume::ResumeAction::RestartFresh => {
+                existing = 0;
+                let _ = fs::remove_file(&part);
+                clear_meta(&dir, &key);
+                if attempt < 3 {
                     continue;
                 }
+                let code = decision.failure_code.as_str().to_string();
+                report(&app, &id, &title, "failed", &code, 0, 0, &part_str);
+                finish(&id);
+                return Err(format!("download restart failed: {}", decision.reason));
             }
+            super::download_resume::ResumeAction::Fail => {
+                let code = decision.failure_code.as_str().to_string();
+                report(&app, &id, &title, "failed", &code, existing, 0, &part_str);
+                finish(&id);
+                return Err(format!("HTTP {status}"));
+            }
+            super::download_resume::ResumeAction::CompleteAlready
+            | super::download_resume::ResumeAction::Append
+            | super::download_resume::ResumeAction::WriteFromZero => {}
         }
-        let content_len = resp.content_length().unwrap_or(0);
-        let total = if is_partial { existing + content_len } else { content_len };
-        let received_start = if is_partial { existing } else { 0 };
+        let total = decision.expected_total;
+        let received_start = decision.append_from;
+        if decision.action == super::download_resume::ResumeAction::WriteFromZero && existing > 0 {
+            let _ = fs::remove_file(&part);
+            existing = 0;
+        }
+        if decision.action == super::download_resume::ResumeAction::CompleteAlready {
+            let final_check = super::download_resume::check_final_length(existing, existing, total);
+            if !final_check.ok {
+                let code = final_check.failure_code.as_str().to_string();
+                report(&app, &id, &title, "failed", &code, existing, total, &part_str);
+                finish(&id);
+                return Err(format!("download incomplete: {}", code));
+            }
+            if final_path.exists() {
+                let _ = fs::remove_file(&final_path);
+            }
+            if let Err(e) = fs::rename(&part, &final_path) {
+                report(&app, &id, &title, "failed", "other", existing, total, &part_str);
+                finish(&id);
+                return Err(e.to_string());
+            }
+            clear_meta(&dir, &key);
+            report(&app, &id, &title, "completed", "", existing, total, &final_str);
+            finish(&id);
+            return Ok(());
+        }
         if let Err(e) = enforce_storage_guard(&app, &dir, &key, total.saturating_sub(received_start)) {
             report(&app, &id, &title, "failed", "diskFull", received_start, total, &part_str);
             finish(&id);
             return Err(e);
         }
-        if !is_partial && existing > 0 {
-            let _ = fs::remove_file(&part);
-            existing = 0;
-        }
-        let mut file = match if is_partial && existing > 0 {
+        let mut file = match if decision.action == super::download_resume::ResumeAction::Append && existing > 0 {
             OpenOptions::new().append(true).open(&part)
         } else {
             File::create(&part)
@@ -367,7 +421,12 @@ pub async fn start(
                 return Err(e.to_string());
             }
         };
-        let meta = PartMeta { etag: etag.clone(), last_modified: last_modified.clone(), url: url.clone() };
+        let meta = PartMeta {
+            etag: decision.etag.clone(),
+            last_modified: decision.last_modified.clone(),
+            url: url.clone(),
+            expected_total: total,
+        };
         save_meta(&dir, &key, &meta);
 
         report(&app, &id, &title, "downloading", "", received_start, total, &part_str);
@@ -414,6 +473,14 @@ pub async fn start(
             return Err(last_err);
         }
 
+        // 完成前做最终长度核对：未知长度 / 截短 / 超长都不能误报成功。
+        let final_check = super::download_resume::check_final_length(received, total, decision.expected_total);
+        if !final_check.ok {
+            let code = final_check.failure_code.as_str().to_string();
+            report(&app, &id, &title, "failed", &code, received, total, &part_str);
+            finish(&id);
+            return Err(format!("download incomplete: {code}"));
+        }
         // 完成：.part -> 最终文件。目标已存在先删，避免 rename 在 Windows 上失败。
         if final_path.exists() {
             let _ = fs::remove_file(&final_path);

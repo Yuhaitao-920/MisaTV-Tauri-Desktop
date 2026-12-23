@@ -11,7 +11,7 @@ import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.03';
+export const APP_VERSION = 'v3.04';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -89,6 +89,7 @@ export interface SettingsHandlers {
   onResetWindowSize?: () => void;
   windowSizeLabel?: string;
   onClearCache?: () => void;
+  onStreamCacheInfo?: () => void;
   onPickPlayer?: () => void;
   onPickMagnetDir?: () => void;
   onDownloadMpvExt?: () => void;
@@ -436,7 +437,8 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('buffer', '播放缓冲', '›', `超清预缓冲 ${s.bufferMinSec ?? 1}s · 最大缓冲 ${s.bufferMaxSec ?? 15}s`)}
         ${toggleRow('edgeCache', '边播边缓存', s.edgeCache ?? false, '把已下行的分片存到本地：重看、拖回看过的位置直接读盘，不再回源')}
         ${actionRow('cache-limit', '缓存容量上限', '›', `${s.cacheLimitMb ?? 1024} MB（超出后按最久未使用淘汰）`)}
-        ${actionRow('clear-cache', '清空播放缓存', '›', '只清理边播边缓存目录，不影响收藏 / 历史 / 订阅')}
+        ${actionRow('stream-cache-info', '边播缓存详情', '›', '查看已落盘分片、配额占用，压缩或固定条目')}
+        ${actionRow('clear-cache', '清空播放缓存', '›', '只清理封面图缓存与边播缓存已知条目，不影响收藏 / 历史 / 订阅与下载目录')}
         ${actionRow('play-diagnosis', '播放诊断报告', '匿名阶段耗时、卡顿统计与固定建议码（不含片名 / 地址）')}
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
       ${section('画面与播放器', 'tune', s.aspectRatio ?? '适应（保持比例）', `
@@ -691,6 +693,7 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'buffer': h.onFeature?.('buffer'); break;
     case 'cache-limit': h.onFeature?.('cache-limit'); break;
     case 'clear-cache': h.onClearCache?.(); break;
+    case 'stream-cache-info': h.onStreamCacheInfo?.(); break;
     case 'aspect': h.onFeature?.('aspect'); break;
     case 'default-player': h.onFeature?.('default-player'); break;
     case 'third-party-player': h.onPickPlayer?.(); break;

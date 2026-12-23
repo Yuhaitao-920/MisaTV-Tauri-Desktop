@@ -44,6 +44,9 @@ pub struct AppState {
     /// 订阅的 flags[]：需要 VIP 解析的线路标记。
     #[serde(default)]
     pub flags: Vec<String>,
+    /// 订阅的 rules[]：TVBox 代理规则（hosts 命中改走本机中继，对齐上游 ProxyRules）。
+    #[serde(default)]
+    pub rules: Vec<ProxyRuleEntry>,
     /// 媒体服务器（Emby / Jellyfin）配置。
     #[serde(default)]
     pub media_servers: Vec<MediaServer>,
@@ -368,6 +371,15 @@ impl Default for SyncSettings {
 }
 
 /// TVBox `parses[]` 中的一条解析接口。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProxyRuleEntry {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ParseConfig {

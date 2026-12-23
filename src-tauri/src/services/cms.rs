@@ -327,6 +327,39 @@ pub fn parse_flags(text: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// 解析订阅 `rules[].hosts`（TVBox 代理规则，对齐上游 ProxyRules.fromRules）。
+pub fn parse_rules(text: &str) -> Vec<crate::models::ProxyRuleEntry> {
+    let root: Value = match serde_json::from_str(text.trim()) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+    root.get("rules")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|rule| {
+                    let hosts = rule
+                        .get("hosts")
+                        .and_then(Value::as_array)
+                        .map(|hs| {
+                            hs.iter()
+                                .filter_map(|h| match h {
+                                    Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
+                                    _ => None,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    Some(crate::models::ProxyRuleEntry {
+                        name: rule.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                        hosts,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 对齐上游 CmsSource._buildUri：只更新 CMS 自己的查询参数，其他参数（可能是
 /// 签名、token 或重复 key）原样保留，绝不把整个查询串拆成 Map 后重新编码。
 /// 否则带签名的地址（如 `?sign=a%2Bb&k=1&k=2`）会被重编码/丢弃而鉴权失败。

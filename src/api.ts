@@ -2386,6 +2386,49 @@ export async function windowGetSize(): Promise<{ width: number; height: number }
 export async function windowResetSize(): Promise<void> { return invoke<void>('window_reset_size'); }
 /** 清空播放缓存（封面图缓存目录），返回清理文件数。 */
 export async function clearPlayCache(): Promise<number> { return invoke<number>('clear_play_cache'); }
+
+/** 边播磁盘缓存状态与条目（对齐上游 stream_cache_io.dart::entries / info）。 */
+export interface StreamCacheInfo {
+  enabled: boolean;
+  limitMb: number;
+  limitBytes: number;
+  entries: number;
+  bytes: number;
+  pinned: number;
+  retained: number;
+}
+export interface StreamCacheEntryInfo {
+  key: string;
+  length: number;
+  contentType: string;
+  sha256: string;
+  persistable: boolean;
+  touchedMs: number;
+  pinned: boolean;
+  retained: boolean;
+}
+export async function streamCacheInfo(): Promise<{ info: StreamCacheInfo; entries: StreamCacheEntryInfo[] }> {
+  return invoke('stream_cache_info');
+}
+export async function streamCacheCompress(quotaMb?: number, includeRetained?: boolean): Promise<{
+  reclaimedBytes: number; evictedEntries: number; remainingBytes: number; limitBytes: number;
+}> {
+  return invoke('stream_cache_compress', { quotaMb, includeRetained });
+}
+export async function streamCachePin(key: string, pinned?: boolean, retained?: boolean): Promise<boolean> {
+  return invoke<boolean>('stream_cache_pin', { key, pinned, retained });
+}
+/** TVBox 订阅代理规则检查与改写（对齐上游 proxy_rules.dart）。 */
+export async function proxyRulesMatch(url: string): Promise<boolean> {
+  return invoke<boolean>('proxy_rules_match', { url });
+}
+export async function proxyRulesRewrite(
+  url: string,
+  relayBase: string,
+  headers?: Record<string, string>,
+): Promise<string> {
+  return invoke<string>('proxy_rules_rewrite', { url, relayBase, headers });
+}
 /** 前端关键节点写入运行日志（播放器卡死诊断用，console 不落盘）。 */
 export async function logFrontend(message: string): Promise<void> {
   return invoke<void>('log_frontend', { message }).catch(() => {});

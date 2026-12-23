@@ -66,7 +66,28 @@ pub fn set_state(
     let next = store.patch(patch)?;
     services::proxy::apply_from_settings(&next.settings);
     services::doh::apply_from_settings(&next.settings);
+    services::stream_cache::configure(
+        next.settings.edge_cache,
+        next.settings.cache_limit_mb.max(1) as u64,
+    );
+    let _ = services::proxy_rules::configure_from_state(&next);
     Ok(next)
+}
+
+/// 检查地址是否命中订阅代理规则（对齐上游 ProxyRules.matches）。
+#[tauri::command]
+pub fn proxy_rules_match(url: String) -> bool {
+    services::proxy_rules::matches_current(&url)
+}
+
+/// 按订阅代理规则改写为中继通用代理地址（对齐上游 ProxyRules.rewrite）。
+#[tauri::command]
+pub fn proxy_rules_rewrite(
+    url: String,
+    relay_base: String,
+    headers: Option<serde_json::Value>,
+) -> String {
+    services::proxy_rules::rewrite_current(&url, &relay_base, headers.as_ref())
 }
 
 /// 按片名搜索 TMDB 横图（对齐上游 `artwork_service.dart`：凭证归一 + DoH + 镜像回退）。
@@ -416,6 +437,7 @@ pub async fn import_subscription(
     // 完整 TVBox 配置附带解析接口、VIP 线路标记、直播源与加固壳地址，一并导入
     next.parses = cms::parse_parses(&body);
     next.flags = cms::parse_flags(&body);
+    next.rules = cms::parse_rules(&body);
     let lives = cms::parse_lives(&body);
     let lives_len_for_log = lives.len();
     if !lives.is_empty() {
@@ -2584,8 +2606,9 @@ pub fn log_frontend(message: String) {
     log::info!("[Frontend] {}", message);
 }
 
-/// 清空播放缓存：删除本机封面图缓存目录（img-cache）里的全部文件，
-/// 不动收藏 / 历史 / 订阅 / state.json。对齐设置页「清空播放缓存」。
+/// 清空播放缓存：删除本机封面图缓存（img-cache）与边播磁盘缓存（cache/stream）中
+/// 的已知未保护条目，不动 downloads/、收藏 / 历史 / 订阅 / state.json。
+/// 对齐上游 `stream_cache_io.dart::clearWithResult` 与设置页「清空播放缓存」。
 /// 返回清理的文件数。
 #[tauri::command]
 pub fn clear_play_cache(app: tauri::AppHandle) -> Result<usize, String> {
@@ -2595,23 +2618,50 @@ pub fn clear_play_cache(app: tauri::AppHandle) -> Result<usize, String> {
         .app_data_dir()
         .map_err(|e| format!("无法定位数据目录: {}", e))?
         .join("img-cache");
-    if !dir.exists() {
-        return Ok(0);
-    }
     let mut removed = 0usize;
-    if let Ok(entries) = fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                match fs::remove_file(&path) {
-                    Ok(_) => removed += 1,
-                    Err(e) => log::warn!("[Cache] 删除缓存文件失败 {}: {}", path.display(), e),
+    if dir.exists() {
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    match fs::remove_file(&path) {
+                        Ok(_) => removed += 1,
+                        Err(e) => log::warn!("[Cache] 删除缓存文件失败 {}: {}", path.display(), e),
+                    }
                 }
             }
         }
     }
-    log::info!("[Cache] 已清空播放缓存 {} 个文件", removed);
+    let stream_reclaimed = services::stream_cache::clear(false);
+    removed += if stream_reclaimed > 0 { 1 } else { 0 };
+    log::info!("[Cache] 已清空播放缓存 {} 个文件，边播缓存回收 {} 字节", removed, stream_reclaimed);
     Ok(removed)
+}
+
+/// 边播磁盘缓存状态（对齐上游 StreamDiskCache.entries / info）。
+#[tauri::command]
+pub fn stream_cache_info() -> serde_json::Value {
+    let info = services::stream_cache::info();
+    let entries = services::stream_cache::entries();
+    serde_json::json!({
+        "info": info,
+        "entries": entries,
+    })
+}
+
+/// 按配额压缩边播缓存，返回实际回收字节与淘汰条数。
+#[tauri::command]
+pub fn stream_cache_compress(quota_mb: Option<u64>, include_retained: Option<bool>) -> serde_json::Value {
+    serde_json::json!(services::stream_cache::compress(
+        quota_mb,
+        include_retained.unwrap_or(false),
+    ))
+}
+
+/// 固定/保留单条边播缓存，防止被 LRU 淘汰与清缓存删除。
+#[tauri::command]
+pub fn stream_cache_pin(key: String, pinned: Option<bool>, retained: Option<bool>) -> bool {
+    services::stream_cache::pin(&key, pinned.unwrap_or(false), retained.unwrap_or(false))
 }
 
 /// 记住当前窗口尺寸：把主窗口的逻辑尺寸写入 state.window_size，

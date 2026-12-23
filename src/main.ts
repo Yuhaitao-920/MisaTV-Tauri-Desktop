@@ -74,6 +74,9 @@ import {
   windowGetSize,
   windowResetSize,
   clearPlayCache,
+  streamCacheInfo,
+  streamCacheCompress,
+  streamCachePin,
   searchVods,
   epgFetch,
   epgStatus,
@@ -3755,6 +3758,62 @@ function renderLineStatsDialog() {
 }
 
 /** 智能选源评分面板（对齐上游 `source_ranking.dart::SourceQualityScorer`）。 */
+/** 边播磁盘缓存详情（对齐上游 stream_cache_io.dart::entries / compressToQuota / clearWithResult）。 */
+async function renderStreamCacheDialog() {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide" style="max-height:86vh;overflow:auto">
+    <h2>边播缓存详情</h2>
+    <p>只缓存整段 GET 的小文件（分片/封面），带 Range、m3u8 清单、gzip 与超 64MB 的响应不落盘；固定/保留项不被淘汰。</p>
+    <div id="stream-cache-body"></div>
+    <div class="dialog__actions">
+      <button class="btn-ghost" data-compress>压缩到配额</button>
+      <button class="btn-ghost" data-clear>清空未保护缓存</button>
+      <button class="btn-primary" data-close>关闭</button>
+    </div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const body = el.querySelector<HTMLElement>('#stream-cache-body')!;
+  const fmtSize = (n: number) => n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.round(n / 1024)} KB`;
+  const refresh = async () => {
+    try {
+      const { info, entries } = await streamCacheInfo();
+      body.innerHTML = `
+        <div class="set-mini-hint">状态：${info.enabled ? '已开启' : '未开启'} · ${entries.length} 个条目 · ${fmtSize(info.bytes)} / ${fmtSize(info.limitBytes)} · 固定 ${info.pinned} · 保留 ${info.retained}</div>
+        <div style="max-height:44vh;overflow:auto;margin-top:10px">
+          ${entries.length ? entries.slice(0, 100).map((e) => `
+            <div class="list-row" style="padding:6px 8px">
+              <div class="list-row__body">
+                <div class="list-row__title" style="font-size:12px">${e.contentType} · ${fmtSize(e.length)} ${e.pinned ? '· 固定' : ''}${e.retained ? '· 保留' : ''}${e.persistable ? '· 可转离线' : ''}</div>
+                <div class="list-row__sub" style="font-family:monospace;font-size:11px">${e.key.slice(0, 40)}</div>
+              </div>
+              <button class="btn-ghost" data-pin="${e.key}" data-pinned="${e.pinned ? '1' : ''}" style="font-size:12px">${e.pinned ? '取消固定' : '固定'}</button>
+            </div>`).join('') : '<div class="empty">暂无已落盘缓存条目</div>'}
+        </div>`;
+      body.querySelectorAll<HTMLButtonElement>('[data-pin]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = btn.dataset.pin!;
+          const pinned = btn.dataset.pinned !== '1';
+          void streamCachePin(key, pinned, false).then(() => refresh());
+        });
+      });
+    } catch (e) {
+      body.textContent = `读取缓存失败：${String(e)}`;
+    }
+  };
+  el.querySelector('[data-compress]')?.addEventListener('click', () => {
+    void streamCacheCompress().then((r) => {
+      showToast(`已回收 ${fmtSize(r.reclaimedBytes)}（${r.evictedEntries} 个条目）`);
+      return refresh();
+    }).catch((e) => showToast(`压缩失败：${String(e)}`));
+  });
+  el.querySelector('[data-clear]')?.addEventListener('click', () => {
+    void clearPlayCache().then(() => refresh()).catch((e) => showToast(`清空失败：${String(e)}`));
+  });
+  void refresh();
+}
+
 async function renderSourceRankingDialog() {
   const st = store.state;
   const memberId = st?.activeViewerId || 'default';
@@ -5027,10 +5086,11 @@ async function renderTab() {
             void renderTab();
           }).catch((e) => showToast(`恢复窗口尺寸失败：${String(e)}`));
         },
-        onClearCache: () => renderConfirmDialog('清空播放缓存', '删除本机封面图缓存文件，不影响收藏 / 历史 / 订阅，确定吗？', () => {
+        onClearCache: () => renderConfirmDialog('清空播放缓存', '删除本机封面图缓存与边播磁盘缓存中的已知未保护条目，不影响收藏 / 历史 / 订阅、下载目录与固定/保留项，确定吗？', () => {
           void clearPlayCache().then((n) => showToast(`播放缓存已清空，删除 ${n} 个文件`))
             .catch((e) => showToast(`清空缓存失败：${String(e)}`));
         }),
+        onStreamCacheInfo: () => void renderStreamCacheDialog(),
         onPickPlayer: () => {
           const cur = (store.state?.settings?.thirdPartyPlayer ?? '').trim();
           const kind = cur ? externalPlayerKind(cur) : 'custom';

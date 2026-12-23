@@ -1,5 +1,5 @@
 use base64::Engine;
-use reqwest::blocking::Client;
+use super::proxy::blocking_client_builder;
 use std::time::Duration;
 use tiny_http::{Header, Response, Server, StatusCode};
 
@@ -16,13 +16,19 @@ pub fn start(data_dir: std::path::PathBuf) {
                 return;
             }
         };
-        let client = match Client::builder()
+        // 对齐上游 proxy_rules.dart：命中订阅代理规则（或已配置全局网络代理）的地址
+        // 走带代理设置的客户端，其余地址保持直连。
+        let proxy_client = blocking_client_builder()
             .timeout(Duration::from_secs(30))
             .danger_accept_invalid_certs(true)
-            .build()
-        {
-            Ok(c) => c,
-            Err(e) => {
+            .build();
+        let direct_client = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .danger_accept_invalid_certs(true)
+            .build();
+        let (proxy_client, direct_client) = match (proxy_client, direct_client) {
+            (Ok(p), Ok(d)) => (p, d),
+            (Err(e), _) | (_, Err(e)) => {
                 log::error!("[relay] 创建 HTTP 客户端失败: {e}");
                 return;
             }
@@ -38,9 +44,21 @@ pub fn start(data_dir: std::path::PathBuf) {
                 }
             };
             let mut pairs = uri.query_pairs();
-            let params: std::collections::HashMap<String, String> = pairs.by_ref()
+            let mut params: std::collections::HashMap<String, String> = pairs.by_ref()
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect();
+            // 对齐上游 proxy_rules.dart::rewrite：/proxy?do=proxy&url=…&h={headers}
+            // 把规则随行的 Referer / Cookie / User-Agent 拆回标准中继参数。
+            if let Some(h) = params.get("h").and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok()) {
+                let mapping = [("User-Agent", "ua"), ("Referer", "referer"), ("Cookie", "cookie")];
+                for (from, to) in mapping {
+                    if !params.contains_key(to) {
+                        if let Some(v) = h.get(from).and_then(|x| x.as_str()) {
+                            params.insert(to.to_string(), v.to_string());
+                        }
+                    }
+                }
+            }
             let Some(target) = params.get("url").cloned() else {
                 let _ = request.respond(Response::from_string("missing url").with_status_code(StatusCode(400)));
                 continue;
@@ -88,7 +106,41 @@ pub fn start(data_dir: std::path::PathBuf) {
             let hls_hint = params.get("hls").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
             let no_ad = params.get("noad").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
 
+            let client = if super::proxy_rules::matches_current(&target)
+                || super::proxy::effective().is_some()
+            {
+                &proxy_client
+            } else {
+                &direct_client
+            };
             let client_range = headers.get("range").and_then(|v| super::relay_resume::parse_client_range(v));
+            // 对齐上游 stream_cache_io.dart：整段 GET 的小文件先查边播缓存，命中直接读盘；
+            // 带 Range 的请求、m3u8 清单与 gzip 响应都不进缓存。
+            let cache_key = if client_range.is_none() {
+                Some(super::stream_cache::key_of(&target))
+            } else {
+                None
+            };
+            if let Some(ref key) = cache_key {
+                if let Some((cached, cached_type)) = super::stream_cache::lookup(key) {
+                    super::play_speed_meter::global_add(cached.len() as u64);
+                    let mut out = Response::from_data(cached).with_status_code(StatusCode(200));
+                    if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], cached_type.as_bytes()) {
+                        out.add_header(header);
+                    }
+                    if let Ok(header) = Header::from_bytes(&b"X-MisaTV-Cache"[..], &b"HIT"[..]) {
+                        out.add_header(header);
+                    }
+                    let allow_origin = origin
+                        .filter(|o| !o.trim().is_empty() && !o.eq_ignore_ascii_case("null"))
+                        .unwrap_or("*");
+                    if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
+                        out.add_header(header);
+                    }
+                    let _ = request.respond(out);
+                    continue;
+                }
+            }
             let mut builder = client.get(&target);
             if let Some(ref ua) = ua {
                 builder = builder.header("User-Agent", ua.as_str());
@@ -123,6 +175,7 @@ pub fn start(data_dir: std::path::PathBuf) {
             };
 
             let mut status = response.status().as_u16();
+            let origin_status = status;
             let hdr = |key: reqwest::header::HeaderName| -> Option<String> {
                 response.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string)
             };
@@ -233,6 +286,31 @@ pub fn start(data_dir: std::path::PathBuf) {
                 body
             };
 
+            // 对齐上游 stream_cache_io.dart：仅整段 GET 的小文件落盘，m3u8 清单 / gzip / 超上限不缓存。
+            let mut cache_miss = false;
+            if cache_key.is_some() {
+                let eligibility = super::stream_cache::check_eligibility(
+                    origin_status,
+                    client_range.is_some(),
+                    &content_type,
+                    content_encoding.as_deref(),
+                    final_body.len() as u64,
+                    is_m3u8,
+                );
+                if let super::stream_cache::Eligibility::Accept { persistable, reason } = eligibility {
+                    if super::stream_cache::store_response(
+                        &target,
+                        &content_type,
+                        &final_body,
+                        persistable,
+                        &reason,
+                        true,
+                    ).is_ok() {
+                        cache_miss = true;
+                    }
+                }
+            }
+
             // 对齐上游 play_speed_meter.dart：中继是播放数据唯一必经之路，按实际转发字节计量。
             super::play_speed_meter::global_add(final_body.len() as u64);
 
@@ -242,6 +320,11 @@ pub fn start(data_dir: std::path::PathBuf) {
             let mut out = Response::from_data(final_body).with_status_code(StatusCode(status));
             if let Ok(header) = Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()) {
                 out.add_header(header);
+            }
+            if cache_miss {
+                if let Ok(header) = Header::from_bytes(&b"X-MisaTV-Cache"[..], &b"MISS"[..]) {
+                    out.add_header(header);
+                }
             }
             if let Some(range) = resumed_range {
                 if status == 206 {

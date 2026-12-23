@@ -12,6 +12,7 @@ import {
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
+import { PlayerChromeAutoHide } from '../player-chrome';
 import { isDanmakuBlocked } from '../danmaku-rules';
 import {
   resolveDanmakuStyle, effectiveDanmakuFontSize, danmakuLaneCount, danmakuLaneY, danmakuSpeedFor,
@@ -1214,18 +1215,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     });
   };
 
-  // 对齐上游 PlayerChromeAutoHide：鼠标停在上下控制栏上时保持显示，
-  // 离开后重新计时（4s）；这样用户能从容点按钮，不会「找按钮时整条消失」。
-  let chromeHovering = false;
+  // 对齐上游 PlayerChromeAutoHide：鼠标停在上下控制栏或焦点落在栏内时保持显示，
+  // 离开后重新计时（4s），指针离开播放器画面时 500ms 快速收起；
+  // 暂停时不收起，收起后移动鼠标只负责显示光标，不重新唤出控制栏。
+  const chromeAutoHide = new PlayerChromeAutoHide({
+    hideDelay: 4000,
+    pointerExitDelay: 500,
+    onHide: () => { controls.style.opacity = '0'; top.style.opacity = '0'; },
+    isPlaying: () => playing,
+  });
   const armHide = () => {
     clearTimeout(controlsTimer);
-    // 「鼠标移动唤出控制栏」关闭时控制栏常驻，不自动收起（对齐上游 ChromeAutoHide 开关）。
     if (s.hoverControls === false) return;
-    if (playing && !chromeHovering) {
-      controlsTimer = window.setTimeout(() => {
-        if (playing && !chromeHovering) { controls.style.opacity = '0'; top.style.opacity = '0'; }
-      }, 4000);
-    }
+    chromeAutoHide.schedule();
   };
   const showControls = () => {
     controls.style.opacity = '1';
@@ -1234,13 +1236,24 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   };
   const hideControls = () => {
     clearTimeout(controlsTimer);
+    chromeAutoHide.cancel();
     controls.style.opacity = '0';
     top.style.opacity = '0';
   };
+  const guardChrome = () => { if (s.hoverControls === false) chromeAutoHide.cancel(); };
   for (const bar of [controls, top]) {
-    bar.addEventListener('pointerenter', () => { chromeHovering = true; clearTimeout(controlsTimer); });
-    bar.addEventListener('pointerleave', () => { chromeHovering = false; armHide(); });
+    bar.addEventListener('pointerenter', () => chromeAutoHide.setHovering(true));
+    bar.addEventListener('pointerleave', () => { chromeAutoHide.setHovering(false); guardChrome(); });
+    bar.addEventListener('focusin', () => chromeAutoHide.setFocusHolding(true));
+    bar.addEventListener('focusout', (e) => {
+      const next = e.relatedTarget as Node | null;
+      if (next && (controls.contains(next) || top.contains(next))) return;
+      chromeAutoHide.setFocusHolding(false);
+      guardChrome();
+    });
   }
+  root.addEventListener('pointerleave', () => { chromeAutoHide.setPointerOutside(true); guardChrome(); });
+  root.addEventListener('pointerenter', () => chromeAutoHide.setPointerOutside(false));
 
   const togglePlay = async () => {
     const wasPlaying = playing;

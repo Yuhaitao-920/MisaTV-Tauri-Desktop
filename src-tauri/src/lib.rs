@@ -117,6 +117,14 @@ pub fn run() {
                     }
                 });
             }
+            let _ = services::proxy_rules::configure_from_state(&saved_state.snapshot());
+            let initial_settings = saved_state.snapshot().settings;
+            // 边播边缓存：启动时读回上次开关与配额，预热受控缓存目录索引（对齐 stream_cache_io.dart）。
+            services::stream_cache::init(
+                dir.clone(),
+                initial_settings.edge_cache,
+                initial_settings.cache_limit_mb.max(1) as u64,
+            );
             services::relay::start(dir.clone());
             // 封面图床普遍校验 Referer/UA，WebView 直接 <img src> 全是破图；
             // 本机代理（与 /chunk 共用端口）带桌面 UA 抓图并落盘缓存（对齐上游 LocalRelay /img）。
@@ -268,6 +276,11 @@ pub fn run() {
             commands::window_start_drag,
             commands::log_frontend,
             commands::clear_play_cache,
+            commands::stream_cache_info,
+            commands::stream_cache_compress,
+            commands::stream_cache_pin,
+            commands::proxy_rules_match,
+            commands::proxy_rules_rewrite,
             commands::window_save_size,
             commands::window_get_size,
             commands::download_start,

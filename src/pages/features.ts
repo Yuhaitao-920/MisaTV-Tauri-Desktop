@@ -503,7 +503,8 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
     if (!cookie) cookie = signedIn(accountOf(accounts, provider))
       ? (accountOf(accounts, provider)!.cookie || accountOf(accounts, provider)!.token || accountOf(accounts, provider)!.session || '')
       : '';
-    if (!cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
+    // 光鸭分享走免登录游客链路（对齐上游 guangya_share.dart），不需要 Cookie。
+    if (provider !== 'guangya' && !cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
     result.textContent = '解析中…';
     try {
       const files: ShareFile[] = sortByEpisodeName(await netdiskResolve(provider, url, cookie));

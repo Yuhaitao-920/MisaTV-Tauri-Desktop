@@ -157,10 +157,10 @@ pub fn providers() -> Vec<ProviderInfo> {
         ProviderInfo {
             id: "guangya".into(),
             name: "光鸭云盘".into(),
-            login_url: "https://www.guangya.cn/".into(),
+            login_url: "https://www.guangyapan.com/home/".into(),
             login_kind: "cookie".into(),
-            direct: false,
-            note: "浏览器登录后导入 Cookie".into(),
+            direct: true,
+            note: "分享链接免登录游客解析；登录态可导入 Cookie".into(),
         },
         // 以下为 wex/PanConfig 配置中心支持的网盘（对齐上游 driveProviderNames），
         // 本机不内置扫码，只做 Cookie 导入；凭据经 sync_drive 写入壳的 preferences。
@@ -908,6 +908,10 @@ fn cookie_header(cookie: &str) -> String {
 
 /// 解析网盘分享直链。
 pub async fn resolve_share(provider: &str, share_url: &str, cookie: &str) -> Result<Vec<ShareFile>, String> {
+    // 光鸭分享走免登录游客链路（对齐上游 guangya_share.dart），不需要账号 Cookie。
+    if provider == "guangya" {
+        return super::guangya_share::list_guangya_share(share_url).await;
+    }
     let (pwd_id, passcode) = share_id(share_url);
     if pwd_id.is_empty() {
         return Err("无法从链接中解析分享 ID".to_string());
