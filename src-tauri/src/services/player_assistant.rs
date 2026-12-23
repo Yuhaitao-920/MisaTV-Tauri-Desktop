@@ -12,9 +12,10 @@ use serde::{Deserialize, Serialize};
 
 pub const K_MOVIE_EPISODE_TOKEN: &str = "kMovieEpisodeToken";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EpisodeWatchStatus {
+    #[default]
     Unknown,
     Unwatched,
     InProgress,
@@ -32,7 +33,7 @@ impl EpisodeWatchStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EpisodeWatchRecord {
     pub key: String,
@@ -46,7 +47,7 @@ pub struct EpisodeWatchRecord {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VideoBookmark {
     pub id: String,

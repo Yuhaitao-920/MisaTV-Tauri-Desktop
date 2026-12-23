@@ -9,9 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use super::player_assistant::K_MOVIE_EPISODE_TOKEN;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OfflinePlaybackStatus {
+    #[default]
     Ok,
     MissingMedia,
     NeedsPermission,
@@ -31,7 +32,7 @@ impl OfflinePlaybackStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OfflineOpenResult {
     pub status: OfflinePlaybackStatus,
@@ -139,7 +140,7 @@ pub fn evaluate_source_refresh(
     Ok((parts[parts.len() - 2].to_string(), parts[parts.len() - 1].to_string()))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CacheDownloadIdentity {
     pub member_id: String,
     pub scope_kind: String,
