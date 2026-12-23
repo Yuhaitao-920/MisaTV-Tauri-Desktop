@@ -1,7 +1,7 @@
 import { icons } from '../components/icons';
 import {
   mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
-  windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, fetchText,
+  windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, networkKind, fetchText,
   syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
   timelinePreviewData, playbackInUseAdd, playbackInUseRemove,
@@ -2942,15 +2942,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const pfSettings = s.downloadSettings
       ? parsePrefetchSettings(s.downloadSettings.prefetch)
       : migratedDownloadSettings(!!s.prefetchNext).prefetch;
-    const pfVerdict = prefetchBudget({ settings: pfSettings, networkKind: 'ethernet', sessionBytes: 0 });
-    if (pfVerdict.allowed && episodes.length > 1) {
+    void networkKind().then((kind) => {
+      const pfVerdict = prefetchBudget({ settings: pfSettings, networkKind: kind, sessionBytes: 0 });
+      if (!pfVerdict.allowed || episodes.length <= 1) return;
       const nextEp = episodes[(currentEpisode + 1) % episodes.length];
-      if (nextEp?.url) {
-        void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
-          pdiag(`预取下一集连接 ${ok ? '成功' : '失败'} idx=${currentEpisode + 1}`);
-        }).catch(() => {});
-      }
-    }
+      if (!nextEp?.url) return;
+      void prefetchUrl(nextEp.url, ctx.headers).then((ok) => {
+        pdiag(`预取下一集连接 ${ok ? '成功' : '失败'} idx=${currentEpisode + 1} (${kind})`);
+      }).catch(() => {});
+    }).catch(() => {});
 
     setPlayingIcon();
     showControls();

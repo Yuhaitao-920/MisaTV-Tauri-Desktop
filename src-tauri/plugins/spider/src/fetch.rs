@@ -6,10 +6,8 @@
 
 #![cfg(desktop)]
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -17,6 +15,8 @@ use crate::desktop_runtime::Paths;
 
 #[path = "../../../src/services/download_mirrors.rs"]
 mod download_mirrors;
+#[path = "../../../src/services/runtime_fetch.rs"]
+mod runtime_fetch;
 
 const RELEASE_TAG: &str = "runtime-v1";
 const ZIP_NAME: &str = "runtime-jvm.zip";
@@ -131,53 +131,36 @@ pub fn ensure_jvm<R: Runtime>(app: &AppHandle<R>, paths: &Paths) -> Result<(), S
 }
 
 fn download<R: Runtime>(url: &str, part: &Path, app: &AppHandle<R>) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1200))
-        .danger_accept_invalid_certs(true)
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let mut resp = client
-        .get(url)
-        .header("User-Agent", "MisaTV/1.0")
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("请求失败: {e}"))?;
-
-    let total = resp.content_length().unwrap_or(1).max(1);
-    let mut file = std::fs::File::create(part).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; 256 * 1024];
-    let mut written: u64 = 0;
+    // 对齐上游 core/net/runtime_fetch.dart：响应头/静默超时 + 同地址重试 + 日志。
+    let client = runtime_fetch::new_client()?;
     let mut last_pct: u32 = 0;
-    loop {
-        let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        written += n as u64;
-        // 下载阶段占 0~90%，留 90~100 给解压。
-        let pct = (((written * 90) / total) as u32).min(90);
-        if pct >= last_pct + 3 {
-            last_pct = pct;
-            emit(
-                app,
-                "progress",
-                pct,
-                &format!(
-                    "已下载 {} / {} MB",
-                    written / 1_048_576,
-                    total / 1_048_576
-                ),
-            );
-        }
-    }
-    drop(file);
-    if written < 1024 {
-        return Err(format!("文件过小: {written} 字节"));
-    }
-    Ok(())
+    runtime_fetch::download_to_file(
+        &client,
+        url,
+        part,
+        "JvmFetch",
+        None,
+        1024,
+        |written, total| {
+            let total = total.max(1);
+            // 下载阶段占 0~90%，留 90~100 给解压。
+            let pct = ((written * 90) / total).min(90) as u32;
+            if pct >= last_pct + 3 {
+                last_pct = pct;
+                emit(
+                    app,
+                    "progress",
+                    pct,
+                    &format!(
+                        "已下载 {} / {} MB",
+                        written / 1_048_576,
+                        total / 1_048_576
+                    ),
+                );
+            }
+        },
+    )
+    .map(|_| ())
 }
 
 /// 解压 zip 到 root，跳过已存在且大小一致的文件，防路径穿越。

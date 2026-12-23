@@ -111,7 +111,7 @@ impl SyncMergeReport {
 }
 
 /// 历史条目稳定 key：对齐上游 `sourceKey|vodId`。桌面端没有 sourceKey，用站点名 + id。
-fn history_key(item: &HistoryItem) -> String {
+pub fn history_key(item: &HistoryItem) -> String {
     if item.id.is_empty() {
         return String::new();
     }

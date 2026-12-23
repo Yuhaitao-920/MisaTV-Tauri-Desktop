@@ -4538,6 +4538,9 @@ async function renderTab() {
             played,
             reportedAtMs: now,
             origin: 'local',
+            // v3.08：后端按 media_server_item_identity 校验地址解析出的 itemId，
+            // 代理/改写 URL 身份不明时直接拒绝，绝不把进度写到错误条目。
+            mediaUrl: currentPlayUrl || '',
           };
           const queued = await mediaServerSyncEnqueue({
             report, binding, enabled: true, capabilities: caps,

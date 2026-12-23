@@ -854,8 +854,9 @@ fn backup_category_decision(
 /// 逐项校验四类个人数据，损坏整类拒绝导入；返回脱敏预览供用户确认。
 #[tauri::command]
 pub fn validate_backup(json: String) -> Result<BackupValidation, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(&json).map_err(|e| format!("备份 JSON 解析失败: {e}"))?;
+    // 对齐上游 services/backup_data.dart：先归一原生 / Win-Box / user-config 三类备份。
+    let normalized = services::backup_data::normalize_backup(&json)?;
+    let value = normalized.native;
     let root = value.as_object().ok_or_else(|| "备份根节点不是对象".to_string())?;
     // 桌面端原生备份就是完整 AppState（camelCase）；要求至少有一个已知字段。
     let known = [
@@ -902,11 +903,58 @@ pub fn validate_backup(json: String) -> Result<BackupValidation, String> {
 /// 调用前端必须先走 validate_backup 并让用户确认；此处做第二道类型校验防止绕过。
 #[tauri::command]
 pub fn import_backup(store: State<'_, StateStore>, json: String) -> Result<usize, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(&json).map_err(|e| format!("备份 JSON 解析失败: {e}"))?;
-    let _: AppState =
-        serde_json::from_value(value.clone()).map_err(|e| format!("备份结构不兼容: {e}"))?;
-    store.patch(value)?;
+    let normalized = services::backup_data::normalize_backup(&json)?;
+    let value = normalized.native;
+    // 原生备份是完整 AppState；旧版 Win-Box / user-config 归一为补丁，
+    // 按字段合入现有状态，绝不覆盖当前主题/成员/运行时设置。
+    if normalized.kind == "native" {
+        let _: AppState =
+            serde_json::from_value(value.clone()).map_err(|e| format!("备份结构不兼容: {e}"))?;
+        store.patch(value)?;
+        return Ok(1);
+    }
+    store.mutate(|state| {
+        if let Some(profiles) = value.get("configProfiles").and_then(|v| v.as_array()) {
+            for raw in profiles {
+                let Ok(p) = serde_json::from_value::<crate::services::config_profile::ConfigProfile>(raw.clone()) else {
+                    continue;
+                };
+                state.config_profiles.retain(|old| old.id != p.id);
+                state.config_profiles.push(p);
+            }
+        }
+        if let Some(sites) = value.get("sites").and_then(|v| v.as_array()) {
+            for raw in sites {
+                if let Some(s) = raw.as_str() {
+                    if !s.is_empty() && !state.sites.contains(&s.to_string()) {
+                        state.sites.push(s.to_string());
+                    }
+                }
+            }
+        }
+        if let Some(drives) = value.get("netdisks").and_then(|v| v.as_array()) {
+            for raw in drives {
+                let Ok(d) = serde_json::from_value::<crate::models::NetdiskAccount>(raw.clone()) else {
+                    continue;
+                };
+                if d.provider.is_empty() {
+                    continue;
+                }
+                state.netdisks.retain(|old| old.provider != d.provider);
+                state.netdisks.push(d);
+            }
+        }
+        if let Some(lives) = value.get("liveChannels").and_then(|v| v.as_array()) {
+            for raw in lives {
+                let Ok(ch) = serde_json::from_value::<crate::models::LiveChannel>(raw.clone()) else {
+                    continue;
+                };
+                if !ch.name.is_empty() && !state.live_channels.iter().any(|old| old.name == ch.name && old.url == ch.url) {
+                    state.live_channels.push(ch);
+                }
+            }
+        }
+    })?;
     Ok(1)
 }
 
@@ -1717,6 +1765,21 @@ pub async fn netdisk_web_login_cookies(
         .map_err(|e| e.to_string())?
 }
 
+/// 探测并刷新网盘登录态（对齐上游五个 refresh_*_session）：
+/// 吸收新下发的 Set-Cookie、清除 `$` 坏键、明确区分访客态与网络异常。
+#[tauri::command]
+pub async fn netdisk_refresh_session(
+    provider: String,
+    cookie: String,
+) -> services::drive_session::DriveSessionResult {
+    tokio::task::spawn_blocking(move || services::drive_session::refresh_session(&provider, &cookie))
+        .await
+        .unwrap_or_else(|e| services::drive_session::DriveSessionResult {
+            message: format!("会话探测任务失败: {e}"),
+            ..Default::default()
+        })
+}
+
 /// 关闭内嵌登录 WebView（只关登录页，不影响主窗）。
 #[tauri::command]
 pub fn netdisk_web_login_close(app: tauri::AppHandle) {
@@ -1819,15 +1882,61 @@ pub async fn webdav_sync(
     remote_path: String,
     device_name: String,
 ) -> Result<services::sync_bundle::SyncMergeReport, String> {
-    let path = services::webdav::normalize_remote_path(&remote_path);
+    let mut merged_state = store.snapshot();
+    // 对齐上游 legacy_sync_guard.dart：显式配对后成员包写入独立资源，
+    // 旧端可写的 sync.json 绝不承载成员数据；未配对时继续读旧包但做冲突隔离。
+    let pairing_id = merged_state.sync_settings.sync_pairing_id.trim().to_string();
+    let mut path = services::webdav::normalize_remote_path(&remote_path);
+    if !pairing_id.is_empty() {
+        let viewer_id = if merged_state.active_viewer_id.trim().is_empty() {
+            "viewer-default"
+        } else {
+            merged_state.active_viewer_id.trim()
+        };
+        let member = services::legacy_sync_guard::member_resource(&pairing_id, viewer_id)
+            .ok_or_else(|| "同步配对 ID 或成员 ID 非法".to_string())?;
+        let base = std::path::Path::new(&path)
+            .parent()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "/MisaTV".into());
+        path = services::webdav::normalize_remote_path(&format!("{base}/{member}"));
+        if services::legacy_sync_guard::is_legacy_writable_resource(&path) {
+            return Err("成员同步禁止写入旧端 sync.json 资源".into());
+        }
+    }
 
     // 1) 拉取远端（await 期间不持 state 锁）。
     let remote = services::webdav::get_text(&config, &path).await?;
-    let mut merged_state = store.snapshot();
     let mut report = services::sync_bundle::SyncMergeReport::default();
     if let Some(text) = remote {
         if !text.trim().is_empty() {
-            let bundle = services::sync_bundle::parse_bundle(&text)?;
+            let mut bundle = services::sync_bundle::parse_bundle(&text)?;
+            if services::legacy_sync_guard::is_legacy_writable_resource(&path) {
+                // 旧 v2 包缺可靠删除版本时，与本地墓碑/清空冲突的条目隔离，不复活已删历史。
+                let keys: Vec<String> = bundle
+                    .history
+                    .items
+                    .iter()
+                    .map(services::sync_bundle::history_key)
+                    .collect();
+                let verdict = services::legacy_sync_guard::intake_legacy_v2_history(
+                    &keys,
+                    &bundle.history.item_versions,
+                    &bundle.history.deleted_versions,
+                    Some(&bundle.history.clear_version),
+                    &merged_state.history_deleted_versions,
+                    Some(&merged_state.history_clear_version),
+                );
+                if !verdict.quarantined_keys.is_empty() {
+                    log::warn!(
+                        "[WebDavSync] 旧 v2 包隔离 {} 条与墓碑冲突的历史",
+                        verdict.quarantined_keys.len()
+                    );
+                    bundle.history.items.retain(|i| {
+                        verdict.accepted_keys.contains(&services::sync_bundle::history_key(i))
+                    });
+                }
+            }
             report = services::sync_bundle::apply_bundle(&mut merged_state, &bundle);
         }
     }
@@ -2828,6 +2937,12 @@ pub fn download_open_dir(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 // ---------- 连播预取（对齐上游 prefetch_controls）：预热下一集连接首字节 ----------
+/// 当前默认路由的网络类型（wifi / ethernet / unknown）；只查路由表，不发请求。
+#[tauri::command]
+pub fn network_kind() -> &'static str {
+    services::preload_network::prefetch_network_type()
+}
+
 #[tauri::command]
 pub async fn prefetch_url(
     app: tauri::AppHandle,
@@ -2840,9 +2955,12 @@ pub async fn prefetch_url(
     let settings = &state.settings.download_settings.prefetch;
     let free = app.path().app_data_dir().ok()
         .and_then(|d| services::download_file_ops::free_disk_bytes(&d.to_string_lossy()));
+    // 对齐上游 services/player/preload_network.dart：查 Windows 路由表得真实网络类型，
+    // 绝不用硬编码 ethernet 绕过「仅 Wi-Fi / 有线」门禁。
+    let network_kind = services::preload_network::prefetch_network_type();
     let budget = services::prefetch_settings::prefetch_budget(
         settings,
-        "ethernet",
+        network_kind,
         free.map(|v| v.min(i64::MAX as u64) as i64),
         Some(0),
     );
@@ -3298,18 +3416,36 @@ pub fn update_history_progress(
 
 // ---------- 本地媒体库（对齐上游 LocalMediaService.scan） ----------
 
+/// 带根状态与部分失败报告的扫描（对齐上游 LocalDirectoryScanSource）。
+/// 部分失败时保留上一成功索引，不让半截结果覆盖用户媒体库。
+#[tauri::command]
+pub fn local_media_scan_report(
+    store: State<'_, StateStore>,
+    limit: Option<usize>,
+) -> Result<services::local_media::LocalMediaScanReport, String> {
+    let state = store.snapshot();
+    let excluded: std::collections::HashSet<String> = state.local_media_excluded.iter().cloned().collect();
+    let mut report = services::local_media::scan_report(
+        state.local_media_dirs.clone(),
+        limit.unwrap_or(800).clamp(1, 5000),
+        &excluded,
+    );
+    if report.partial_failure && !state.local_media_snapshot.is_empty() {
+        log::warn!("[LocalMedia] 扫描部分失败，保留上一索引（{} 条）", state.local_media_snapshot.len());
+        report.files = state.local_media_snapshot;
+    } else {
+        let files = report.files.clone();
+        store.mutate(|s| s.local_media_snapshot = files)?;
+    }
+    Ok(report)
+}
+
 #[tauri::command]
 pub fn local_media_scan(
     store: State<'_, StateStore>,
     limit: Option<usize>,
 ) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
-    let state = store.snapshot();
-    let excluded: std::collections::HashSet<String> = state.local_media_excluded.iter().cloned().collect();
-    Ok(services::local_media::scan_with_excluded(
-        state.local_media_dirs.clone(),
-        limit.unwrap_or(800).clamp(1, 5000),
-        &excluded,
-    ))
+    Ok(local_media_scan_report(store, limit)?.files)
 }
 
 /// 加入 / 移出同目录连播列表（对齐 upstream togglePlaylist）。
@@ -3322,9 +3458,15 @@ pub fn local_media_toggle_playlist(
     let excluded = services::local_media::toggle_excluded(&state.local_media_excluded, &path);
     store.mutate(|s| s.local_media_excluded = excluded.clone())?;
     let set: std::collections::HashSet<String> = excluded.into_iter().collect();
-    Ok(services::local_media::scan_with_excluded(
-        state.local_media_dirs.clone(), 800, &set,
-    ))
+    let report = services::local_media::scan_report(state.local_media_dirs.clone(), 800, &set);
+    let files = if report.partial_failure && !state.local_media_snapshot.is_empty() {
+        state.local_media_snapshot
+    } else {
+        report.files
+    };
+    let result = files.clone();
+    store.mutate(|s| s.local_media_snapshot = result.clone())?;
+    Ok(result)
 }
 
 /// 清空本地媒体库索引与播放列表设置（保留授权目录与磁盘原片，对齐 upstream resetIndex）。
@@ -3334,9 +3476,12 @@ pub fn local_media_reset_index(
 ) -> Result<Vec<services::local_media::LocalMediaFile>, String> {
     store.mutate(|s| s.local_media_excluded.clear())?;
     let state = store.snapshot();
-    Ok(services::local_media::scan_with_excluded(
+    let report = services::local_media::scan_report(
         state.local_media_dirs.clone(), 800, &std::collections::HashSet::new(),
-    ))
+    );
+    let files = report.files.clone();
+    store.mutate(|s| s.local_media_snapshot = files.clone())?;
+    Ok(files)
 }
 
 // ---------- 局域网同步 / 设备流转（对齐上游 services/lan/*） ----------
@@ -4901,8 +5046,16 @@ pub fn media_server_sync_enqueue(
     enabled: bool,
     capabilities_json: String,
 ) -> Result<bool, String> {
-    let report: services::media_server_sync::PlaybackReport =
+    let mut report: services::media_server_sync::PlaybackReport =
         serde_json::from_str(&report_json).map_err(|e| format!("media_server_sync_enqueue: {e}"))?;
+    // 对齐上游 media_server_item_identity.dart：带真实播放地址时，
+    // 只允许 push 与地址解析出的 itemId 完全一致的报告；身份不明直接拒绝。
+    if !report.media_url.trim().is_empty() {
+        let parsed = services::media_server_item_identity::media_server_item_id_from_url(&report.media_url);
+        if parsed.is_empty() || parsed != report.item_id {
+            return Ok(false);
+        }
+    }
     let binding: services::media_server_sync::MediaServerBinding =
         serde_json::from_str(&binding_json)
             .map_err(|e| format!("media_server_sync_enqueue: {e}"))?;

@@ -3,11 +3,31 @@
 //! 只扫描用户显式添加的目录，不移动/转码文件；播放走本地路径交给 mpv。
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize)]
+/// 根状态（对齐上游 `MediaRootState` / `MediaRootProbe`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaRootStatus {
+    pub root_key: String,
+    pub path: String,
+    /// readable / missing / revoked / notAuthorized / notDirectory
+    pub state: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalMediaScanReport {
+    pub files: Vec<LocalMediaFile>,
+    pub roots: Vec<MediaRootStatus>,
+    /// 任一子目录读失败或存在链接越界时置 true，索引器应保留上一索引。
+    pub partial_failure: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMediaFile {
     pub path: String,
@@ -92,46 +112,182 @@ pub fn compare_natural(a: &str, b: &str) -> std::cmp::Ordering {
     }
 }
 
-pub fn scan(dirs: Vec<String>, limit: usize) -> Vec<LocalMediaFile> {
-    scan_with_excluded(dirs, limit, &HashSet::new())
+/// 上游 `LocalDirectoryScanSource._skipDirNames`：系统目录与回收站一律跳过。
+pub fn is_skipped_dir(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "@eadir"
+            | "#recycle"
+            | "$recycle.bin"
+            | "system volume information"
+            | ".trash"
+            | ".trashes"
+            | ".git"
+            | ".svn"
+    ) || lower.starts_with(".#")
 }
 
-pub fn scan_with_excluded(dirs: Vec<String>, limit: usize, excluded: &HashSet<String>) -> Vec<LocalMediaFile> {
+/// 判断目录项是否为符号链接 / Windows 目录联接（不跟随）。
+pub fn is_link_entry(entry: &std::fs::DirEntry) -> bool {
+    if let Ok(ft) = entry.file_type() {
+        if ft.is_symlink() {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if let Ok(meta) = entry.metadata() {
+            return meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0;
+        }
+    }
+    false
+}
+
+/// 根状态探测（对齐上游 `probe()`）：在列文件前区分可读 / 不存在 / 权限撤销 / 非目录。
+pub fn probe_root(dir: &str) -> MediaRootStatus {
+    let path = std::path::Path::new(dir.trim());
+    let root_key = format!("dir:{}", path.to_string_lossy().to_ascii_lowercase());
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) => {
+            let (state, message) = if e.kind() == std::io::ErrorKind::NotFound {
+                ("missing", "目录不存在")
+            } else if e.kind() == std::io::ErrorKind::PermissionDenied {
+                ("revoked", "目录访问权限被撤销")
+            } else {
+                ("revoked", "目录不可读")
+            };
+            return MediaRootStatus { root_key, path: dir.trim().to_string(), state: state.into(), message: message.into() };
+        }
+    };
+    if !meta.is_dir() {
+        return MediaRootStatus {
+            root_key,
+            path: dir.trim().to_string(),
+            state: "notDirectory".into(),
+            message: "所选路径不是目录".into(),
+        };
+    }
+    match std::fs::read_dir(path) {
+        Ok(_) => MediaRootStatus {
+            root_key,
+            path: dir.trim().to_string(),
+            state: "readable".into(),
+            message: String::new(),
+        },
+        Err(_) => MediaRootStatus {
+            root_key,
+            path: dir.trim().to_string(),
+            state: "revoked".into(),
+            message: "目录访问权限被撤销".into(),
+        },
+    }
+}
+
+fn is_within(root: &std::path::Path, candidate: &std::path::Path) -> bool {
+    candidate.starts_with(root)
+}
+
+/// 带根状态、链接守卫与部分失败报告的扫描（对齐 `LocalDirectoryScanSource`）。
+pub fn scan_report(dirs: Vec<String>, limit: usize, excluded: &HashSet<String>) -> LocalMediaScanReport {
     let mut out = Vec::new();
+    let mut roots = Vec::new();
+    let mut partial_failure = false;
     for dir in dirs {
-        if out.len() >= limit { break; }
-        let path = std::path::Path::new(dir.trim());
-        if !path.is_dir() { continue; }
-        let mut stack = vec![path.to_path_buf()];
+        if out.len() >= limit {
+            break;
+        }
+        let trimmed = dir.trim();
+        let status = probe_root(trimmed);
+        if status.state != "readable" {
+            roots.push(status);
+            partial_failure = true;
+            continue;
+        }
+        roots.push(status);
+        let path = std::path::Path::new(trimmed);
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut stack = vec![canonical.clone()];
         while let Some(folder) = stack.pop() {
+            // 安全边界：任何越出所选根目录的项一律拒绝，不跟随符号链接 / 目录联接。
+            if !is_within(&canonical, &folder) {
+                partial_failure = true;
+                continue;
+            }
             let entries = match std::fs::read_dir(&folder) {
                 Ok(e) => e,
-                Err(_) => continue,
+                Err(_) => {
+                    partial_failure = true;
+                    continue;
+                }
             };
             let mut sub_names = Vec::new();
             let mut video_entries = Vec::new();
-            for entry in entries.flatten() {
+            let mut entries_failed = false;
+            for entry in entries {
+                let entry = match entry {
+                    Ok(e) => e,
+                    Err(_) => {
+                        entries_failed = true;
+                        continue;
+                    }
+                };
+                if is_link_entry(&entry) {
+                    continue;
+                }
                 let p = entry.path();
-                if p.is_dir() {
+                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+                let lower = name.to_ascii_lowercase();
+                if lower.contains("@eadir") || is_skipped_dir(name) {
+                    continue;
+                }
+                let ft = match entry.file_type() {
+                    Ok(ft) => ft,
+                    Err(_) => {
+                        entries_failed = true;
+                        continue;
+                    }
+                };
+                if ft.is_dir() {
                     stack.push(p);
                     continue;
                 }
-                let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
-                let lower = name.to_lowercase();
-                if lower.contains("@eadir") || lower.contains(".#") { continue; }
-                if super::subtitle_sidecar_rules::SubtitleSidecar::extension(name).is_some() {
-                    sub_names.push(name.to_string());
-                } else if is_video_file(name) {
-                    video_entries.push(entry);
+                if ft.is_file() {
+                    if super::subtitle_sidecar_rules::SubtitleSidecar::extension(name).is_some() {
+                        sub_names.push(name.to_string());
+                    } else if is_video_file(name) {
+                        video_entries.push(entry);
+                    }
                 }
             }
+            if entries_failed {
+                partial_failure = true;
+            }
             for entry in video_entries {
-                if out.len() >= limit { break; }
+                if out.len() >= limit {
+                    break;
+                }
                 let p = entry.path();
+                let canonical_file = match std::fs::canonicalize(&p) {
+                    Ok(c) => c,
+                    Err(_) => {
+                        partial_failure = true;
+                        continue;
+                    }
+                };
+                if !is_within(&canonical, &canonical_file) || is_link_entry(&entry) {
+                    continue;
+                }
                 let name = p.file_name().and_then(|x| x.to_str()).unwrap_or("").to_string();
                 let meta = match entry.metadata() {
                     Ok(m) => m,
-                    Err(_) => continue,
+                    Err(_) => {
+                        partial_failure = true;
+                        continue;
+                    }
                 };
                 let modified = meta
                     .modified()
@@ -161,7 +317,15 @@ pub fn scan_with_excluded(dirs: Vec<String>, limit: usize, excluded: &HashSet<St
     }
     out.sort_by(|a, b| compare_natural(&a.folder, &b.folder)
         .then_with(|| compare_natural(&a.name, &b.name)));
-    out
+    LocalMediaScanReport { files: out, roots, partial_failure }
+}
+
+pub fn scan(dirs: Vec<String>, limit: usize) -> Vec<LocalMediaFile> {
+    scan_report(dirs, limit, &HashSet::new()).files
+}
+
+pub fn scan_with_excluded(dirs: Vec<String>, limit: usize, excluded: &HashSet<String>) -> Vec<LocalMediaFile> {
+    scan_report(dirs, limit, excluded).files
 }
 
 /// 按 (rootKey, folder) 分组，组内按自然文件名排序（对齐 upstream MediaLibraryController.folders）。
@@ -204,6 +368,18 @@ pub fn toggle_excluded(excluded: &[String], path: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_system_and_recycle_dirs() {
+        for name in [
+            "@eadir", "#recycle", "$Recycle.Bin", "System Volume Information",
+            ".Trash", ".trashes", ".git", ".svn", ".#tmp",
+        ] {
+            assert!(is_skipped_dir(name), "should skip {name}");
+        }
+        assert!(!is_skipped_dir("Season 1"));
+        assert_eq!(probe_root("Z:\\definitely-missing-misatv-dir").state, "missing");
+    }
 
     #[test]
     fn extension_filter_matches_upstream() {

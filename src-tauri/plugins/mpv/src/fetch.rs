@@ -6,15 +6,15 @@
 
 #![cfg(desktop)]
 
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Runtime};
 
 #[path = "../../../src/services/download_mirrors.rs"]
 mod download_mirrors;
+#[path = "../../../src/services/runtime_fetch.rs"]
+mod runtime_fetch;
 
 /// 精确字节数，与 CI 下载步骤校验一致（mpv v0.42.0）。
 const MPV_SIZE: u64 = 123_703_808;
@@ -97,54 +97,33 @@ pub fn ensure_mpv<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<PathBuf,
 }
 
 fn download<R: Runtime>(url: &str, part: &Path, app: &AppHandle<R>) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(900))
-        .danger_accept_invalid_certs(true)
-        .redirect(reqwest::redirect::Policy::limited(10))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let mut resp = client
-        .get(url)
-        .header("User-Agent", "MisaTV/1.0")
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("请求失败: {e}"))?;
-
-    let total = resp.content_length().unwrap_or(MPV_SIZE).max(1);
-    let mut file = std::fs::File::create(part).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; 256 * 1024];
-    let mut written: u64 = 0;
+    // 对齐上游 core/net/runtime_fetch.dart：响应头/静默超时 + 同地址重试 + 日志。
+    let client = runtime_fetch::new_client()?;
     let mut last_pct: u32 = 0;
-    loop {
-        let n = resp.read(&mut buf).map_err(|e| e.to_string())?;
-        if n == 0 {
-            break;
-        }
-        file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        written += n as u64;
-        let pct = ((written * 100) / total).min(100) as u32;
-        if pct >= last_pct + 5 {
-            last_pct = pct;
-            emit(
-                app,
-                "progress",
-                pct,
-                &format!(
-                    "已下载 {} / {} MB",
-                    written / 1_048_576,
-                    total / 1_048_576
-                ),
-            );
-        }
-    }
-    drop(file);
-
-    if written != MPV_SIZE {
-        return Err(format!(
-            "文件不完整: {} 字节（期望 {}）",
-            written, MPV_SIZE
-        ));
-    }
-    Ok(())
+    runtime_fetch::download_to_file(
+        &client,
+        url,
+        part,
+        "MpvFetch",
+        Some(MPV_SIZE),
+        MPV_SIZE,
+        |written, total| {
+            let total = total.max(1);
+            let pct = ((written * 100) / total).min(100) as u32;
+            if pct >= last_pct + 5 {
+                last_pct = pct;
+                emit(
+                    app,
+                    "progress",
+                    pct,
+                    &format!(
+                        "已下载 {} / {} MB",
+                        written / 1_048_576,
+                        total / 1_048_576
+                    ),
+                );
+            }
+        },
+    )
+    .map(|_| ())
 }

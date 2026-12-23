@@ -56,6 +56,10 @@ pub struct AppState {
     /// 本地媒体库已从同目录连播列表移出的文件（对齐 upstream excludedFromPlaylist）。
     #[serde(default)]
     pub local_media_excluded: Vec<String>,
+    /// 上次成功扫描的本地媒体索引快照；部分失败时保留上一索引不覆盖
+    /// （对齐上游 LocalDirectoryScanSource.partialFailure）。
+    #[serde(default)]
+    pub local_media_snapshot: Vec<crate::services::local_media::LocalMediaFile>,
     /// 下载记录（播放器下载的视频 / 边播缓存清单）。
     #[serde(default)]
     pub download_records: Vec<DownloadRecord>,
@@ -355,6 +359,11 @@ pub struct SyncSettings {
     /// 上次同步使用的 WebDAV 服务器 URL（对齐上游 davServerId，日志定位用）。
     #[serde(default)]
     pub dav_server_url: String,
+    /// 显式设备成员配对 ID（对齐 upstream ViewerPairing.pairingId）；
+    /// 非空时 WebDAV 同步写入 `members/<pairingId>/<viewerId>.json`，
+    /// 与旧端可写的 `sync.json` 隔离。
+    #[serde(default)]
+    pub sync_pairing_id: String,
 }
 
 impl Default for SyncSettings {
@@ -366,6 +375,7 @@ impl Default for SyncSettings {
             remote_path: "/MisaTV/sync.json".into(),
             last_sync_at: 0,
             dav_server_url: String::new(),
+            sync_pairing_id: String::new(),
         }
     }
 }

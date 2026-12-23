@@ -1385,6 +1385,17 @@ export async function netdiskWebLoginReload(provider: string): Promise<void> {
 export async function netdiskWebLoginCookies(provider: string): Promise<string> {
   return invoke<string>('netdisk_web_login_cookies', { provider });
 }
+/** v3.08：探测并刷新网盘登录态（吸收 Set-Cookie，拒绝访客态误判）。 */
+export interface DriveSessionResult {
+  cookie: string;
+  changed: boolean;
+  valid: boolean | null;
+  userId: string;
+  message: string;
+}
+export async function netdiskRefreshSession(provider: string, cookie: string): Promise<DriveSessionResult> {
+  return invoke<DriveSessionResult>('netdisk_refresh_session', { provider, cookie });
+}
 /** 关闭内嵌登录 WebView（只关登录页，不影响主窗；对齐上游 Navigator.pop 关闭弹窗）。 */
 export async function netdiskWebLoginClose(): Promise<void> {
   return invoke<void>('netdisk_web_login_close');
@@ -1992,8 +2003,15 @@ export async function promptDriveLogin(
             statusEl.textContent = '已检测到登录，请在手机确认登录…';
             return;
           }
+          // v3.08：对齐上游五个 refresh_*_session，确认真实登录态并吸收新 Set-Cookie
+          // （如夸克/UC 下发的 __puus）；明确访客态绝不误判成登录成功。
+          const refreshed = await withTimeout(netdiskRefreshSession(provider, cookies), 8000).catch(() => null);
+          if (refreshed && refreshed.valid === false) {
+            statusEl.textContent = refreshed.message || '登录态已失效，请重新扫码登录…';
+            return;
+          }
           statusEl.textContent = '登录成功，正在继续播放…';
-          await saveNetdisk({ provider, cookie: cookies, nickname: config.name });
+          await saveNetdisk({ provider, cookie: refreshed?.cookie || cookies, nickname: config.name });
           done(true);
         } catch {
           // 内嵌 WebView2 尚未就绪或读取超时，下一轮继续，静默重试。
@@ -2489,6 +2507,11 @@ export async function downloadOpenDir(): Promise<void> {
   return invoke<void>('download_open_dir');
 }
 
+/** v3.08：当前默认路由网络类型（wifi / ethernet / unknown），只查路由表。 */
+export async function networkKind(): Promise<string> {
+  return invoke<string>('network_kind');
+}
+
 /** 预热下一集连接首字节（对齐上游 prefetch_controls 连播预取）。 */
 export async function prefetchUrl(url: string, headers?: Record<string, string>): Promise<boolean> {
   return invoke<boolean>('prefetch_url', { url, headers: headers ?? {} });
@@ -2678,8 +2701,20 @@ export interface XunleiLoginStep {
   sessionId: string; nickName: string; userId: string; message: string; success: boolean;
 }
 
+export interface LocalMediaRootStatus {
+  rootKey: string; path: string; state: string; message: string;
+}
+export interface LocalMediaScanReport {
+  files: LocalMediaFile[];
+  roots: LocalMediaRootStatus[];
+  partialFailure: boolean;
+}
 export async function localMediaScan(limit = 800): Promise<LocalMediaFile[]> {
   return invoke<LocalMediaFile[]>('local_media_scan', { limit });
+}
+/** v3.08：带根状态与部分失败报告的本地媒体扫描。 */
+export async function localMediaScanReport(limit = 800): Promise<LocalMediaScanReport> {
+  return invoke<LocalMediaScanReport>('local_media_scan_report', { limit });
 }
 
 export async function localMediaTogglePlaylist(path: string): Promise<LocalMediaFile[]> {

@@ -94,6 +94,10 @@ pub struct PlaybackReport {
     pub reported_at_ms: i64,
     #[serde(default = "default_origin")]
     pub origin: String,
+    /// 本次播放地址（对齐上游 media_server_item_identity.dart）：若存在，
+    /// 必须能解析出与 item_id 一致的真实条目，防止代理/改写 URL 写错条目。
+    #[serde(default)]
+    pub media_url: String,
 }
 
 fn default_origin() -> String {
@@ -240,6 +244,7 @@ mod tests {
             played: false,
             reported_at_ms: 1_700_000_000_000,
             origin: "local".into(),
+            media_url: String::new(),
         }
     }
 
