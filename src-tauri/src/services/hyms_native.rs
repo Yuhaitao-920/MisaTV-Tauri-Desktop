@@ -293,9 +293,9 @@ fn body_form(
     ]
 }
 
-fn cookies_from_headers(resp: &reqwest::Response) -> String {
+fn cookies_from_headers(headers: &reqwest::header::HeaderMap) -> String {
     let mut pairs = Vec::new();
-    for value in resp.headers().get_all("set-cookie").iter() {
+    for value in headers.get_all("set-cookie").iter() {
         if let Ok(text) = value.to_str() {
             if let Some(first) = text.split(';').next() {
                 let item = first.trim();
@@ -323,7 +323,7 @@ async fn ensure_token(refresh: bool) -> Option<String> {
             }
         }
     }
-    let form = vec![
+    let form: Vec<(String, String)> = vec![
         ("invited_by".into(), String::new()),
         ("ua".into(), UA.into()),
         ("is_install".into(), "1".into()),
@@ -377,7 +377,7 @@ async fn post_api(path: &str, form: &[(String, String)], token: &str, cookie: &s
         .send()
         .await
         .ok()?;
-    let new_cookie = cookies_from_headers(&resp);
+    let new_cookie = cookies_from_headers(resp.headers());
     let body = resp.text().await.ok()?;
     Some((body, new_cookie))
 }
@@ -502,7 +502,7 @@ pub fn verify_do_v2_sync(params_json: &str, page_url: &str, ua: &str) -> (bool, 
             req = req.header("User-Agent", ua);
         }
         let Ok(resp) = req.send() else { continue };
-        let cookie = cookies_from_headers(&resp);
+        let cookie = cookies_from_headers(resp.headers());
         if !cookie.is_empty() {
             append_cookie(&cookie);
         }

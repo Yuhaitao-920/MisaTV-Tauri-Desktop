@@ -270,7 +270,7 @@ pub fn read_cookies_for_label(
         if tx_result.is_err() {
             return Err("无法访问登录页的 WebView2".to_string());
         }
-        rx.recv().map_err(|e| e.to_string())??
+        rx.recv().map_err(|e| e.to_string())?
         }};
     }
 
