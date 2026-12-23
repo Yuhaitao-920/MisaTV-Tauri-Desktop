@@ -401,6 +401,8 @@ pub struct NetdiskAccount {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebDavAccount {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub url: String,
     #[serde(default)]
@@ -1014,6 +1016,29 @@ pub struct Vod {
     pub type_name: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
+    /// TVBox `vod_tag=1|folder`：分类文件夹，点击进分类列表而非详情页。
+    #[serde(alias = "vod_tag", default)]
+    pub tag: Option<String>,
+    /// TVBox 原生配置中心操作项：点击调 `spider.action(action)`。
+    #[serde(default)]
+    pub action: Option<String>,
+    /// 网盘型加固源 detailContent 返回的子目录（展示为可进入的分类项）。
+    #[serde(default)]
+    pub folders: Option<Vec<Vod>>,
+    /// 搜索聚合时同一作品在其他源出现的次数。
+    #[serde(default)]
+    pub same_from_other_sources: Option<i32>,
+}
+
+impl Vod {
+    pub fn is_folder(&self) -> bool {
+        let tag = self.tag.as_deref().unwrap_or("").trim().to_ascii_lowercase();
+        tag == "1" || tag == "folder"
+    }
+
+    pub fn is_action(&self) -> bool {
+        self.action.as_deref().unwrap_or("").trim().len() > 0
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

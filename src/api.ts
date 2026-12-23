@@ -37,6 +37,14 @@ export interface Vod {
   typeId?: string | null;
   typeName?: string | null;
   source?: string | null;
+  /** TVBox `vod_tag=1|folder`：分类文件夹 */
+  tag?: string | null;
+  /** TVBox 配置中心操作项 */
+  action?: string | null;
+  /** detailContent.folders 子目录 */
+  folders?: Vod[] | null;
+  /** 跨源同片计数 */
+  sameFromOtherSources?: number;
 }
 
 export interface LiveChannel {
@@ -1212,6 +1220,11 @@ export async function exportLogs(): Promise<string> {
   return invoke<string>('export_logs');
 }
 
+/** 打开运行日志所在目录（对齐上游 AppLog.openDirectory）。 */
+export async function openLogDir(): Promise<string> {
+  return invoke<string>('open_log_dir');
+}
+
 /** 应用内直接查看最近一份运行日志（倒序取末尾 maxLines 行）。 */
 export async function readLogs(maxLines = 800): Promise<string> {
   return invoke<string>('read_logs', { maxLines });
@@ -1297,8 +1310,8 @@ export interface QrSession { provider: string; qrUrl: string; qrDataUrl: string;
 export interface NetdiskProvider { id: string; name: string; loginUrl: string; loginKind: string; direct: boolean; note: string; }
 export interface ShareFile { name: string; fid: string; size: number; isDir: boolean; downloadUrl: string; }
 export interface WebDavConfig { url: string; username?: string; password?: string; }
-export interface WebDavEntry { name: string; href: string; isDir: boolean; size: number; modified: string; }
-export interface WebDavAccount { name: string; url: string; username?: string; password?: string; }
+export interface WebDavEntry { name: string; href: string; isDir: boolean; size: number; modified: string; path?: string; url?: string; }
+export interface WebDavAccount { id?: string; name: string; url: string; username?: string; password?: string; }
 export interface BtInfo { isMagnet: boolean; infoHash?: string; displayName?: string; trackers: string[]; }
 export interface BtStream { url: string; proxy?: string; supportsRange: boolean; }
 
@@ -3097,4 +3110,34 @@ export async function webSnifferParseResult(raw: string): Promise<{
   candidates: Array<{ url: string; mime: string; loaded: boolean }>;
 }> {
   return invoke('web_sniffer_parse_result', { raw });
+}
+
+/** v3.00：TVBox 原生配置中心 spider.action(action)。 */
+export async function spiderActionInvoke(siteKey: string, action: string): Promise<{
+  kind: string; web: string; url: string; parse?: number; text?: string; data?: unknown;
+}> {
+  return invoke('spider_action_invoke', { siteKey, action });
+}
+export async function vodPlayableCheck(url: string): Promise<{
+  playable: boolean; likelyVideoPage: boolean;
+}> {
+  return invoke('vod_playable_check', { url });
+}
+export async function vodContractAggregate(input: {
+  items: unknown[]; allItems?: unknown[]; autoExclusions?: Record<string, string>;
+}): Promise<{ aggregatedItems: unknown[]; autoExclusions: Record<string, string> }> {
+  return invoke('vod_contract_aggregate', { input });
+}
+
+/** Kazumi 官方规则仓库索引与单条规则（对齐 _KazumiRulePickerDialog）。 */
+export async function kazumiFetchIndex(): Promise<Array<{ name: string; version?: string }>> {
+  return invoke('kazumi_fetch_index');
+}
+export async function kazumiFetchRule(name: string): Promise<Record<string, unknown>> {
+  return invoke('kazumi_fetch_rule', { name });
+}
+export async function kazumiMergeRules(
+  installed: unknown[], fetched: unknown[],
+): Promise<unknown[]> {
+  return invoke('kazumi_merge_rules', { installed, fetched });
 }

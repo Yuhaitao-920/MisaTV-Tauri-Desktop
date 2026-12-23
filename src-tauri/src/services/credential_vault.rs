@@ -162,6 +162,17 @@ pub fn protect_state(value: &mut serde_json::Value) {
             }
         }
     }
+    // WebDAV 服务器凭据同样经 DPAPI 加密落盘（对齐 models/dav.dart）。
+    if let Some(webdavs) = value.get_mut("webdavs").and_then(|v| v.as_array_mut()) {
+        for server in webdavs {
+            if let Some(password) = server.get_mut("password").and_then(|v| v.as_str()) {
+                if !is_protected(password) {
+                    let encoded = protect(password);
+                    *server.get_mut("password").unwrap() = serde_json::Value::String(encoded);
+                }
+            }
+        }
+    }
     if let Some(password) = value
         .get_mut("settings")
         .and_then(|s| s.get_mut("proxyPassword"))
@@ -182,6 +193,14 @@ pub fn unprotect_state(value: &mut serde_json::Value) {
             if let Some(key) = server.get_mut("apiKey").and_then(|v| v.as_str()) {
                 let decoded = unprotect(key).unwrap_or_default();
                 *server.get_mut("apiKey").unwrap() = serde_json::Value::String(decoded);
+            }
+        }
+    }
+    if let Some(webdavs) = value.get_mut("webdavs").and_then(|v| v.as_array_mut()) {
+        for server in webdavs {
+            if let Some(password) = server.get_mut("password").and_then(|v| v.as_str()) {
+                let decoded = unprotect(password).unwrap_or_default();
+                *server.get_mut("password").unwrap() = serde_json::Value::String(decoded);
             }
         }
     }

@@ -2,10 +2,11 @@ use reqwest::blocking::Client;
 use std::time::Duration;
 use tiny_http::{Header, Response, Server, StatusCode};
 
-/// 本机中继：127.0.0.1:9978/?url=<encoded>&ua=&referer=&cookie=&m3u8=1&noad=1
+/// 本机中继：127.0.0.1:9978/?url=<encoded>&ua=&referer=&cookie=&m3u8=1&noad=1&dav=<id>
 /// 用途与上游一致：给取流请求注入 UA / Referer / Cookie，
-/// 并可递归改写 m3u8 分片与密钥地址、过滤广告片段。
-pub fn start() {
+/// 并可递归改写 m3u8 分片与密钥地址、过滤广告片段；
+/// `dav=<id>` 时按本机 WebDAV 服务器凭据注入 Basic 认证。
+pub fn start(data_dir: std::path::PathBuf) {
     std::thread::spawn(|| {
         let server = match Server::http("127.0.0.1:9978") {
             Ok(s) => s,
@@ -98,6 +99,12 @@ pub fn start() {
             }
             if let Some(ref cookie) = cookie {
                 builder = builder.header("Cookie", cookie.as_str());
+            }
+            // WebDAV 认证播放：从本机 state.json 读取账户并解密 DPAPI 凭据，注入 Basic 头。
+            if let Some(dav_id) = params.get("dav") {
+                if let Some(auth) = dav_basic_auth(&data_dir, dav_id) {
+                    builder = builder.header("Authorization", auth.as_str());
+                }
             }
             if let Some(range) = headers.get("range") {
                 builder = builder.header("Range", range.as_str());
@@ -336,6 +343,36 @@ fn purify_text(content: Option<&str>, base: &str, rules: &[String]) -> String {
         }
         _ => content.unwrap_or("").to_string(),
     }
+}
+
+/// 从磁盘 state.json 找到 WebDAV 账户并生成 Basic 认证头（密码经 DPAPI 解密）。
+fn dav_basic_auth(data_dir: &std::path::Path, dav_id: &str) -> Option<String> {
+    let text = std::fs::read_to_string(data_dir.join("state.json")).ok()?;
+    let root: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let webdavs = root.get("webdavs")?.as_array()?;
+    let acc = webdavs.iter().find(|a| {
+        a.get("id").and_then(|v| v.as_str()) == Some(dav_id)
+            || a.get("url").and_then(|v| v.as_str()) == Some(dav_id)
+            || a.get("name").and_then(|v| v.as_str()) == Some(dav_id)
+    })?;
+    let user = acc
+        .get("username")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if user.is_empty() {
+        return None;
+    }
+    let stored = acc
+        .get("password")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let pass = super::credential_vault::unprotect(stored).unwrap_or_default();
+    let raw = format!("{user}:{pass}");
+    Some(format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    ))
 }
 
 #[cfg(test)]

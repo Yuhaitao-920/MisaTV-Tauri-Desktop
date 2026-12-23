@@ -11,7 +11,7 @@ import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.99';
+export const APP_VERSION = 'v3.00';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -33,6 +33,7 @@ export interface SettingsHandlers {
   onBackupImport?: () => void;
   onLogExport?: () => void;
   onLogView?: () => void;
+  onLogDir?: () => void;
   onSiteCheck?: () => void;
   onTombstone?: () => void;
   onAbout?: () => void;
@@ -498,8 +499,9 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('member-backup-import', '当前成员备份导入', '按成员合并，保留其他成员数据')}
         ${actionRow('backup-export', '备份导出')}
         ${actionRow('backup-import', '备份导入')}
-        ${actionRow('log-view', '运行日志查看', '最近日志')}
-        ${actionRow('log-export', '导出运行日志', '按天保存 · 保留 7 天')}
+        ${actionRow('log-view', '运行日志查看', '自动脱敏 · 最近日志')}
+        ${actionRow('log-export', '导出运行日志', '按天保存 · 保留 14 天 · 8 MB 续号')}
+        ${actionRow('log-dir', '打开日志目录', '在系统文件管理器中查看')}
       `, false, dataSummary)}
     `;
   } else {
@@ -568,6 +570,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('backup-import', handlers.onBackupImport);
   action('log-view', handlers.onLogView);
   action('log-export', handlers.onLogExport);
+  action('log-dir', handlers.onLogDir);
   action('about', handlers.onAbout);
   action('circuit-reset', handlers.onCircuitReset);
   // 对齐上游 30c3b0c2「本版更新」：指向当前安装版本的 Release 说明。
@@ -580,7 +583,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   root.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
     const a = el.dataset.action ?? '';
     if (['import', 'import-live', 'site-check', 'tombstone', 'theme', 'view-mode', 'backup-export',
-      'backup-import', 'log-view', 'log-export', 'about', 'circuit-reset', 'version-notes', 'official-site', 'official-group', 'special-thanks'].includes(a)) return;
+      'backup-import', 'log-view', 'log-export', 'log-dir', 'about', 'circuit-reset', 'version-notes', 'official-site', 'official-group', 'special-thanks'].includes(a)) return;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       if (a.startsWith('feature:')) { handlers.onFeature?.(a.slice('feature:'.length)); return; }

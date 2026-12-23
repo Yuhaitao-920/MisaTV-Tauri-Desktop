@@ -114,7 +114,7 @@ pub fn run() {
                     }
                 });
             }
-            services::relay::start();
+            services::relay::start(dir.clone());
             // 封面图床普遍校验 Referer/UA，WebView 直接 <img src> 全是破图；
             // 本机代理（与 /chunk 共用端口）带桌面 UA 抓图并落盘缓存（对齐上游 LocalRelay /img）。
             services::chunk_proxy::set_img_cache_dir(dir.join("img-cache"));
@@ -250,6 +250,7 @@ pub fn run() {
             commands::media_server_sign_in,
             commands::media_server_resolve_episode,
             commands::export_logs,
+            commands::open_log_dir,
             commands::export_report,
             commands::fetch_text,
             commands::read_logs,
@@ -368,6 +369,12 @@ pub fn run() {
             commands::source_adapter_supports_method,
             commands::web_sniffer_scripts,
             commands::web_sniffer_parse_result,
+            commands::spider_action_invoke,
+            commands::vod_playable_check,
+            commands::vod_contract_aggregate,
+            commands::kazumi_fetch_index,
+            commands::kazumi_fetch_rule,
+            commands::kazumi_merge_rules,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

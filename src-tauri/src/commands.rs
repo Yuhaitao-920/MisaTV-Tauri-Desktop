@@ -1685,7 +1685,9 @@ pub async fn webdav_list(
     config: services::webdav::WebDavConfig,
     path: Option<String>,
 ) -> Result<Vec<services::webdav::WebDavEntry>, String> {
-    services::webdav::list(&config, path.as_deref()).await
+    Ok(services::webdav::browse(&config, path.as_deref())
+        .await?
+        .entries)
 }
 
 /// WebDAV 双向同步（对齐上游 AppState.syncViaWebDav）：
@@ -1838,10 +1840,20 @@ pub async fn webdav_read_subscriptions(
 #[tauri::command]
 pub fn save_webdav(
     store: State<'_, StateStore>,
-    account: crate::models::WebDavAccount,
+    mut account: crate::models::WebDavAccount,
 ) -> Result<(), String> {
+    // 稳定 id：供 `wrapDavPlayUrl` 与本机中继注入 Basic 认证使用。
+    if account.id.trim().is_empty() {
+        let seed = format!("{}|{}", account.name, account.url);
+        let mut hash: u64 = 0xcbf29ce484222325;
+        for b in seed.bytes() {
+            hash ^= b as u64;
+            hash = hash.wrapping_mul(0x100000001b3);
+        }
+        account.id = format!("dav-{hash:016x}");
+    }
     let mut next = store.snapshot();
-    next.webdavs.retain(|a| a.name != account.name);
+    next.webdavs.retain(|a| a.name != account.name && a.id != account.id);
     next.webdavs.push(account);
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
     Ok(())
@@ -2558,6 +2570,12 @@ pub fn window_reset_size(window: tauri::Window, store: State<'_, StateStore>) ->
     ));
     log::info!("[Window] 已恢复默认窗口尺寸 1280x800 (logical)");
     Ok(())
+}
+
+/// 打开运行日志目录（对齐上游 `AppLog.openDirectory()`）。
+#[tauri::command]
+pub fn open_log_dir(app: tauri::AppHandle) -> Result<String, String> {
+    services::app_log::open_directory(&app)
 }
 
 // ---------- 应用内运行日志查看（对齐上游「发送最新日志」，不依赖外部文件管理器） ----------
@@ -4222,6 +4240,86 @@ pub fn web_sniffer_scripts() -> serde_json::Value {
 #[tauri::command]
 pub fn web_sniffer_parse_result(raw: String) -> serde_json::Value {
     services::web_sniffer::parse_sniff_result(&raw)
+}
+
+// ---------- v3.00：Vod 契约与 TVBox action 链路 ----------
+
+/// TVBox 原生配置中心：调用 `spider.action(action)`，解析 web / url 返回。
+#[tauri::command]
+pub async fn spider_action_invoke<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    store: State<'_, StateStore>,
+    site_key: String,
+    action: String,
+) -> Result<serde_json::Value, String> {
+    let state = store.snapshot();
+    let site = find_site(&state, &site_key)?;
+    if !is_spider(&site) {
+        return Err("该站点不是蜘蛛源，不支持 action 操作".to_string());
+    }
+    let spider_url = state.spider_url.clone();
+    if spider_url.is_empty() {
+        return Err("尚未导入蜘蛛加固壳，无法执行 action".to_string());
+    }
+    let raw = services::spider_runtime::action(&app, &site, &spider_url, &action).await?;
+    Ok(services::vod_contract::parse_spider_action_result(&raw))
+}
+
+/// 校验播放地址是否可直接交给播放器，以及是否像视频网站网页播放页。
+#[tauri::command]
+pub fn vod_playable_check(url: String) -> serde_json::Value {
+    serde_json::json!({
+        "playable": services::vod_contract::is_playable_media_url(&url),
+        "likelyVideoPage": services::vod_contract::is_likely_video_page(&url),
+    })
+}
+
+/// 搜索聚合：生成 `aggregatedItems` 与 `autoExclusions`。
+#[tauri::command]
+pub fn vod_contract_aggregate(input: serde_json::Value) -> serde_json::Value {
+    let items = input
+        .get("items")
+        .and_then(serde_json::Value::as_array)
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+    let all = input
+        .get("allItems")
+        .and_then(serde_json::Value::as_array)
+        .map(|v| v.as_slice());
+    let aggregated = services::vod_contract::aggregate_search_items(items, all);
+    let mut reasons = std::collections::BTreeMap::new();
+    if let Some(map) = input.get("autoExclusions").and_then(serde_json::Value::as_object) {
+        for (k, v) in map {
+            if let Some(s) = v.as_str() {
+                reasons.insert(k.clone(), s.to_string());
+            }
+        }
+    }
+    serde_json::json!({
+        "aggregatedItems": aggregated,
+        "autoExclusions": services::vod_contract::auto_exclusions(&reasons),
+    })
+}
+
+/// 拉取 Kazumi 官方规则仓库索引（按名称排序，带版本号）。
+#[tauri::command]
+pub async fn kazumi_fetch_index() -> Result<Vec<serde_json::Value>, String> {
+    services::kazumi_repo::fetch_index().await
+}
+
+/// 拉取单条 Kazumi 规则 JSON。
+#[tauri::command]
+pub async fn kazumi_fetch_rule(name: String) -> Result<serde_json::Value, String> {
+    services::kazumi_repo::fetch_rule(&name).await
+}
+
+/// 合并勾选下载的规则（覆盖更新，未勾选保留）。
+#[tauri::command]
+pub fn kazumi_merge_rules(
+    installed: Vec<serde_json::Value>,
+    fetched: Vec<serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    services::kazumi_repo::merge_kazumi_rules(&installed, &fetched)
 }
 
 #[cfg(test)]

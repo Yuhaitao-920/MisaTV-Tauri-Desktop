@@ -7,6 +7,7 @@ import {
   clearSearchHistory,
   exportBackup,
   exportLogs,
+  openLogDir,
   exportReport,
   readLogs,
   fetchDetail,
@@ -190,7 +191,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules } from './api';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import {
   flowActiveGate, isFlowDeviceOnline, normalizeFlowManualAddress,
@@ -198,6 +199,10 @@ import {
 } from './flow-device-sheet';
 import { validateFollowGroupName } from './follow-panels';
 import { WEB_SNIFF_HOOK_SCRIPT, WEB_SNIFF_SCAN_SCRIPT, parseWebSniffResult } from './web-sniffer';
+import { vodIsFolder, vodIsAction, actionResultKind } from './vod-contract';
+import {
+  sortKazumiIndex, toggleKazumiSelection, kazumiToggleAllLabel, mergeKazumiSelection, kazumiRuleName,
+} from './kazumi-picker';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
@@ -1168,6 +1173,7 @@ function renderLogDialog() {
         <button class="btn-ghost" data-close>关闭</button>
         <button class="btn-ghost" data-refresh>刷新</button>
         <button class="btn-ghost" data-copy>复制</button>
+        <button class="btn-ghost" data-open-dir>打开目录</button>
         <button class="btn-primary" data-export>导出全部</button>
       </div>
     </div>`;
@@ -1191,6 +1197,13 @@ function renderLogDialog() {
       showToast('日志已复制到剪贴板');
     } catch {
       showToast('复制失败，请手动选中文本');
+    }
+  });
+  el.querySelector('[data-open-dir]')?.addEventListener('click', async () => {
+    try {
+      await openLogDir();
+    } catch (e) {
+      showToast(`打开日志目录失败：${String(e)}`);
     }
   });
   el.querySelector('[data-export]')?.addEventListener('click', async () => {
@@ -2292,7 +2305,7 @@ function kazumiRules(): unknown[] {
   }
 }
 
-function openKazumiImportDialog(): void {
+function openKazumiManualImport(): void {
   renderTextImportDialog(
     '导入 Kazumi 规则',
     '粘贴 Kazumi 规则 JSON 数组（或含 rules 数组的对象），保存在本机供规则管理使用。',
@@ -2310,6 +2323,88 @@ function openKazumiImportDialog(): void {
     },
     (count) => { showToast(`已导入 ${count} 条 Kazumi 规则`); void renderTab(); },
   );
+}
+
+/** 对齐上游 `_KazumiRulePickerDialog`：拉官方索引 → 复选多选 → 仅下载勾选并覆盖更新。 */
+function openKazumiImportDialog(): void {
+  showToast('正在获取 Kazumi 规则仓库…');
+  void kazumiFetchIndex().then((raw) => {
+    const items = sortKazumiIndex(raw);
+    if (!items.length) {
+      openKazumiManualImport();
+      return;
+    }
+    const installed = new Set(kazumiRules().map((r) => kazumiRuleName(r as Record<string, unknown>)));
+    let selected = new Set<string>();
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    document.body.appendChild(el);
+    const close = () => el.remove();
+    const draw = () => {
+      el.innerHTML = `
+        <div class="dialog dialog--wide">
+          <h2>导入 Kazumi 规则</h2>
+          <p>选择要导入的动漫源规则（共 ${items.length} 条，已安装的会覆盖更新）：</p>
+          <div class="choice-list">
+            ${items.map((r) => `<label class="choice-item is-static">
+              <input type="checkbox" data-kazumi="${escapeHtml(r.name)}" ${selected.has(r.name) ? 'checked' : ''} />
+              <span>${escapeHtml(r.name)}</span>
+              <small>v${escapeHtml(String(r.version ?? '?'))}${installed.has(r.name) ? ' · 已安装' : ''}</small>
+            </label>`).join('')}
+          </div>
+          <div class="dialog__actions">
+            <button class="btn-ghost" data-toggle-all>${kazumiToggleAllLabel(selected.size, items.length)}</button>
+            <button class="btn-ghost" data-manual>手动粘贴</button>
+            <button class="btn-ghost" data-close>取消</button>
+            <button class="btn-primary" data-import ${selected.size ? '' : 'disabled'}>导入${selected.size ? `（${selected.size}）` : ''}</button>
+          </div>
+        </div>`;
+      el.querySelector('.choice-list')?.setAttribute('style', 'max-height: 46vh; overflow-y: auto;');
+      el.querySelector('[data-close]')?.addEventListener('click', close);
+      el.querySelector('[data-manual]')?.addEventListener('click', () => { close(); openKazumiManualImport(); });
+      el.querySelector('[data-toggle-all]')?.addEventListener('click', () => {
+        selected = selected.size === items.length
+          ? new Set()
+          : new Set(items.map((i) => i.name));
+        draw();
+      });
+      el.querySelectorAll<HTMLInputElement>('input[data-kazumi]').forEach((input) => {
+        input.addEventListener('change', () => {
+          selected = toggleKazumiSelection(selected, input.dataset.kazumi ?? '', input.checked);
+          draw();
+        });
+      });
+      el.querySelector<HTMLButtonElement>('[data-import]')?.addEventListener('click', () => {
+        if (!selected.size) return;
+        close();
+        void (async () => {
+          showToast(`正在下载 ${selected.size} 条规则…`);
+          const names = [...selected];
+          const results = await Promise.allSettled(names.map((n) => kazumiFetchRule(n)));
+          const fetched: Record<string, unknown>[] = [];
+          let failed = 0;
+          for (const r of results) {
+            if (r.status === 'fulfilled') fetched.push(r.value);
+            else failed++;
+          }
+          if (!fetched.length) {
+            showToast('规则下载失败，请检查网络后重试');
+            return;
+          }
+          const merged = await kazumiMergeRules(kazumiRules() as Record<string, unknown>[], fetched);
+          localStorage.setItem(KAZUMI_KEY, JSON.stringify(merged));
+          showToast(
+            `已导入 ${fetched.length} 条 Kazumi 规则${failed > 0 ? `（${failed} 条下载失败）` : ''}；到搜索页即可检索`,
+          );
+          void renderTab();
+        })();
+      });
+    };
+    draw();
+  }).catch(() => {
+    showToast('获取 Kazumi 规则仓库失败，可手动粘贴 JSON 导入');
+    openKazumiManualImport();
+  });
 }
 
 function openSiteDetailDialog(key: string): void {
@@ -2898,7 +2993,18 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       host.innerHTML = renderDavBrowse(state.server);
       bindDavBrowse(host, state.server, {
         onBack: back,
-        onPlay: (url, title) => { void enterPlayer(title, url); },
+        onPlay: (url, title, inline) => {
+          const settings = store.state?.settings ?? ({} as AppSettings);
+          const exe = (settings.thirdPartyPlayer ?? '').trim();
+          // mkv/avi 等容器交外部播放器接力（对齐上游 dav_browse_page.dart）；无外部播放器时回落内置。
+          if (!inline && exe && settings.player && settings.player !== 'libmpv') {
+            void launchExternalPlayer(exe, url, 0).then((ok) => {
+              if (!ok) void enterPlayer(title, url);
+            });
+            return;
+          }
+          void enterPlayer(title, url);
+        },
       });
       break;
     case 'media':
@@ -4554,6 +4660,13 @@ async function renderTab() {
           }
         },
         onLogView: () => renderLogDialog(),
+        onLogDir: async () => {
+          try {
+            await openLogDir();
+          } catch (e) {
+            showToast(`打开日志目录失败：${String(e)}`);
+          }
+        },
         onLogExport: async () => {
           try {
             const path = await exportLogs();
@@ -4810,6 +4923,38 @@ function playableEpisodes(vod: Vod | null) {
 }
 
 function openDetail(id: string, title: string, vod: Vod | null = null) {
+  // v3.00：TVBox 原生配置中心 action 与分类文件夹在进详情前分流（对齐 models/vod.dart）。
+  if (vodIsAction(vod?.action)) {
+    const key = siteKeyOf(vod?.source ?? '') || activeSiteKey || '';
+    const act = vod!.action!.trim();
+    void spiderActionInvoke(key, act).then((res) => {
+      const kind = actionResultKind(res);
+      if (kind === 'web') {
+        void openExternal(res.web).catch(() => showToast('无法打开配置页面'));
+      } else if (kind === 'url' && res.url) {
+        void openExternal(res.url).catch(() => showToast(`操作已执行：${res.url}`));
+      } else {
+        showToast(res.text || '操作已执行');
+      }
+    }).catch((e) => showToast(`操作失败：${String(e)}`));
+    return;
+  }
+  if (vodIsFolder(vod?.tag)) {
+    const applyCategory = () => {
+      const host = app.querySelector<HTMLElement>('#page-host');
+      if (host) homeHandlers(host).onCategory(id);
+      else { activeCategoryId = id || null; void renderTab(); }
+    };
+    if (overlay !== 'none' || currentTab !== 'home') {
+      currentTab = 'home';
+      overlay = 'none';
+      activeCategoryId = id || null;
+      void renderTab().then(applyCategory);
+    } else {
+      applyCategory();
+    }
+    return;
+  }
   currentTitle = title;
   currentVod = vod ?? { id, name: title };
   currentEpisodes = playableEpisodes(currentVod);

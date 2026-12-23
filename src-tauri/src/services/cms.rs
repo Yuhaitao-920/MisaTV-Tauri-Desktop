@@ -495,28 +495,7 @@ fn parse_xml_list(xml: &str, source: &str) -> Result<VodList, String> {
 }
 
 fn map_vod(item: &Value, source: &str) -> Option<Vod> {
-    let id = as_string(item.get("vod_id"))?;
-    let name = as_string(item.get("vod_name")).unwrap_or_default();
-    if name.is_empty() {
-        return None;
-    }
-    let (play_from, play_url) = super::vod_parse::normalize_play_fields(item);
-    Some(Vod {
-        id,
-        name,
-        cover: as_string(item.get("vod_pic")),
-        remarks: as_string(item.get("vod_remarks")),
-        year: as_string(item.get("vod_year")),
-        area: as_string(item.get("vod_area")),
-        actor: as_string(item.get("vod_actor")),
-        director: as_string(item.get("vod_director")),
-        content: as_string(item.get("vod_content")),
-        play_from,
-        play_url,
-        type_id: as_string(item.get("type_id")),
-        type_name: as_string(item.get("type_name")),
-        source: Some(source.to_string()),
-    })
+    super::vod_contract::map_vod_item(item, source)
 }
 
 fn parse_list(root: &Value, source: &str) -> VodList {

@@ -430,15 +430,37 @@ pub async fn play<R: Runtime>(
     }
 }
 
-/// 把蜘蛛返回的 JSON 解析为 VodList（兼容 list/class 结构）。
+/// TVBox 原生配置中心：调用 `spider.action(action)` 并返回原始响应。
+pub async fn action<R: Runtime>(
+    app: &impl Manager<R>,
+    site: &SiteConfig,
+    spider_url: &str,
+    action: &str,
+) -> Result<String, String> {
+    let key = load_site(app, site, spider_url).await?;
+    call(app, &key, &site.ext, "action", vec![action.to_string()]).await
+}
+
+/// 把蜘蛛返回的 JSON 解析为 VodList（兼容 list/class 结构与 detailContent.folders）。
 fn parse_vod_list(text: &str, source: &str, page: i32) -> Result<VodList, String> {
     let root: Value =
         serde_json::from_str(text.trim()).map_err(|e| format!("蜘蛛返回不是 JSON: {e}"))?;
-    let list = root
+    let mut list: Vec<Vod> = root
         .get("list")
         .and_then(Value::as_array)
         .map(|arr| arr.iter().filter_map(|v| map_vod(v, source)).collect())
         .unwrap_or_default();
+    // 网盘型加固源 detailContent 的 folders 是子目录（点击进分类而非详情）。
+    if let Some(folders) = root.get("folders").and_then(Value::as_array) {
+        for folder in folders {
+            if let Some(mut v) = map_vod(folder, source) {
+                if !v.is_folder() {
+                    v.tag = Some("folder".to_string());
+                }
+                list.push(v);
+            }
+        }
+    }
     // Upstream movie_parser.parseClasses: accept class/classes in array or object form.
     // Hardened sources (e.g. csp_AiNewHuaJuanGuard) return class as an object map.
     let categories = super::vod_parse::parse_categories(&root);
@@ -455,41 +477,6 @@ fn parse_vod_list(text: &str, source: &str, page: i32) -> Result<VodList, String
     })
 }
 
-fn as_string(v: Option<&Value>) -> Option<String> {
-    match v {
-        Some(Value::String(s)) => Some(s.clone()),
-        Some(Value::Number(n)) => Some(n.to_string()),
-        _ => None,
-    }
-}
-
 fn map_vod(item: &Value, source: &str) -> Option<Vod> {
-    let id = as_string(item.get("vod_id")).or_else(|| as_string(item.get("vodId")))?;
-    let name = as_string(item.get("vod_name"))
-        .or_else(|| as_string(item.get("vodName")))
-        .unwrap_or_default();
-    if name.is_empty() {
-        return None;
-    }
-    // Structured `vod_play_list` has priority over legacy strings, matching
-    // the Android upstream parser. Normalize it once so the whole frontend can
-    // keep using the standard line string format.
-    let (play_from, play_url) = super::vod_parse::normalize_play_fields(item);
-    Some(Vod {
-        id,
-        name,
-        cover: as_string(item.get("vod_pic")).or_else(|| as_string(item.get("vodPic"))),
-        remarks: as_string(item.get("vod_remarks")).or_else(|| as_string(item.get("vodRemarks"))),
-        year: as_string(item.get("vod_year")).or_else(|| as_string(item.get("vodYear"))),
-        area: as_string(item.get("vod_area")).or_else(|| as_string(item.get("vodArea"))),
-        actor: as_string(item.get("vod_actor")).or_else(|| as_string(item.get("vodActor"))),
-        director: as_string(item.get("vod_director"))
-            .or_else(|| as_string(item.get("vodDirector"))),
-        content: as_string(item.get("vod_content")).or_else(|| as_string(item.get("vodContent"))),
-        play_from,
-        play_url,
-        type_id: as_string(item.get("type_id")).or_else(|| as_string(item.get("typeId"))),
-        type_name: as_string(item.get("type_name")).or_else(|| as_string(item.get("typeName"))),
-        source: Some(source.to_string()),
-    })
+    super::vod_contract::map_vod_item(item, source)
 }

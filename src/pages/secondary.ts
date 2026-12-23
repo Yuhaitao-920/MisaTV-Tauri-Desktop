@@ -27,6 +27,9 @@ import {
 } from '../api';
 import { escapeHtml } from './home';
 import { store } from '../store';
+import {
+  davLooksVideo, davParentPath, davSizeLabel, isDavInlinePlayable, wrapDavPlayUrl, DAV_RELAY_BASE,
+} from '../dav-rules';
 
 /** 顶层二级页标题栏（对齐上游 AppBar：返回 + 标题 + 副标题 + 右侧动作）。 */
 export function subHeader(title: string, subtitle = '', actions = ''): string {
@@ -59,7 +62,7 @@ export function bindSubBack(root: HTMLElement, onBack: () => void) {
 /* ============================================================
  * 1. WebDAV 目录浏览（dav_browse_page.dart）
  * ============================================================ */
-export interface DavServer { name: string; url: string; username?: string; password?: string; }
+export interface DavServer { id?: string; name: string; url: string; username?: string; password?: string; }
 
 export function renderDavBrowse(server: DavServer, path = '/'): string {
   return `
@@ -75,26 +78,10 @@ export function renderDavBrowse(server: DavServer, path = '/'): string {
     </div>`;
 }
 
-function looksVideo(name: string): boolean {
-  return /\.(mp4|mkv|avi|ts|rmvb|rm|mov|wmv|flv|webm|m4v|3gp|mpg|mpeg)$/i.test(name);
-}
-function davSize(size: number): string {
-  if (size <= 0) return '';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let v = size; let i = 0;
-  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
-}
-function davParent(path: string): string {
-  const p = path.replace(/\/+$/, '');
-  const i = p.lastIndexOf('/');
-  return i <= 0 ? '/' : p.slice(0, i);
-}
-
 export function bindDavBrowse(
   root: HTMLElement,
   server: DavServer,
-  handlers: { onPlay: (url: string, name: string) => void; onBack: () => void },
+  handlers: { onPlay: (url: string, name: string, inline: boolean) => void; onBack: () => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#dav-body')!;
@@ -145,9 +132,9 @@ export function bindDavBrowse(
       </button>`);
     }
     for (const e of current) {
-      const icon = e.isDir ? icons.folder : looksVideo(e.name) ? icons.play : icons.info;
-      const sub = [e.isDir ? '' : davSize(e.size), e.modified].filter(Boolean).join(' · ');
-      rows.push(`<button class="sub-list-row" data-dav-open="${escapeHtml(e.href)}" data-name="${escapeHtml(e.name)}" data-dir="${e.isDir}">
+      const icon = e.isDir ? icons.folder : davLooksVideo(e.name) ? icons.play : icons.info;
+      const sub = [e.isDir ? '' : davSizeLabel(e.size), e.modified].filter(Boolean).join(' · ');
+      rows.push(`<button class="sub-list-row" data-dav-open="${escapeHtml(e.path ?? e.href)}" data-url="${escapeHtml(e.url ?? e.href)}" data-name="${escapeHtml(e.name)}" data-dir="${e.isDir}">
         <span class="sub-list-row__icon ${e.isDir ? 'is-dir' : ''}">${icon}</span>
         <span class="sub-list-row__body">
           <span class="sub-list-row__title">${escapeHtml(e.name)}</span>
@@ -158,15 +145,15 @@ export function bindDavBrowse(
     body.innerHTML = `<div class="sub-list">${rows.join('')}</div>`;
     body.querySelectorAll<HTMLElement>('[data-dav-open]').forEach((row) => {
       row.addEventListener('click', () => {
-        if (row.dataset.davOpen === '__up__') { load(davParent(path)); return; }
-        const href = row.dataset.davOpen ?? '';
+        if (row.dataset.davOpen === '__up__') { load(davParentPath(path)); return; }
+        const entryPath = row.dataset.davOpen ?? '';
+        const url = row.dataset.url ?? '';
         const name = row.dataset.name ?? '';
         if (row.dataset.dir === 'true') {
-          // href 可能是绝对路径（包含根目录），取末段拼到当前路径下。
-          const seg = decodeURIComponent(href).split('/').filter(Boolean).pop() ?? name;
-          load(path === '/' ? `/${seg}` : `${path}/${seg}`);
-        } else if (looksVideo(name)) {
-          handlers.onPlay(href, name);
+          load(entryPath.startsWith('/') ? entryPath : `${path === '/' ? '' : path}/${entryPath}`);
+        } else if (davLooksVideo(name)) {
+          const serverId = server.id || server.url;
+          handlers.onPlay(wrapDavPlayUrl(DAV_RELAY_BASE, url, serverId), name, isDavInlinePlayable(name));
         } else {
           notify('该文件不是视频');
         }
@@ -175,7 +162,7 @@ export function bindDavBrowse(
   }
 
   root.querySelector('[data-dav-up]')?.addEventListener('click', () => {
-    if (path !== '/') load(davParent(path));
+    if (path !== '/') load(davParentPath(path));
   });
   root.querySelector('[data-dav-refresh]')?.addEventListener('click', () => load(path));
   void load('/');
