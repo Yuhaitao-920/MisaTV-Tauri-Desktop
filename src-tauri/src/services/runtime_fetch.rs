@@ -11,7 +11,7 @@
 //! 不使用 `auto_uncompress`：要按 Content-Length / 精确字节数校验完整性。
 
 use std::fs::File;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::time::Duration;
@@ -161,17 +161,17 @@ fn spawn_reader(
             if tx.send(Event::Headers(status, total)).is_err() {
                 return;
             }
+            let mut buf = vec![0u8; 128 * 1024];
             loop {
-                match resp.chunk() {
-                    Ok(Some(bytes)) if !bytes.is_empty() => {
-                        if tx.send(Event::Chunk(bytes.to_vec())).is_err() {
-                            return;
-                        }
-                    }
-                    Ok(Some(_)) => continue,
-                    Ok(None) => {
+                match resp.read(&mut buf) {
+                    Ok(0) => {
                         let _ = tx.send(Event::Done);
                         return;
+                    }
+                    Ok(n) => {
+                        if tx.send(Event::Chunk(buf[..n].to_vec())).is_err() {
+                            return;
+                        }
                     }
                     Err(e) => {
                         let _ = tx.send(Event::Err(format!("读取响应失败: {e}")));
