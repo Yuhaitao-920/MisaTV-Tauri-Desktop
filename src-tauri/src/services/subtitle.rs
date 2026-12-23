@@ -1159,6 +1159,18 @@ pub fn decode_subtitle_package(name_hint: &str, bytes: &[u8]) -> Result<Vec<Subt
         if out.is_empty() {
             return Err("压缩包内没有可识别的字幕（srt/ass/ssa/vtt）".into());
         }
+        // 对齐上游 subtitle/pick_entry.dart：扩展名 + 视频名 + 语言 + SDH 降权 + 集号打分。
+        let opts = super::subtitle_pick_entry::PickOptions {
+            video_name: name_hint.to_string(),
+            ep: super::subtitle_pick_entry::ep_of(name_hint),
+        };
+        out.sort_by(|a, b| {
+            let sa = super::subtitle_pick_entry::score_entry(&a.name, a.text.len(), &opts);
+            let sb = super::subtitle_pick_entry::score_entry(&b.name, b.text.len(), &opts);
+            sb.partial_cmp(&sa)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.text.len().cmp(&a.text.len()))
+        });
         return Ok(out);
     }
     // 2) gzip 单文件
@@ -1280,8 +1292,27 @@ pub async fn download_subtitle(
     let choices = decode_subtitle_package(&name_hint, &bytes)?;
     remember_choices(app_dir, &key, choices.clone());
 
-    // 优先简中 > 繁中 > 中文 > 集号命中 > 字节数最大的条目
-    let pick = pick_best_choice(&choices, &candidate.episode_hint);
+    // 优先上游 pick_entry.dart 的压缩条目打分（噪声剔除 / SDH 降权 / 语言 / 集号严格匹配），
+    // 无合格条目时回退既有简中优先策略。
+    let pickable: Vec<super::subtitle_pick_entry::PickableEntry> = choices
+        .iter()
+        .map(|c| super::subtitle_pick_entry::PickableEntry {
+            name: c.name.clone(),
+            bytes: c.text.len(),
+        })
+        .collect();
+    let pick_opts = super::subtitle_pick_entry::PickOptions {
+        video_name: name_hint.clone(),
+        ep: super::subtitle_pick_entry::ep_of(&candidate.episode_hint),
+    };
+    let pick = super::subtitle_pick_entry::pick_best_entry(&pickable, &pick_opts)
+        .and_then(|best| {
+            choices
+                .iter()
+                .find(|c| c.name == best.name && c.text.len() == best.bytes)
+                .cloned()
+        })
+        .unwrap_or_else(|| pick_best_choice(&choices, &candidate.episode_hint));
     let dir = app_dir.join("subtitles");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建字幕目录失败: {e}"))?;
     let safe_name = safe_file_name(&format!(

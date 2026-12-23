@@ -500,24 +500,88 @@ pub async fn start(
 }
 
 /// 删除某任务的 .part、HLS 续传状态与已完成文件，仅限受控下载目录内。
+/// 对齐上游 `download_storage_guard.dart`：先做路径快照（链接/联接/目录/越界/占用）
+/// 与共享引用守卫，再执行删除，任何失败都保留可重试状态。
 pub fn remove(app: &AppHandle, id: String) -> Result<(), String> {
     control(&id, 2);
     let dir = downloads_dir(app)?;
     let key = safe_name(&id);
     let suffixes = ["", ".part", ".part.json", ".hls.json", ".ts", ".mp4", ".m4v", ".mkv", ".mov", ".webm", ".flv", ".avi", ".wmv", ".rmvb"];
-    // 播放占用守卫（对齐上游 playback/playback_in_use.dart）：
-    // 正在播放的下载文件不允许删除，避免 mpv 句柄失效与播放中断。
+    let root = dir.to_string_lossy().into_owned();
+    let roots = vec![root];
+    let mut candidates: Vec<(PathBuf, super::download_scope::DownloadPathSnapshot)> = Vec::new();
     for suffix in suffixes {
         let p = dir.join(format!("{key}{suffix}"));
-        if p.is_file() && super::playback_in_use::is_in_use(&p.to_string_lossy()) {
+        let sym = match fs::symlink_metadata(&p) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let is_link = sym.file_type().is_symlink();
+        let meta = fs::metadata(&p).ok();
+        let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified_ms = meta
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let real_path = if is_link {
+            fs::canonicalize(&p)
+                .map(|x| x.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let normalized = super::download_scope::normalize_path(&p.to_string_lossy());
+        let snap = super::download_scope::DownloadPathSnapshot {
+            normalized_path: normalized.clone(),
+            exists: true,
+            is_directory: is_dir,
+            is_link,
+            real_path,
+            size,
+            modified_ms,
+        };
+        let record = super::download_scope::DownloadRecordView {
+            id: id.clone(),
+            title: String::new(),
+            file_path: normalized.clone(),
+            estimated_bytes: size,
+            resource_kind: "offlineCopy".into(),
+            ownership: "member".into(),
+            member_id: String::new(),
+            retained: false,
+            scope_kind: String::new(),
+            subscription_id: String::new(),
+            media_scope_id: String::new(),
+        };
+        let decision = super::download_scope::evaluate_delete_decision(
+            &record,
+            &[],
+            &roots,
+            &std::collections::HashSet::new(),
+            &std::collections::HashSet::new(),
+            false,
+            false,
+            Some(&snap),
+        );
+        if !decision.allowed {
+            return Err(if decision.message.is_empty() {
+                "该文件不允许删除".into()
+            } else {
+                decision.message
+            });
+        }
+        // 播放占用守卫（对齐上游 playback/playback_in_use.dart）：
+        // 正在播放的下载文件不允许删除，避免 mpv 句柄失效与播放中断。
+        if super::playback_in_use::is_in_use(&normalized) {
             return Err("该文件正在播放中，无法删除".into());
         }
+        candidates.push((p, snap));
     }
-    for suffix in suffixes {
-        let p = dir.join(format!("{key}{suffix}"));
-        if p.is_file() {
-            let _ = fs::remove_file(p);
-        }
+    for (p, _) in candidates {
+        let _ = fs::remove_file(p);
     }
     finish(&id);
     Ok(())

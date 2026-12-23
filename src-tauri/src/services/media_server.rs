@@ -603,6 +603,53 @@ pub async fn timeline(
     ))
 }
 
+/// 把本地观看进度写回 Emby / Jellyfin（对齐上游 `media_server_service.dart::pushProgress`）。
+/// 调用方必须已确认绑定、显式开关与成员；凭据只走请求头，不拼进 URL 或日志。
+pub async fn push_progress(
+    server: &MediaServer,
+    user_id: &str,
+    item_id: &str,
+    position_ms: i64,
+    played: bool,
+) -> Result<bool, String> {
+    let uid = if user_id.trim().is_empty() {
+        server.user_id.trim()
+    } else {
+        user_id.trim()
+    };
+    if uid.is_empty() || item_id.trim().is_empty() {
+        return Ok(false);
+    }
+    let headers = api_headers(server).map_err(|e| e.message)?;
+    let cli = client()?;
+    let base = base(server);
+    let item = enc(item_id.trim());
+    let url = if played {
+        format!("{base}/Users/{}/PlayedItems/{item}", enc(uid))
+    } else {
+        format!("{base}/Sessions/Playing/Progress")
+    };
+    let mut req = cli.post(&url);
+    for (k, v) in &headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    if !played {
+        req = req.json(&serde_json::json!({
+            "ItemId": item_id.trim(),
+            "PositionTicks": (position_ms.max(0) as i64).saturating_mul(10_000),
+            "IsPaused": true,
+            "CanSeek": true,
+            "PlayMethod": "DirectPlay",
+            "EventName": "timeupdate",
+        }));
+    }
+    let resp = req.send().await.map_err(|e| e.to_string())?;
+    if !resp.status().is_success() {
+        return Err(http_failure(server, resp.status().as_u16()).message);
+    }
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

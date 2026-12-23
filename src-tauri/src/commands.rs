@@ -4716,6 +4716,208 @@ pub fn mirror_rank(urls_json: String) -> Result<Vec<String>, String> {
     Ok(services::download_mirrors::rank_with_fallback(urls))
 }
 
+// ---------- v3.06：蜘蛛失败归因 / 字幕包条目打分 / 下载作用域守卫 / 媒体服务器受控进度同步 ----------
+
+/// 蜘蛛调用失败归因（对齐上游 `classifySpiderFailure`）。
+#[tauri::command]
+pub fn spider_failure_classify(
+    error: String,
+    runtime_installed: Option<bool>,
+) -> services::spider_failure::SpiderFailure {
+    services::spider_failure::classify_spider_failure(&error, runtime_installed)
+}
+
+/// 字幕压缩包内条目打分排序（对齐上游 `subtitle/pick_entry.dart`）。
+#[tauri::command]
+pub fn subtitle_pick_entries(
+    entries_json: String,
+    opts_json: String,
+    limit: Option<usize>,
+) -> Result<Vec<services::subtitle_pick_entry::ScoredEntry>, String> {
+    let entries: Vec<services::subtitle_pick_entry::PickableEntry> =
+        serde_json::from_str(&entries_json).map_err(|e| format!("subtitle_pick_entries: {e}"))?;
+    let opts: services::subtitle_pick_entry::PickOptions = serde_json::from_str(&opts_json)
+        .unwrap_or_default();
+    Ok(services::subtitle_pick_entry::pick_entries(
+        &entries,
+        &opts,
+        limit.unwrap_or(3),
+    ))
+}
+
+/// 单个托管下载文件的删除守卫判定（对齐上游 `evaluateDeleteDecision`）。
+#[tauri::command]
+pub fn download_delete_decision(
+    app: tauri::AppHandle,
+    record_json: String,
+    all_json: String,
+    roots_json: String,
+    in_use_json: String,
+    shared_json: String,
+    allow_unowned: bool,
+    allow_retained: bool,
+    snapshot_json: Option<String>,
+) -> Result<services::download_scope::DeleteDecision, String> {
+    let record: services::download_scope::DownloadRecordView =
+        serde_json::from_str(&record_json).map_err(|e| format!("download_delete_decision: {e}"))?;
+    let all: Vec<services::download_scope::DownloadRecordView> =
+        serde_json::from_str(&all_json).unwrap_or_default();
+    let mut roots: Vec<String> = serde_json::from_str(&roots_json).unwrap_or_default();
+    if roots.is_empty() {
+        roots.push(services::download::downloads_dir(&app)?.to_string_lossy().into_owned());
+    }
+    let in_use: std::collections::HashSet<String> =
+        serde_json::from_str(&in_use_json).unwrap_or_default();
+    let shared: std::collections::HashSet<String> =
+        serde_json::from_str(&shared_json).unwrap_or_default();
+    let snapshot: Option<services::download_scope::DownloadPathSnapshot> =
+        snapshot_json.and_then(|s| serde_json::from_str(&s).ok());
+    Ok(services::download_scope::evaluate_delete_decision(
+        &record,
+        &all,
+        &roots,
+        &in_use,
+        &shared,
+        allow_unowned,
+        allow_retained,
+        snapshot.as_ref(),
+    ))
+}
+
+/// 下载作用域清理预览（对齐上游 `DownloadScopePlan`）。
+#[tauri::command]
+pub fn download_scope_preview(
+    app: tauri::AppHandle,
+    scope_json: String,
+    records_json: String,
+    roots_json: String,
+    in_use_json: String,
+    shared_json: String,
+    snapshots_json: String,
+    delete_files: bool,
+) -> Result<services::download_scope::ScopePlan, String> {
+    let scope: services::download_scope::DownloadScope =
+        serde_json::from_str(&scope_json).map_err(|e| format!("download_scope_preview: {e}"))?;
+    let records: Vec<services::download_scope::DownloadRecordView> =
+        serde_json::from_str(&records_json).unwrap_or_default();
+    let mut roots: Vec<String> = serde_json::from_str(&roots_json).unwrap_or_default();
+    if delete_files && roots.is_empty() {
+        roots.push(services::download::downloads_dir(&app)?.to_string_lossy().into_owned());
+    }
+    let in_use: std::collections::HashSet<String> =
+        serde_json::from_str(&in_use_json).unwrap_or_default();
+    let shared: std::collections::HashSet<String> =
+        serde_json::from_str(&shared_json).unwrap_or_default();
+    let snapshots: std::collections::HashMap<String, services::download_scope::DownloadPathSnapshot> =
+        serde_json::from_str(&snapshots_json).unwrap_or_default();
+    Ok(services::download_scope::build_scope_plan(
+        &scope,
+        &records,
+        &roots,
+        &in_use,
+        &shared,
+        &snapshots,
+        delete_files,
+    ))
+}
+
+fn sync_queue() -> &'static std::sync::Mutex<services::media_server_sync::SyncQueue> {
+    static QUEUE: std::sync::OnceLock<std::sync::Mutex<services::media_server_sync::SyncQueue>> =
+        std::sync::OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(services::media_server_sync::SyncQueue::new()))
+}
+
+/// 媒体服务器能力门控计划（对齐上游 `MediaServerCapabilities.plan`）。
+#[tauri::command]
+pub fn media_server_sync_plan(
+    capabilities_json: String,
+    enabled: bool,
+) -> Result<services::media_server_sync::FeaturePlan, String> {
+    let caps: std::collections::HashSet<services::media_server_sync::Capability> =
+        serde_json::from_str(&capabilities_json)
+            .map_err(|e| format!("media_server_sync_plan: {e}"))?;
+    Ok(services::media_server_sync::feature_plan(&caps, enabled))
+}
+
+/// 入队一条本地观看进度报告（显式开关 + 四元组绑定 + 能力允许，pull 来源绝不入队）。
+#[tauri::command]
+pub fn media_server_sync_enqueue(
+    report_json: String,
+    binding_json: String,
+    enabled: bool,
+    capabilities_json: String,
+) -> Result<bool, String> {
+    let report: services::media_server_sync::PlaybackReport =
+        serde_json::from_str(&report_json).map_err(|e| format!("media_server_sync_enqueue: {e}"))?;
+    let binding: services::media_server_sync::MediaServerBinding =
+        serde_json::from_str(&binding_json)
+            .map_err(|e| format!("media_server_sync_enqueue: {e}"))?;
+    let caps: std::collections::HashSet<services::media_server_sync::Capability> =
+        serde_json::from_str(&capabilities_json).unwrap_or_default();
+    Ok(sync_queue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .enqueue(report, Some(&binding), enabled, &caps))
+}
+
+/// 读取待同步进度数（绑定切换后旧队列保留但不发送）。
+#[tauri::command]
+pub fn media_server_sync_status() -> services::media_server_sync::SyncOutcome {
+    let remaining = sync_queue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remaining();
+    services::media_server_sync::SyncOutcome {
+        remaining,
+        ..Default::default()
+    }
+}
+
+/// 按当前绑定把待同步进度写回 Emby/Jellyfin；失败保留待重试。
+#[tauri::command]
+pub async fn media_server_sync_flush(
+    server: MediaServer,
+    server_user_id: String,
+    binding_json: String,
+    limit: Option<usize>,
+) -> Result<services::media_server_sync::SyncOutcome, String> {
+    let binding: services::media_server_sync::MediaServerBinding =
+        serde_json::from_str(&binding_json)
+            .map_err(|e| format!("media_server_sync_flush: {e}"))?;
+    if !binding.valid() {
+        return Err("媒体服务器绑定不完整".into());
+    }
+    let batch = sync_queue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_for_binding(&binding, limit.unwrap_or(20).max(1));
+    let mut sent = Vec::new();
+    let mut failed = Vec::new();
+    for item in &batch {
+        match services::media_server::push_progress(
+            &server,
+            if server_user_id.trim().is_empty() {
+                &binding.server_user_id
+            } else {
+                &server_user_id
+            },
+            &item.item_id,
+            item.position_ms,
+            item.played,
+        )
+        .await
+        {
+            Ok(true) => sent.push(item.clone()),
+            Ok(false) => failed.push(item.clone()),
+            Err(_) => failed.push(item.clone()),
+        }
+    }
+    Ok(sync_queue()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .acknowledge(&sent, &failed))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

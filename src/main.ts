@@ -185,6 +185,11 @@ import { resolveLoginProvider } from './drive-provider';
 import { resolveDriveLineHint, shouldPromptDriveLogin, driveLoginPromptText } from './drive-line-hint';
 import { buildSameSiteContinuationArgs, verifyLineSwitchContinuation } from './episode-continuation';
 import { danmakuQueryCandidates, episodeFieldFromName, formatCandidateLabel } from './danmaku-query';
+import { customEndpointsText, mergeEndpoints, readDanmakuEndpoints, saveDanmakuEndpoints } from './danmaku-endpoints';
+import {
+  spiderFailureClassify,
+  mediaServerSyncEnqueue, mediaServerSyncFlush, mediaServerSyncPlan,
+} from './api';
 import { bindSearch, renderSearch, activeSearchRound } from './pages/search';
 import { bindLive, renderLive } from './pages/live';
 import { bindLibrary, renderLibrary, type LibraryTab } from './pages/library';
@@ -221,6 +226,7 @@ import {
   renderSync, bindSync,
   renderLivePlayer, bindLivePlayer, type LiveCtx,
   type DavServer,
+  type MediaServerSyncContext,
 } from './pages/secondary';
 
 const eulaTerms = [
@@ -301,6 +307,9 @@ let currentPlaySourceUrl = '';
 let pendingResumeAt = 0;
 /** 媒体服务器时间轴解析出的可靠片头/片尾（秒）：下一次进入播放器时消费一次，仅本次生效。 */
 let pendingMediaServerSkip: { intro: number; outro: number } | undefined;
+/** 媒体服务器受控进度同步上下文（四元组绑定，仅本次播放生效；对齐 media_server_sync.dart）。 */
+let currentMediaServerSync: MediaServerSyncContext | null = null;
+let lastMediaServerSyncAt = 0;
 /** 追剧续播目标集（对齐上游 FollowContinueTarget.canOpen）：详情选集就绪后自动定位起播。 */
 let pendingFollowEpisode: { key: string; index: number; name?: string; number?: number } | null = null;
 /** 历史续播源元数据（对齐上游 resolveHistoryResume）：历史条目点击后带入，详情就绪后安全定位。 */
@@ -2205,7 +2214,16 @@ function openSpiderDebugDialog(): void {
         if (!snap) { stopPolling(); status.textContent = '会话已失效'; return; }
         status.textContent = `状态 ${snap.state} · 耗时 ${snap.elapsedMs}ms · 请求 ${snap.requests.length} 条`;
         result.textContent = `${snap.requests.length ? `请求：\n${snap.requests.join('\n')}\n\n` : ''}${snap.result.slice(0, 4000)}`;
-        if (!['loading', 'running'].includes(snap.state)) stopPolling();
+        if (!['loading', 'running'].includes(snap.state)) {
+          stopPolling();
+          // 对齐上游 spider_failure.dart：原始堆栈旁给出归因与下一步动作。
+          if (/fail|error|timeout|异常|失败/i.test(snap.state)) {
+            const failure = await spiderFailureClassify(snap.result || snap.state).catch(() => null);
+            if (failure) {
+              result.textContent = `归因：${failure.title}（${failure.hint}）\n\n${result.textContent}`;
+            }
+          }
+        }
       }, 300);
       window.setTimeout(() => {
         if (!cancelBtn.disabled) {
@@ -2216,7 +2234,8 @@ function openSpiderDebugDialog(): void {
       }, 20000);
     } catch (e) {
       stopPolling();
-      status.textContent = `启动失败：${String(e)}`;
+      const failure = await spiderFailureClassify(String(e)).catch(() => null);
+      status.textContent = `启动失败：${failure ? failure.message : String(e)}`;
     }
   });
 }
@@ -3090,10 +3109,10 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       bindMediaLibrary(host, {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
-        onPlay: (url, title, headers, sidecars, extraSkip, startAtSec) => {
+        onPlay: (url, title, headers, sidecars, extraSkip, startAtSec, sync) => {
           // 媒体服务器续播计划给出的安全起播位置（冲突时不猜测，startAtSec=0）。
           pendingResumeAt = Math.max(0, startAtSec || 0);
-          void enterPlayer(title, url, true, headers, sidecars, extraSkip);
+          void enterPlayer(title, url, true, headers, sidecars, extraSkip, sync);
         },
         onPlayLocal: (path, title, siblings, sidecars) => { void enterLocalPlayer(path, title, siblings, sidecars); },
       });
@@ -4016,16 +4035,21 @@ function openFeatureFromSettings(feature: string) {
       const dmHint = dmCandidates.length
         ? `\n推荐弹幕检索词：${dmCandidates.join(' / ')}${dmEp ? `（集号初值 ${dmEp}）` : ''}`
         : '';
+      // 对齐上游 danmaku_endpoints.dart：内置清单 + 自定义接口（名字@URL / 注释 / 去重），
+      // 已启用接口并发拉取，未命中时自动扩大到清单内其余接口。
+      const currentEndpoints = readDanmakuEndpoints();
+      const enabledCount = currentEndpoints.filter((e) => e.enabled).length;
       renderPromptDialog(
         '弹幕接口',
-        `填写弹幕接口地址（每行一个，最多 5 路）。支持返回 XML <d>、JSON 字符串数组或纯文本，播放器会逐路拉取并滚动显示。${dmHint}`,
-        (() => { try { return localStorage.getItem('misatv.danmakuUrls') ?? ''; } catch { return ''; } })(),
-        'https://…/danmaku.xml',
+        `每行一个自定义接口（名字@https://… 或直接 URL，# 开头为注释）。已启用 ${enabledCount} 个接口；播放器优先并发拉取已启用接口，未命中时自动扩大搜索。支持 XML <d>、JSON 字符串数组或纯文本。${dmHint}`,
+        customEndpointsText(currentEndpoints),
+        '我的弹幕@https://…/danmaku',
         (v) => {
-          const urls = v.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean).slice(0, 5);
-          try { localStorage.setItem('misatv.danmakuUrls', urls.join('\n')); } catch { /* 隐私模式忽略 */ }
-          void patchSetting('danmakuApiCount', urls.length || 1).then(() => void renderTab());
-          showToast(urls.length ? `已配置 ${urls.length} 路弹幕接口` : '已清空弹幕接口');
+          const next = mergeEndpoints(currentEndpoints, v);
+          saveDanmakuEndpoints(next);
+          const on = next.filter((e) => e.enabled).length;
+          void patchSetting('danmakuApiCount', on || 1).then(() => void renderTab());
+          showToast(`已保存 ${on} 路启用弹幕接口`);
         },
       );
       return;
@@ -4398,6 +4422,47 @@ async function renderTab() {
     const workKey = currentVod?.id || currentTitle;
     const playerCtx = {
       title: currentTitle,
+      // 对齐上游 media_server_sync.dart：仅媒体服务器播放且四元组绑定匹配时，
+      // 节流写回本机进度（30s 一次、完播立即写；pull 来源不入队、失败保留待重试）。
+      onProgress: (positionMs: number, _durationMs: number, played: boolean) => {
+        const sync = currentMediaServerSync;
+        if (!sync) return;
+        const now = Date.now();
+        if (!played && now - lastMediaServerSyncAt < 30_000) return;
+        lastMediaServerSyncAt = now;
+        void (async () => {
+          const caps = ['nativeProgress', 'nativeWatched'];
+          const plan = await mediaServerSyncPlan(caps, true).catch(() => null);
+          if (!plan || !(plan.serverProgress || plan.serverWatched)) return;
+          const serverUserId = sync.serverUserId || sync.server.userId || 'default';
+          const binding = {
+            bindingId: sync.bindingId,
+            memberId: 'local',
+            serverId: sync.server.id,
+            serverUserId,
+          };
+          const report = {
+            eventId: `${sync.bindingId}|${sync.itemId}|${now}`,
+            bindingId: sync.bindingId,
+            memberId: 'local',
+            serverId: sync.server.id,
+            serverUserId,
+            itemId: sync.itemId,
+            positionMs,
+            played,
+            reportedAtMs: now,
+            origin: 'local',
+          };
+          const queued = await mediaServerSyncEnqueue({
+            report, binding, enabled: true, capabilities: caps,
+          }).catch(() => false);
+          if (queued) {
+            await mediaServerSyncFlush({
+              server: sync.server, serverUserId, binding,
+            }).catch(() => null);
+          }
+        })();
+      },
       url: currentPlayUrl,
       vod: currentVod,
       settings: store.state?.settings,
@@ -5392,7 +5457,11 @@ async function enterPlayer(
   extraHeaders?: Record<string, string>,
   extraSidecars?: SubtitleSidecar[],
   extraSkip?: { intro: number; outro: number },
+  sync?: MediaServerSyncContext | null,
 ) {
+  // 任何非媒体服务器入口都会自动清空受控同步上下文，避免把进度写回上一次的服务器。
+  currentMediaServerSync = sync ?? null;
+  lastMediaServerSyncAt = 0;
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
   try {

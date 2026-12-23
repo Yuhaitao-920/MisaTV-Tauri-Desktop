@@ -19,6 +19,7 @@ import {
   type DanmakuStyle,
 } from '../danmaku-style';
 import { parseDanmakuResponse, type DanmakuItem } from '../danmaku-parse';
+import { readDanmakuEndpoints } from '../danmaku-endpoints';
 import { DanmakuLaneSet, danmakuLookback, shouldResetSchedule } from '../danmaku-schedule';
 import { BufferWatch } from '../buffer-watch';
 import { loadSidecar, sortSidecars, type SubtitleSidecar } from '../subtitle-sidecar';
@@ -109,6 +110,8 @@ export interface PlayerContext {
   /** 切换清晰度：调用方用新地址重新进播放器（保留进度）。 */
   onQualityChange?: (index: number) => void;
   onBack: () => void;
+  /** 受控媒体服务器进度写回回调（对齐上游 media_server_sync.dart，仅已确认绑定时注入）。 */
+  onProgress?: (positionMs: number, durationMs: number, played: boolean) => void;
   /** 设备流转：把当前播放地址推给同局域网的另一台 MisaTV（对齐上游 flow_client）。 */
   onFlow?: () => void;
   onPlayNext?: (index: number) => void;
@@ -2497,6 +2500,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           // 精确回写失败（旧档/异常）回退简单比例记录，保证断点不丢。
           await recordHistory(ctx.vod, ratio).catch(() => {});
         }
+        ctx.onProgress?.(
+          Math.round(lastPos * 1000),
+          Math.round(duration * 1000),
+          duration > 0 && lastPos >= duration - 5,
+        );
       }
       // 单集观看状态（对齐上游 EpisodeWatchStateStore）：按序号推进、允许回拖、
       // 95% 视为已看；用户手工改回未看后旧窗口重放由 Rust 内核拒绝。
@@ -2689,11 +2697,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let dmLastPollAt = 0;
   let dmHinted = false;
   try {
-    const raw = localStorage.getItem('misatv.danmakuUrls') ?? '';
-    const allUrls = raw.split(/[\n,;]+/).map((s) => s.trim()).filter(Boolean);
-    const limit = Math.max(1, s.danmakuApiCount ?? 1);
-    const urls = allUrls.slice(0, limit);
-    const fallbackUrls = allUrls.slice(limit);
+    // 对齐上游 danmaku_endpoints.dart：已启用接口并发拉取，未命中时扩大到清单内其余接口。
+    const endpoints = readDanmakuEndpoints();
+    const urls = endpoints.filter((e) => e.enabled).map((e) => e.url);
+    const fallbackUrls = endpoints.filter((e) => !e.enabled).map((e) => e.url);
     const fetchOne = async (u: string) => {
       try {
         return parseDanmakuResponse(await fetchText(u));

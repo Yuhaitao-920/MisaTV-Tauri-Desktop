@@ -19,6 +19,7 @@ import {
   type AppState, type Programme,
   syncList, syncCreate, syncJoin, syncCommand, epgFetch,
   downloadPause, downloadResume, downloadCancel, downloadRemove, downloadLocalIp, downloadOpenDir,
+  downloadScopePreview,
   type SyncRoom,
   tvAssistStart, tvAssistStop, tvAssistRefresh, tvAssistState, tvAssistPending,
   tvAssistApprove, tvAssistReject, type TvAssistState, type TvAssistPairRequest,
@@ -234,7 +235,7 @@ function renderLocalMedia(state: AppState | null): string {
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number, sync?: MediaServerSyncContext) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -471,12 +472,20 @@ function showToastDialog(message: string) {
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
 }
 
+/** 媒体服务器受控进度同步上下文（对齐上游 media_server_sync.dart 的四元组绑定）。 */
+export interface MediaServerSyncContext {
+  server: MediaServer;
+  serverUserId: string;
+  itemId: string;
+  bindingId: string;
+}
+
 function openMediaBrowser(
   root: HTMLElement,
   body: HTMLElement,
   server: MediaServer,
   libs: MediaLibrary[],
-  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number) => void },
+  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }, startAtSec?: number, sync?: MediaServerSyncContext) => void },
 ) {
   let libraryId = libs[0]?.id ?? '';
   let search = '';
@@ -518,7 +527,13 @@ function openMediaBrowser(
       });
       startAtSec = startSecFromPlan(plan);
     } catch { /* 续播计划不可用时从 0 起播 */ }
-    handlers.onPlay(url, name, headers, sidecars, extraSkip, startAtSec);
+    const serverUserId = server.userId || '';
+    handlers.onPlay(url, name, headers, sidecars, extraSkip, startAtSec, {
+      server,
+      serverUserId,
+      itemId: id,
+      bindingId: `local|${server.id}|${serverUserId || 'default'}`,
+    });
   }
 
   async function showItems(parentId: string, term = '') {
@@ -737,6 +752,7 @@ export function bindDownloads(root: HTMLElement, onBack: () => void) {
     el.className = 'overlay';
     el.innerHTML = `<div class="dialog">
       <h2>批量操作</h2>
+      <p class="set-mini-hint" id="dl-scope-hint">对齐上游 download_scope.dart：清除前会预览作用域与跳过原因，并逐条校验受控目录、链接/联接与播放占用。</p>
       <div class="dialog__actions">
         <button class="btn-ghost" data-clear-files>清除全部任务与文件</button>
         <button class="btn-ghost" data-clear>清除全部记录（保留文件）</button>
@@ -751,8 +767,32 @@ export function bindDownloads(root: HTMLElement, onBack: () => void) {
       refreshDownloads(root, onBack);
     });
     el.querySelector('[data-clear-files]')?.addEventListener('click', async () => {
-      const ids = (store.state?.downloadRecords ?? []).map((r) => r.id);
-      for (const id of ids) await downloadRemove(id).catch(() => {});
+      const records = (store.state?.downloadRecords ?? []).map((r) => ({
+        id: r.id,
+        title: r.title,
+        filePath: r.path ?? '',
+        estimatedBytes: r.size ?? 0,
+        resourceKind: 'offlineCopy',
+        ownership: 'member',
+        memberId: 'local',
+        retained: false,
+        scopeKind: '',
+        subscriptionId: '',
+        mediaScopeId: '',
+      }));
+      const plan = await downloadScopePreview({
+        scope: { memberId: 'local' }, records, deleteFiles: true,
+      }).catch(() => null);
+      const hint = el.querySelector<HTMLElement>('#dl-scope-hint');
+      if (hint) {
+        hint.textContent = plan
+          ? `预览：可清理 ${plan.actionableCount} 个，预计回收 ${formatBytes(plan.estimatedBytes)}${plan.skipSummaryText ? `；跳过 ${plan.skipSummaryText}` : ''}`
+          : '清理预览失败，未删除任何文件';
+      }
+      if (!plan || !plan.actionableCount) return;
+      for (const item of plan.items.filter((i) => i.actionable)) {
+        await downloadRemove(item.recordId).catch(() => {});
+      }
       await store.patch({ downloadRecords: [] });
       el.remove();
       refreshDownloads(root, onBack);

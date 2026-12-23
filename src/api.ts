@@ -3309,3 +3309,150 @@ export async function mediaServerPlaybackOutcome(args: Record<string, unknown>):
 export async function mirrorRank(urls: string[]): Promise<string[]> {
   return invoke('mirror_rank', { urlsJson: JSON.stringify(urls) });
 }
+
+/** v3.06：蜘蛛调用失败归因（对齐 spider_failure.dart）。 */
+export interface SpiderFailureInfo {
+  kind: string;
+  title: string;
+  hint: string;
+  detail: string;
+  actionable: boolean;
+  message: string;
+}
+export async function spiderFailureClassify(
+  error: string, runtimeInstalled?: boolean,
+): Promise<SpiderFailureInfo> {
+  return invoke('spider_failure_classify', { error, runtimeInstalled });
+}
+
+/** v3.06：字幕压缩包内条目打分（对齐 subtitle/pick_entry.dart）。 */
+export interface ScoredSubtitleEntry { name: string; score: number; bytes: number; }
+export async function subtitlePickEntries(
+  entries: { name: string; bytes: number }[],
+  opts: { videoName?: string; ep?: string } = {},
+  limit = 3,
+): Promise<ScoredSubtitleEntry[]> {
+  return invoke('subtitle_pick_entries', {
+    entriesJson: JSON.stringify(entries), optsJson: JSON.stringify(opts), limit,
+  });
+}
+
+/** v3.06：托管下载文件安全删除守卫与作用域清理（对齐 download_storage_guard.dart / download_scope.dart）。 */
+export interface DownloadDeleteDecision {
+  allowed: boolean;
+  reason: string;
+  message: string;
+  normalizedPath: string;
+}
+export interface DownloadScopePlanItem {
+  recordId: string;
+  title: string;
+  filePath: string;
+  estimatedBytes: number;
+  skipReason: string;
+  skipMessage: string;
+  willDeleteFile: boolean;
+  actionable: boolean;
+}
+export interface DownloadScopePlan {
+  scopeLabel: string;
+  deleteFiles: boolean;
+  items: DownloadScopePlanItem[];
+  actionableCount: number;
+  estimatedBytes: number;
+  otherMemberCount: number;
+  unownedCount: number;
+  skipSummary: Record<string, number>;
+  skipSummaryText: string;
+}
+export async function downloadDeleteDecision(args: {
+  record: Record<string, unknown>;
+  all?: Record<string, unknown>[];
+  roots?: string[];
+  inUse?: string[];
+  shared?: string[];
+  allowUnowned?: boolean;
+  allowRetained?: boolean;
+  snapshot?: Record<string, unknown> | null;
+}): Promise<DownloadDeleteDecision> {
+  return invoke('download_delete_decision', {
+    recordJson: JSON.stringify(args.record),
+    allJson: JSON.stringify(args.all ?? []),
+    rootsJson: JSON.stringify(args.roots ?? []),
+    inUseJson: JSON.stringify(args.inUse ?? []),
+    sharedJson: JSON.stringify(args.shared ?? []),
+    allowUnowned: args.allowUnowned ?? false,
+    allowRetained: args.allowRetained ?? false,
+    snapshotJson: args.snapshot ? JSON.stringify(args.snapshot) : null,
+  });
+}
+export async function downloadScopePreview(args: {
+  scope: Record<string, unknown>;
+  records?: Record<string, unknown>[];
+  roots?: string[];
+  inUse?: string[];
+  shared?: string[];
+  snapshots?: Record<string, Record<string, unknown>>;
+  deleteFiles?: boolean;
+}): Promise<DownloadScopePlan> {
+  return invoke('download_scope_preview', {
+    scopeJson: JSON.stringify(args.scope),
+    recordsJson: JSON.stringify(args.records ?? []),
+    rootsJson: JSON.stringify(args.roots ?? []),
+    inUseJson: JSON.stringify(args.inUse ?? []),
+    sharedJson: JSON.stringify(args.shared ?? []),
+    snapshotsJson: JSON.stringify(args.snapshots ?? {}),
+    deleteFiles: args.deleteFiles ?? true,
+  });
+}
+
+/** v3.06：媒体服务器受控进度同步（对齐 media_server_sync.dart）。 */
+export interface MediaServerFeaturePlan {
+  chapters: boolean;
+  trickplay: boolean;
+  introSegments: boolean;
+  serverProgress: boolean;
+  serverWatched: boolean;
+}
+export interface MediaServerSyncOutcome {
+  sent: number;
+  failed: number;
+  remaining: number;
+  skipped: number;
+}
+export async function mediaServerSyncPlan(
+  capabilities: string[], enabled: boolean,
+): Promise<MediaServerFeaturePlan> {
+  return invoke('media_server_sync_plan', {
+    capabilitiesJson: JSON.stringify(capabilities), enabled,
+  });
+}
+export async function mediaServerSyncEnqueue(args: {
+  report: Record<string, unknown>;
+  binding: Record<string, unknown>;
+  enabled: boolean;
+  capabilities?: string[];
+}): Promise<boolean> {
+  return invoke('media_server_sync_enqueue', {
+    reportJson: JSON.stringify(args.report),
+    bindingJson: JSON.stringify(args.binding),
+    enabled: args.enabled,
+    capabilitiesJson: JSON.stringify(args.capabilities ?? []),
+  });
+}
+export async function mediaServerSyncStatus(): Promise<MediaServerSyncOutcome> {
+  return invoke('media_server_sync_status');
+}
+export async function mediaServerSyncFlush(args: {
+  server: MediaServer;
+  serverUserId?: string;
+  binding: Record<string, unknown>;
+  limit?: number;
+}): Promise<MediaServerSyncOutcome> {
+  return invoke('media_server_sync_flush', {
+    server: args.server,
+    serverUserId: args.serverUserId ?? '',
+    bindingJson: JSON.stringify(args.binding),
+    limit: args.limit ?? 20,
+  });
+}
