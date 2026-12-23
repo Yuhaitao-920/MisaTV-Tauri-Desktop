@@ -1283,6 +1283,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v2.94，2026-12-23，第四十九轮：一次补齐上游 1.7.2 三个新提交与平台能力的七项 Windows 桌面真缺口）
+- **同步与审计**：`git fetch origin main && git reset --hard origin/main` 确认 `HEAD...origin/main = 0 0`（起点 `0a86190`）；已读「接续开发须知」。上游 `yagami-hue/MisaTV` 三个新提交 `1f3da12bf838` / `a037d44104a4` / `901525d07d6f` 一次筛分，另下载 1.7.2 完整快照 `_upstream_v294/src_172.tar.gz` 对照（详见版本脉络行 v2.94）。
+- **补齐 7 项**：①Emby/Jellyfin 凭据改走 `Authorization` + `X-Emby-Token` 头（URL 与图片地址不泄漏 `api_key`）、401/403 精准提示、`openLibraries` 用 `/Users/Me` 纠正误填用户名、`/img` 代理透传认证头、错误态「重新登录 / 编辑 API Key」；②窗口 minHeight 640→380 允许分屏，记忆尺寸按当前显示器工作区收敛，老板键与小窗隐藏前记录最大化/置顶/几何并原样还原；③常驻专用线程调用 Windows `SetThreadExecutionState` 引用计数阻止休眠/关屏，播放器与窗口销毁成对释放；④Windows DPAPI `CryptProtectData`/`CryptUnprotectData` 加密 `state.json` 中媒体服务器 API Key 与代理密码，`dpapi1:` 加密 + `plain1:` 回退 + 旧明文兼容；⑤TS `trusted-local-media.ts` 还原 file URI/中文路径与可信本地预览白名单，`window_fit_video` 按视频宽高切横竖版小窗；⑥播放器加载提示独立于控制栏且与错误面板/中央按键互斥，字幕静音保留已选轨与时间偏移仅切换内核活动轨。四处版本统一 v2.94。
+- **本地校验**：TS 纯规则自检 10/10、Rust `cargo test --offline` 207 项单测全绿、`npm run build` 59 模块通过、170 个后端命令全注册、14 页静态渲染复核（设置页显示「本地凭据保护」，关于页显示 `v2.94`）。
+- **CI**：Desktop `51209769369` success（head `4f46b27`）。Android APK workflow 仍为非主线失败，交付以 Windows Desktop CI 为准。
+- **Release**：v2.94（id `493817616`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v2.94
+- 全内置 MSI `MisaTV-Tauri-v2.94-full.msi` 182,960,289 B，SHA256 `a8d76a068d666d18275a97243789e0d635a9c91a23cc1738b40502f906043c28`
+- 瘦包 MSI `MisaTV-Tauri-v2.94-thin.msi` 8,519,680 B，SHA256 `485250114ca361214f935fff12624f0cf518de5d78f61b1225a52d073027f34c`
+- 便携 ZIP `MisaTV-Tauri-v2.94-portable.zip` 14,031,395 B，SHA256 `854771cc4db81a6e316083d2a099b3809ea9c06f9a1a18b3c451537b5faed6c7`
+- 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）与 Release 资产 digest 均一致；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v294\`。**待真机验证**：Emby/Jellyfin 认证纠错与重新登录、窗口分屏与老板键/小窗形态还原、播放期间阻止休眠、DPAPI 凭据加密与旧明文升级、中文本地路径打开与视频比例小窗、播放器加载提示与字幕静音恢复。**推送方式**：常规 push 因代理/schannel 超时改走 GitHub Data API 影子提交，功能提交 `6e8a9a61fc`（tree `dbb0b5ce82` 与本地一致），本段文档提交同步校准远端 README tree 后 `HEAD...origin/main = 0 0`。
+
 ### 交付校验（v2.93，2026-12-22，第四十八轮：一次补齐上游五个新提交里的七项 Windows 桌面真缺口）
 - **同步与审计**：`git fetch origin main` 确认 `HEAD...origin/main = 0 0`；已读「接续开发须知」。上游 `9fbfdd675f` / `dd4ba44d6c` / `69b8fd5cbf` / `4c8bdbf6c9` / `cd5a11d505` 五个提交一次筛分与补齐（详见版本脉络行 v2.93）。
 - **本地校验**：TS 纯规则自检 15/15、独立 Rust crate 单测 24/24、`npm run build` 58 模块通过、163 个后端命令全注册。
