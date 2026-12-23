@@ -5,7 +5,7 @@
 //! 与 FongMi `Proxy` 一致：普通域名按「地址包含」匹配，带正则元字符的条目按正则匹配；
 //! 非法正则退化为普通域名包含匹配，绝不能因为一条写错的规则把整份订阅的请求都打到代理上。
 
-use once_cell::sync::OnceLock;
+use std::sync::OnceLock;
 use regex::Regex;
 use serde_json::Value;
 use std::sync::Mutex;

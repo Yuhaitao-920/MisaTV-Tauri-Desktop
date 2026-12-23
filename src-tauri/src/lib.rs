@@ -117,8 +117,9 @@ pub fn run() {
                     }
                 });
             }
-            let _ = services::proxy_rules::configure_from_state(&saved_state.snapshot());
-            let initial_settings = saved_state.snapshot().settings;
+            let initial_snapshot = app.state::<state::StateStore>().snapshot();
+            let _ = services::proxy_rules::configure_from_state(&initial_snapshot);
+            let initial_settings = initial_snapshot.settings;
             // 边播边缓存：启动时读回上次开关与配额，预热受控缓存目录索引（对齐 stream_cache_io.dart）。
             services::stream_cache::init(
                 dir.clone(),

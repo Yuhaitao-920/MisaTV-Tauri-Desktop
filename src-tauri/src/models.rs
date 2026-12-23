@@ -1210,6 +1210,7 @@ impl Default for AppState {
             live_favorites: Vec::new(),
             xunlei_account: XunleiAccount::default(),
             association_store: serde_json::json!({ "decisions": [], "undoStack": [] }),
+            rules: Vec::new(),
         }
     }
 }

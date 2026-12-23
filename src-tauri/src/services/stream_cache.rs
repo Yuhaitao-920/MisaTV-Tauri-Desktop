@@ -10,7 +10,7 @@
 //! - 只操作受控缓存目录内、非链接/目录联接的已知缓存条目与半截 `.tmp`，
 //!   绝不触碰 `downloads/`、外部原片或任何不属于缓存布局的文件。
 
-use once_cell::sync::OnceLock;
+use std::sync::OnceLock;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
