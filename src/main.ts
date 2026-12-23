@@ -191,7 +191,8 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, type ConfigProfile } from './api';
+import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import {
   flowActiveGate, isFlowDeviceOnline, normalizeFlowManualAddress,
@@ -2326,6 +2327,75 @@ function openKazumiManualImport(): void {
 }
 
 /** 对齐上游 `_KazumiRulePickerDialog`：拉官方索引 → 复选多选 → 仅下载勾选并覆盖更新。 */
+/** 对齐上游 _MergeExportDialog + _exportMerged：勾选档案后按 key 去重合并导出 TVBox 订阅 JSON。 */
+function openMergeExportDialog(): void {
+  void (async () => {
+    let profiles: ConfigProfile[];
+    try {
+      profiles = await configProfilesList();
+    } catch (e) {
+      showToast(`读取订阅档案失败：${String(e)}`);
+      return;
+    }
+    if (!profiles.length) {
+      showToast('还没有可导出的订阅档案，请先导入订阅配置');
+      return;
+    }
+    const selectable = profiles.filter(profileHasContent).length;
+    let selected = defaultMergeSelection(profiles);
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    document.body.appendChild(el);
+    const close = () => el.remove();
+    const draw = () => {
+      const ids = mergeExportIds(profiles, selected);
+      el.innerHTML = `
+        <div class="dialog">
+          <h2>合并导出配置</h2>
+          <p>把勾选档案的源合并去重成一份 TVBox 订阅 JSON；不同档案的 jar / flags / 直播线路会一并带上。</p>
+          <div class="choice-list">
+            ${profiles.map((p) => `<label class="choice-item${profileHasContent(p) ? '' : ' is-static'}">
+              <input type="checkbox" data-profile="${escapeHtml(p.id)}" ${selected.has(p.id) ? 'checked' : ''} ${profileHasContent(p) ? '' : 'disabled'} />
+              <span>${escapeHtml(p.name)}</span>
+              <small>${escapeHtml(mergeProfileSubtitle(p))}</small>
+            </label>`).join('')}
+          </div>
+          <div class="dialog__actions">
+            ${selectable ? `<button class="btn-ghost" data-toggle-all>${mergeToggleAllLabel(selected.size, selectable)}</button>` : ''}
+            <button class="btn-ghost" data-close>取消</button>
+            <button class="btn-primary" data-export ${ids.length ? '' : 'disabled'}>导出${ids.length ? `（${ids.length}）` : ''}</button>
+          </div>
+        </div>`;
+      el.querySelector('.choice-list')?.setAttribute('style', 'max-height: 46vh; overflow-y: auto;');
+      el.querySelector('[data-close]')?.addEventListener('click', close);
+      el.querySelector('[data-toggle-all]')?.addEventListener('click', () => {
+        selected = toggleAllMergeSelection(selected, profiles);
+        draw();
+      });
+      el.querySelectorAll<HTMLInputElement>('input[data-profile]').forEach((input) => {
+        input.addEventListener('change', () => {
+          selected = toggleMergeSelection(selected, input.dataset.profile ?? '', input.checked);
+          draw();
+        });
+      });
+      el.querySelector<HTMLButtonElement>('[data-export]')?.addEventListener('click', () => {
+        const picked = mergeExportIds(profiles, selected);
+        if (!picked.length) return;
+        close();
+        void (async () => {
+          try {
+            const path = await configProfileExportToFile(picked);
+            showToast(`合并配置已保存到 ${path}`);
+          } catch (e) {
+            showToast(`合并导出失败：${String(e)}`);
+          }
+        })();
+      });
+    };
+    draw();
+  })();
+}
+
 function openKazumiImportDialog(): void {
   showToast('正在获取 Kazumi 规则仓库…');
   void kazumiFetchIndex().then((raw) => {
@@ -4659,6 +4729,7 @@ async function renderTab() {
             showToast(`导出失败：${String(e)}`);
           }
         },
+        onMergeExport: () => openMergeExportDialog(),
         onLogView: () => renderLogDialog(),
         onLogDir: async () => {
           try {

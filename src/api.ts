@@ -3141,3 +3141,27 @@ export async function kazumiMergeRules(
 ): Promise<unknown[]> {
   return invoke('kazumi_merge_rules', { installed, fetched });
 }
+
+/** v3.01：多订阅档案与合并导出（对齐 AppState.exportMergedConfig）。 */
+export interface ConfigProfile {
+  id: string;
+  name: string;
+  url?: string;
+  baseUrl?: string;
+  rawJson: string;
+  importedAt?: string;
+  siteCount: number;
+  liveCount: number;
+}
+export async function configProfilesList(): Promise<ConfigProfile[]> {
+  return invoke('config_profiles_list');
+}
+export async function configProfileDelete(id: string): Promise<void> {
+  return invoke('config_profile_delete', { id });
+}
+export async function configProfileMergeExport(selectedIds: string[]): Promise<string> {
+  return invoke('config_profile_merge_export', { selectedIds });
+}
+export async function configProfileExportToFile(selectedIds: string[]): Promise<string> {
+  return invoke('config_profile_export_to_file', { selectedIds });
+}

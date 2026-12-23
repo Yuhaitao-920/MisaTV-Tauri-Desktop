@@ -6,6 +6,7 @@ pub mod catchup;
 pub mod chunk_proxy;
 pub mod chunk_stream;
 pub mod cms;
+pub mod config_profile;
 pub mod config_rules;
 pub mod credential_vault;
 pub mod doh;

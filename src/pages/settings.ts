@@ -11,7 +11,7 @@ import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.00';
+export const APP_VERSION = 'v3.01';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -30,6 +30,7 @@ export interface SettingsHandlers {
   onViewMode?: () => void;
   viewMode?: string;
   onBackupExport?: () => void;
+  onMergeExport?: () => void;
   onBackupImport?: () => void;
   onLogExport?: () => void;
   onLogView?: () => void;
@@ -320,7 +321,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="sub-action" data-action="import-zip">${icons.archive} 本地包 ZIP</button>
           <button class="sub-action" data-action="sub-history">${icons.history} 订阅历史（${handlers.historyCount ?? (subs.length || 1)}）</button>
           <button class="sub-action" data-action="import-live-file">${icons.live} 导入本地直播源</button>
-          <button class="sub-action" data-action="merge-export"${subs.length < 2 ? ' disabled title="至少需要 2 个订阅"' : ''}>${icons.merge} 合并导出</button>
+          <button class="sub-action" data-action="merge-export">${icons.merge} 合并导出</button>
         </div>
         ${subBody}
       `, true, profileSummary)}
@@ -679,7 +680,7 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'import-live-url': h.onFeature?.('import-live-url'); break;
     case 'import-live-file': h.onImport?.(); break;
     case 'sub-history': h.onFeature?.('sub-history'); break;
-    case 'merge-export': h.onBackupExport?.(); break;
+    case 'merge-export': h.onMergeExport?.(); break;
     case 'kazumi-import': h.onFeature?.('kazumi-import'); break;
     case 'audit': h.onAudit?.(); break;
     case 'audit-copy': h.onFeature?.('audit-copy'); break;

@@ -437,6 +437,28 @@ pub async fn import_subscription(
     let parses_count = next.parses.len();
     let flags_count = next.flags.len();
 
+    // 对齐上游 ConfigProfile：每份订阅原文独立存档案，供「合并导出配置」勾选。
+    // 重复导入同一个地址时覆盖正文并保留原 id / 首次导入时间。
+    let import_url = if is_url { url_copy.as_str() } else { "" };
+    let existing_profile = if import_url.is_empty() {
+        None
+    } else {
+        next.config_profiles
+            .iter()
+            .find(|p| p.url == import_url)
+            .cloned()
+    };
+    let profile = services::config_profile::profile_of_import(
+        import_url,
+        &body,
+        sites.len() as i64,
+        lives_len_for_log as i64,
+        existing_profile.as_ref(),
+        next.config_profiles.len() as i64 + 1,
+    );
+    next.config_profiles.retain(|p| p.id != profile.id);
+    next.config_profiles.push(profile);
+
     let count = sites.len();
     store.patch(serde_json::to_value(next).map_err(|e| e.to_string())?)?;
     log::info!(
@@ -4321,6 +4343,83 @@ pub fn kazumi_merge_rules(
     fetched: Vec<serde_json::Value>,
 ) -> Vec<serde_json::Value> {
     services::kazumi_repo::merge_kazumi_rules(&installed, &fetched)
+}
+
+/// 列出订阅档案（对齐上游 `app.vodProfiles`）。
+/// 旧版本升级上来没有档案时，从当前已导入配置补一份可导出的快照。
+#[tauri::command]
+pub fn config_profiles_list(
+    store: State<'_, StateStore>,
+) -> Result<Vec<services::config_profile::ConfigProfile>, String> {
+    let mut next = store.snapshot();
+    if next.config_profiles.is_empty()
+        && (!next.site_configs.is_empty()
+            || !next.spider_url.is_empty()
+            || !next.live_channels.is_empty())
+    {
+        let mut root = serde_json::Map::new();
+        root.insert("sites".into(), serde_json::to_value(&next.site_configs).unwrap_or_default());
+        root.insert("parses".into(), serde_json::to_value(&next.parses).unwrap_or_default());
+        root.insert("flags".into(), serde_json::to_value(&next.flags).unwrap_or_default());
+        root.insert("lives".into(), serde_json::to_value(&next.live_channels).unwrap_or_default());
+        root.insert("spider".into(), serde_json::Value::String(next.spider_url.clone()));
+        root.insert("jarCache".into(), serde_json::Value::String("true".into()));
+        let raw = serde_json::to_string(&serde_json::Value::Object(root))
+            .map_err(|e| e.to_string())?;
+        let profile = services::config_profile::profile_of_import(
+            next.spider_url.as_str(),
+            &raw,
+            next.site_configs.len() as i64,
+            next.live_channels.len() as i64,
+            None,
+            1,
+        );
+        next.config_profiles.push(profile);
+        store.patch(serde_json::to_value(&next).map_err(|e| e.to_string())?)?;
+    }
+    Ok(next.config_profiles)
+}
+
+/// 删除一份订阅档案（不影响已导入的站点与播放）。
+#[tauri::command]
+pub fn config_profile_delete(store: State<'_, StateStore>, id: String) -> Result<(), String> {
+    store.mutate(|next| {
+        next.config_profiles.retain(|p| p.id != id);
+    })?;
+    Ok(())
+}
+
+/// 对齐 `AppState.exportMergedConfig`：把勾选档案合并去重成一份 TVBox 订阅 JSON 文本。
+#[tauri::command]
+pub fn config_profile_merge_export(
+    store: State<'_, StateStore>,
+    selected_ids: Vec<String>,
+) -> Result<String, String> {
+    let next = store.snapshot();
+    services::config_profile::export_merged_config(&next.config_profiles, &selected_ids)
+}
+
+/// 合并导出并落盘为 `misatv-merged-<timestamp>.json`，返回完整路径。
+#[tauri::command]
+pub fn config_profile_export_to_file(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    selected_ids: Vec<String>,
+) -> Result<String, String> {
+    let text = config_profile_merge_export(store, selected_ids)?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("misatv-merged-{stamp}.json"));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[cfg(test)]

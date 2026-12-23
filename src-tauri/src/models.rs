@@ -18,6 +18,9 @@ pub struct AppState {
     pub sites: Vec<String>,
     #[serde(default)]
     pub site_configs: Vec<SiteConfig>,
+    /// 订阅原文档案（对齐上游 ConfigProfile，供「合并导出配置」按档案勾选去重）。
+    #[serde(default)]
+    pub config_profiles: Vec<crate::services::config_profile::ConfigProfile>,
     #[serde(default)]
     pub live_channels: Vec<LiveChannel>,
     #[serde(default)]

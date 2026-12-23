@@ -375,6 +375,10 @@ pub fn run() {
             commands::kazumi_fetch_index,
             commands::kazumi_fetch_rule,
             commands::kazumi_merge_rules,
+            commands::config_profiles_list,
+            commands::config_profile_delete,
+            commands::config_profile_merge_export,
+            commands::config_profile_export_to_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");
