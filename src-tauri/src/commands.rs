@@ -2442,6 +2442,15 @@ pub async fn media_server_resolve_episode(
     services::media_server::resolve_episode(&server, &entry_url).await
 }
 
+/// 拉取媒体服务器时间轴（章节 / Trickplay / 片头片尾可靠区间）。
+#[tauri::command]
+pub async fn media_server_timeline_fetch(
+    server: MediaServer,
+    item_id: String,
+) -> Result<services::media_server_timeline::MediaServerTimelineData, String> {
+    services::media_server::timeline(&server, &item_id).await
+}
+
 // ---------- 自绘标题栏窗口控制（对齐上游桌面端无边框窗口） ----------
 #[tauri::command]
 pub fn window_minimize(window: tauri::Window) {
@@ -4530,6 +4539,38 @@ pub fn hyms_verify(params_json: String, page_url: String, ua: String) -> Result<
 #[tauri::command]
 pub async fn bili_dash_resolve(shell_url: String, cookie: String) -> Result<Option<String>, String> {
     Ok(services::bili_dash_fallback::resolve(&shell_url, &cookie).await)
+}
+
+/// 智能选源：按线路质量评分、屏蔽与画质偏好确定性排序线路。
+#[tauri::command]
+pub fn source_ranking_flags(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("source_ranking_flags: {}", e))?;
+    Ok(services::source_ranking::ranked_flags_from_json(&args))
+}
+
+/// 搜索中途自动换源硬冲突早校验（标题 / 年份 / 类型 / 外部作品 ID）。
+#[tauri::command]
+pub fn source_auto_switch_verdict(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("source_auto_switch_verdict: {}", e))?;
+    Ok(services::source_ranking::auto_switch_verdict_from_json(&args))
+}
+
+/// 清晰度筛选：实际分辨率优先于预测与声明文本。
+#[tauri::command]
+pub fn source_clarity_resolution_filter(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value = serde_json::from_str(&args_json)
+        .map_err(|e| format!("source_clarity_resolution_filter: {}", e))?;
+    Ok(services::source_ranking::clarity_filter_from_json(&args))
+}
+
+/// 媒体服务器时间轴：章节 / Trickplay 拼图 / 片头片尾可靠区间解析。
+#[tauri::command]
+pub fn media_server_timeline_parse(args_json: String) -> Result<serde_json::Value, String> {
+    let args: serde_json::Value =
+        serde_json::from_str(&args_json).map_err(|e| format!("media_server_timeline_parse: {}", e))?;
+    Ok(services::media_server_timeline::parse_from_json(&args))
 }
 
 #[cfg(test)]

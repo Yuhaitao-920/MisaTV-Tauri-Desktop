@@ -141,6 +141,7 @@ import { parseTmdbCredential, resolveTmdbCredential, tmdbCredentialLabel as tmdb
 import { localMediaFilePath, localMediaFileUri } from './trusted-local-media';
 import { viewingYears, summarizeViewingYear, formatViewingDuration, dayHeatLevel } from './viewing-stats';
 import { lineStats } from './line-stats';
+import { fallbackRankFlags, sourceRankingFlags, sourceAutoSwitchVerdict } from './source-ranking';
 import { recentPlaybackPerformance, recentDiagnosisReports } from './pages/player';
 import {
   CHROME_ACTION_IDS, loadChromePrefs, saveChromePrefs, visibleChromeOrder,
@@ -293,6 +294,8 @@ let currentPlaySourceUrl = '';
 /** 看门狗换源重取的续播起点（秒）：对齐上游 openEpisode(startMs: resume)。
  *  仅在下一次进入播放器时消费一次，随后清零，避免影响正常点播/换集。 */
 let pendingResumeAt = 0;
+/** 媒体服务器时间轴解析出的可靠片头/片尾（秒）：下一次进入播放器时消费一次，仅本次生效。 */
+let pendingMediaServerSkip: { intro: number; outro: number } | undefined;
 /** 追剧续播目标集（对齐上游 FollowContinueTarget.canOpen）：详情选集就绪后自动定位起播。 */
 let pendingFollowEpisode: { key: string; index: number; name?: string; number?: number } | null = null;
 /** 历史续播源元数据（对齐上游 resolveHistoryResume）：历史条目点击后带入，详情就绪后安全定位。 */
@@ -3082,7 +3085,7 @@ function renderSecondary(host: HTMLElement, state: SecondaryState) {
       bindMediaLibrary(host, {
         onBack: back,
         onTab: (tab) => { state.tab = tab; renderSecondary(host, state); },
-        onPlay: (url, title, headers, sidecars) => { void enterPlayer(title, url, true, headers, sidecars); },
+        onPlay: (url, title, headers, sidecars, extraSkip) => { void enterPlayer(title, url, true, headers, sidecars, extraSkip); },
         onPlayLocal: (path, title, siblings, sidecars) => { void enterLocalPlayer(path, title, siblings, sidecars); },
       });
       break;
@@ -3751,6 +3754,67 @@ function renderLineStatsDialog() {
   render();
 }
 
+/** 智能选源评分面板（对齐上游 `source_ranking.dart::SourceQualityScorer`）。 */
+async function renderSourceRankingDialog() {
+  const st = store.state;
+  const memberId = st?.activeViewerId || 'default';
+  const q = st?.sourceQuality ?? { preferQuality: 'auto', strictQualityFilter: false, blockedSources: [], blockedLines: [] };
+  const site = st?.siteConfigs?.find((s) => s.enabled) ?? st?.siteConfigs?.[0];
+  const flags = Array.from(new Set((st?.flags ?? []).filter(Boolean))).slice(0, 20);
+  const sampleFlags = flags.length ? flags : ['默认线路'];
+  const byLine = lineStats.stats(memberId).byLine;
+  const lines: Record<string, import('./source-ranking').LineQualitySummary> = {};
+  for (const row of byLine) {
+    const flag = row.lineKey.includes('|') ? row.lineKey.slice(row.lineKey.indexOf('|') + 1) : row.lineKey;
+    lines[flag] = {
+      samples: row.total, success: row.success, failed: row.failed,
+      recentFailureCount: 0, avgStartupMs: row.avgElapsedMs,
+    };
+  }
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide" style="max-height:86vh;overflow:auto">
+    <h2>智能选源评分</h2>
+    <p>按近期线路质量、屏蔽规则与画质偏好确定性排序（对齐上游 SourceQualityScorer）；同分按线路字典序。</p>
+    <div id="source-ranking-body"></div>
+    <div class="dialog__actions"><button class="btn-primary" data-close>关闭</button></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  const body = el.querySelector<HTMLElement>('#source-ranking-body')!;
+  body.innerHTML = '<div class="set-mini-hint">正在计算线路评分…</div>';
+  const res = await sourceRankingFlags({
+    flags: sampleFlags,
+    siteKey: site?.key ?? '',
+    profileId: memberId,
+    lines,
+    prefs: q,
+    sourceHealthy: true,
+    itemQualityText: currentTitle,
+  });
+  const verdict = await sourceAutoSwitchVerdict({
+    item: { name: currentTitle || '', year: '', type: '', tag: '' },
+    sourceTitleKey: currentTitle || '',
+    sourceYear: '',
+    sourceType: '',
+    sourceExternalIds: {},
+  });
+  body.innerHTML = `
+    <div class="set-group">
+      <div class="set-row"><span>当前站点</span><b>${escapeHtml(site?.name ?? site?.key ?? '未选择')}</b></div>
+      <div class="set-row"><span>画质偏好</span><b>${escapeHtml(q.preferQuality ?? 'auto')}</b></div>
+      <div class="set-row"><span>严格画质过滤</span><button class="btn-ghost" data-toggle-strict>${q.strictQualityFilter ? '已开启（点击关闭）' : '已关闭（点击开启）'}</button></div>
+      <div class="set-row"><span>自动换源标题校验</span><b>${verdict.autoEligible ? '通过' : `拒绝：${escapeHtml(verdict.reason)}`}</b></div>
+    </div>
+    <div class="panel__title" style="margin:12px 0 6px">线路评分（${res.scores.length}）</div>
+    ${res.scores.length ? `<div class="set-group">${res.scores.map((s) => `<div class="set-row"><span>${escapeHtml(s.flag)}</span><b>${escapeHtml(s.summary)}${s.eligible ? '' : ' · 不参与'}</b></div>`).join('')}</div>`
+      : '<div class="set-mini-hint">暂无线路评分样本。</div>'}`;
+  body.querySelector('[data-toggle-strict]')?.addEventListener('click', () => {
+    const next = { ...q, strictQualityFilter: !q.strictQualityFilter };
+    void store.patch({ sourceQuality: next }).then(() => renderSourceRankingDialog());
+  });
+}
+
 /** 直播线路导出（对齐上游 `live/live_export.dart`：TXT / M3U）。 */
 function renderLiveExportDialog() {
   const count = store.state?.liveChannels?.length ?? 0;
@@ -3819,6 +3883,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'line-stats':
       renderLineStatsDialog();
+      return;
+    case 'source-ranking':
+      void renderSourceRankingDialog();
       return;
     case 'xunlei-login':
       xunleiLoginDialog();
@@ -4110,6 +4177,31 @@ function switchToNextLine(resumeAt: number): boolean {
   const usable = lines.filter((l) => !blocked.includes(lineBlockKey(vod, l.name)));
   if (usable.length < 2) return false;
 
+  // 智能选源：按近期线路质量评分、画质偏好与来源冷却确定性排序候选线路
+  // （对齐上游 SourceQualityScorer.rankedFlags），同分按线路名字典序。
+  const memberId = store.state?.activeViewerId || 'default';
+  const siteKey = siteKeyOf(currentVod?.source) || '';
+  const byLine = lineStats.stats(memberId).byLine;
+  const linesSummary: Record<string, import('./source-ranking').LineQualitySummary> = {};
+  const prefix = `${siteKey}|`;
+  for (const row of byLine) {
+    if (siteKey && row.lineKey.startsWith(prefix)) {
+      const flag = row.lineKey.slice(prefix.length);
+      linesSummary[flag] = {
+        samples: row.total, success: row.success, failed: row.failed,
+        recentFailureCount: 0, avgStartupMs: row.avgElapsedMs,
+      };
+    }
+  }
+  const ranked = fallbackRankFlags({
+    flags: usable.map((l) => l.name), siteKey, profileId: memberId,
+    lines: linesSummary, prefs: store.state?.sourceQuality,
+    sourceHealthy: true, itemQualityText: currentTitle,
+  });
+  const scoreByName = new Map(ranked.scores.map((s) => [s.flag, s.score]));
+  usable.sort((a, b) =>
+    (scoreByName.get(b.name) ?? 0) - (scoreByName.get(a.name) ?? 0) || a.name.localeCompare(b.name));
+
   // 当前播放地址可能已解析成代理地址；用源地址或代理地址都尝试定位线路。
   const cur = currentPlaySourceUrl || currentPlayUrl;
   const epIdx = currentEpisodes.findIndex((e) => e.url === cur || e.url === currentPlayUrl);
@@ -4259,7 +4351,18 @@ async function renderTab() {
       savedSubShift: (store.state?.subtitleShifts ?? {})[workKey],
       bookmarks: (store.state?.bookmarks ?? []).filter((b) => b.workKey === workKey),
       // 片头片尾跳过（对齐上游 skip_segments.dart）：资源级 key = 源 key|影片 id。
-      skipSegments: store.state?.skipSegments ?? {},
+      // 媒体服务器时间轴只注入通过区间校验的可靠片头/片尾，且不覆盖用户手设记录。
+      skipSegments: (() => {
+        const map = { ...(store.state?.skipSegments ?? {}) };
+        const msSkip = pendingMediaServerSkip;
+        pendingMediaServerSkip = undefined;
+        if (msSkip && (msSkip.intro > 0 || msSkip.outro > 0)) {
+          map[`${siteKeyOf(currentVod?.source) || currentVod?.source || ''}|${workKey}|media-server`] = {
+            intro: msSkip.intro, outro: msSkip.outro, at: Date.now(), from: '媒体服务器时间轴',
+          };
+        }
+        return map;
+      })(),
       skipResourceKey: `${siteKeyOf(currentVod?.source) || currentVod?.source || ''}|${workKey}`,
       onSaveSkip: (intro: number, outro: number, label: string) => {
         const resource = `${siteKeyOf(currentVod?.source) || currentVod?.source || ''}|${workKey}`;
@@ -5195,11 +5298,12 @@ async function enterPlayer(
   allowLogin = true,
   extraHeaders?: Record<string, string>,
   extraSidecars?: SubtitleSidecar[],
+  extraSkip?: { intro: number; outro: number },
 ) {
   if (enteringPlayer.has(url)) return;
   enteringPlayer.add(url);
   try {
-    await doEnterPlayer(title, url, allowLogin, extraHeaders, false, extraSidecars);
+    await doEnterPlayer(title, url, allowLogin, extraHeaders, false, extraSidecars, extraSkip);
   } finally {
     enteringPlayer.delete(url);
   }
@@ -5240,8 +5344,11 @@ async function doEnterPlayer(
   skipResolve = false,
   /** 外部解析结果附带的随片字幕（媒体服务器 / WebDAV / 本地同目录）。 */
   extraSidecars?: SubtitleSidecar[],
+  /** 媒体服务器时间轴解析出的可靠片头/片尾（秒）。 */
+  extraSkip?: { intro: number; outro: number },
 ) {
   currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
+  pendingMediaServerSkip = extraSkip;
   currentSidecars = sortSidecars(extraSidecars ?? []);
   currentTitle = title;
   currentPlaySourceUrl = url;

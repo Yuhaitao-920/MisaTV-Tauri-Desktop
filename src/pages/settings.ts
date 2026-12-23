@@ -11,7 +11,7 @@ import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.02';
+export const APP_VERSION = 'v3.03';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -495,6 +495,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       ${section('数据', 'download', '', `
         ${actionRow('feature:annual-report', '年度观看报告', '实际播放时长、观看天数与作品分布（按成员隔离）')}
         ${actionRow('feature:line-stats', '近期线路质量', '本次运行内最近线路样本；按成员隔离，仅当前窗口')}
+        ${actionRow('feature:source-ranking', '智能选源评分', '线路质量评分、屏蔽与严格画质过滤（对齐上游 SourceQualityScorer）')}
         ${actionRow('play-perf', '播放性能统计', 'create / loadFile / 首帧耗时（本次运行样本）')}
         ${actionRow('member-backup-export', '当前成员备份导出', '只导出当前成员的历史、收藏与追剧状态')}
         ${actionRow('member-backup-import', '当前成员备份导入', '按成员合并，保留其他成员数据')}

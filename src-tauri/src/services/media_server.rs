@@ -573,6 +573,36 @@ pub async fn resolve_episode(server: &MediaServer, entry_url: &str) -> Result<Re
     Ok(ResolvedPlayback { url: stream.to_string(), headers, sidecars })
 }
 
+/// 拉取媒体服务器时间轴（章节 / Trickplay / 片头片尾）并做可靠区间校验。
+/// 任一辅助请求失败都降级，不阻断播放（对齐上游 media_server_timeline.dart）。
+pub async fn timeline(
+    server: &MediaServer,
+    item_id: &str,
+) -> Result<super::media_server_timeline::MediaServerTimelineData, String> {
+    let item_id = item_id.trim();
+    if item_id.is_empty() {
+        return Err("媒体项 ID 为空".into());
+    }
+    let mut query: Vec<(&str, &str)> = vec![("Fields", "Chapters,Trickplay")];
+    let uid = server.user_id.trim().to_string();
+    if !uid.is_empty() {
+        query.push(("UserId", uid.as_str()));
+    }
+    let item = get_json(server, &format!("/Items/{}", item_id), &query)
+        .await
+        .map_err(|e| e.message)?;
+    let intro = get_json(server, &format!("/Items/{}/IntroSegments", item_id), &[])
+        .await
+        .ok();
+    Ok(super::media_server_timeline::MediaServerTimelineData::parse(
+        item_id,
+        Some(&item),
+        item.get("Trickplay"),
+        intro.as_ref(),
+        intro.as_ref(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

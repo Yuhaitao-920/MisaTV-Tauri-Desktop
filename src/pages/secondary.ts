@@ -26,6 +26,7 @@ import {
   type LocalMediaFile, type LanDevice,
 } from '../api';
 import { escapeHtml } from './home';
+import { fetchMediaServerTimeline } from '../media-server-timeline';
 import { store } from '../store';
 import {
   davLooksVideo, davParentPath, davSizeLabel, isDavInlinePlayable, wrapDavPlayUrl, DAV_RELAY_BASE,
@@ -232,7 +233,7 @@ function renderLocalMedia(state: AppState | null): string {
 
 export function bindMediaLibrary(
   root: HTMLElement,
-  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[]) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
+  handlers: { onBack: () => void; onTab: (tab: MediaTab) => void; onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }) => void; onPlayLocal?: (path: string, title: string, siblings?: Array<{ name: string; url: string }>, sidecars?: string[]) => void },
 ) {
   bindSubBack(root, handlers.onBack);
   const body = root.querySelector<HTMLElement>('#media-body')!;
@@ -474,13 +475,14 @@ function openMediaBrowser(
   body: HTMLElement,
   server: MediaServer,
   libs: MediaLibrary[],
-  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[]) => void },
+  handlers: { onPlay: (url: string, title: string, headers?: Record<string, string>, sidecars?: import('../api').SubtitleSidecar[], extraSkip?: { intro: number; outro: number }) => void },
 ) {
   let libraryId = libs[0]?.id ?? '';
   let search = '';
 
   // 对齐上游 resolveEpisode：点播时先请求 PlaybackInfo 拿直链 + Authorization 头，
   // 外挂字幕流随片挂载；失败则回退旧的 streamUrl（原画直通）。
+  // 同时拉取媒体服务器时间轴，只把通过区间校验的可靠片头/片尾交给播放器自动跳过。
   async function playItem(id: string, name: string) {
     let url = await mediaStreamUrl(server, id);
     let headers: Record<string, string> | undefined;
@@ -493,7 +495,15 @@ function openMediaBrowser(
         sidecars = resolved.sidecars;
       }
     } catch { /* 回退 streamUrl */ }
-    handlers.onPlay(url, name, headers, sidecars);
+    let extraSkip: { intro: number; outro: number } | undefined;
+    try {
+      const tl = await fetchMediaServerTimeline(server, id);
+      const introSec = tl.intro?.reliable ? Math.round(tl.intro.endMs / 1000) : 0;
+      const outroSec = tl.outro?.reliable && tl.durationMs > 0
+        ? Math.round((tl.durationMs - tl.outro.startMs) / 1000) : 0;
+      if (introSec > 0 || outroSec > 0) extraSkip = { intro: introSec, outro: outroSec };
+    } catch { /* 时间轴不可用时降级，不阻断播放 */ }
+    handlers.onPlay(url, name, headers, sidecars, extraSkip);
   }
 
   async function showItems(parentId: string, term = '') {
