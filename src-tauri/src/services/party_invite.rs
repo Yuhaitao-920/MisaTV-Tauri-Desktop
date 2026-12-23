@@ -155,7 +155,6 @@ pub fn parse_party_invite(input: &str) -> Option<PartyInvite> {
     if !matched {
         return None;
     }
-    let iv = &body[1..1 + IV_LEN];
     let encrypted = &body[1 + IV_LEN..];
     if encrypted.is_empty() || encrypted.len() % BLOCK != 0 {
         return None;

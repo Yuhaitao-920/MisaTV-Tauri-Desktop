@@ -3584,10 +3584,16 @@ pub fn spider_debug_start(
         .lock()
         .start(&method, timeout.saturating_add(2_000), now_ms())
         .ok_or_else(|| "已有调试会话正在运行".to_string())?;
+    let snap = state
+        .lock()
+        .snapshot(&id, now_ms())
+        .ok_or_else(|| "会话创建失败".to_string())?;
+    let bg_app = app.clone();
+    let bg_id = id.clone();
     std::thread::spawn(move || {
-        let bg = app.state::<SpiderDebugState>();
+        let bg = bg_app.state::<SpiderDebugState>();
         let started = now_ms();
-        bg.lock().record_request(&id, gen, url.clone(), started);
+        bg.lock().record_request(&bg_id, gen, url.clone(), started);
         let result = run_spider_debug_request(&url, Duration::from_millis(timeout));
         let elapsed = now_ms().saturating_sub(started);
         let kind = if result.starts_with("ERR ") {
@@ -3595,12 +3601,9 @@ pub fn spider_debug_start(
         } else {
             SpiderDebugStateKind::Done
         };
-        bg.lock().set_state(&id, gen, kind, result, elapsed, now_ms());
+        bg.lock().set_state(&bg_id, gen, kind, result, elapsed, now_ms());
     });
-    state
-        .lock()
-        .snapshot(&id, now_ms())
-        .ok_or_else(|| "会话创建失败".to_string())
+    Ok(snap)
 }
 
 fn run_spider_debug_request(url: &str, timeout: Duration) -> String {
@@ -3620,7 +3623,7 @@ fn run_spider_debug_request(url: &str, timeout: Duration) -> String {
         Ok(c) => c,
         Err(e) => return format!("ERR 客户端初始化失败: {}", e),
     };
-    let mut resp = match client.get(parsed).send() {
+    let resp = match client.get(parsed).send() {
         Ok(r) => r,
         Err(e) => return format!("ERR 请求失败: {}", e),
     };
