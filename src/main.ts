@@ -190,8 +190,14 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult } from './api';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
+import {
+  flowActiveGate, isFlowDeviceOnline, normalizeFlowManualAddress,
+  shouldExitLocalPlayerOnPush, shouldStopFlowOnSheetClose,
+} from './flow-device-sheet';
+import { validateFollowGroupName } from './follow-panels';
+import { WEB_SNIFF_HOOK_SCRIPT, WEB_SNIFF_SCAN_SCRIPT, parseWebSniffResult } from './web-sniffer';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
 import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
 import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
@@ -2062,6 +2068,67 @@ function openPlayDiagnosisDialog(): void {
 }
 
 /** 蜘蛛调试会话（对齐上游 spider_debug_service.dart）。 */
+/** 网页源嗅探（对齐上游 web_sniffer_scripts.dart）：展示注入脚本并解析页面扫描结果。 */
+function openWebSnifferDialog(): void {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `<div class="dialog dialog--wide"><h2>网页源嗅探</h2>
+    <p>注入脚本只观察页面实际读取的请求与 DOM 元素，不复制视频、不额外下载，也不会把 blob: 交给外部播放器。把 scan 脚本的 JSON 输出粘贴到下方即可按清单优先排序候选。</p>
+    <div class="dialog__actions" style="margin:10px 0">
+      <button class="btn-ghost" data-copy-hook>复制 hook 脚本</button>
+      <button class="btn-ghost" data-copy-scan>复制 scan 脚本</button>
+    </div>
+    <div class="dlg-field"><label>扫描结果 JSON</label><textarea id="ws-raw" class="dialog-input" rows="6" placeholder='{"media":[{"url":"https://.../index.m3u8","mime":"application/vnd.apple.mpegurl","loaded":false}],"frames":[],"failed":false}'></textarea></div>
+    <div class="dialog__actions" style="margin-top:10px">
+      <button class="btn-primary" data-run>解析候选</button>
+      <button class="btn-ghost" data-close>关闭</button>
+    </div>
+    <div id="ws-result" class="set-mini-hint" style="margin-top:10px;max-height:260px;overflow:auto"></div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
+  const result = el.querySelector<HTMLElement>('#ws-result')!;
+  const copy = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('脚本已复制到剪贴板');
+    } catch {
+      window.prompt('复制脚本：', text);
+    }
+  };
+  el.querySelector('[data-copy-hook]')?.addEventListener('click', () => {
+    void webSnifferScripts().then((s) => copy(s.hook)).catch(() => copy(WEB_SNIFF_HOOK_SCRIPT));
+  });
+  el.querySelector('[data-copy-scan]')?.addEventListener('click', () => {
+    void webSnifferScripts().then((s) => copy(s.scan)).catch(() => copy(WEB_SNIFF_SCAN_SCRIPT));
+  });
+  el.querySelector('[data-run]')?.addEventListener('click', async () => {
+    const raw = el.querySelector<HTMLTextAreaElement>('#ws-raw')?.value.trim() ?? '';
+    if (!raw) { result.textContent = '请先粘贴扫描脚本输出的 JSON'; return; }
+    let parsed: Awaited<ReturnType<typeof webSnifferParseResult>>;
+    try {
+      parsed = await webSnifferParseResult(raw);
+    } catch {
+      parsed = parseWebSniffResult(raw);
+    }
+    if (!parsed.ok || !parsed.candidates.length) {
+      result.textContent = '没有识别到可用的 http(s) 媒体候选';
+      return;
+    }
+    const rankLabel = ['HLS 清单', 'DASH 清单', '已加载媒体', '媒体地址'];
+    result.innerHTML = parsed.candidates.map((c, i) => {
+      const rank = parsed.media[i]?.rank ?? 3;
+      const label = `${c.loaded ? '已加载 · ' : ''}${c.mime || rankLabel[rank] || '媒体'}`;
+      return `<div class="sub-list-row" data-ws-url="${escapeHtml(c.url)}">
+        <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(c.url)}</span><span class="sub-list-row__sub">${escapeHtml(label)}</span></span>
+      </div>`;
+    }).join('');
+    result.querySelectorAll<HTMLElement>('[data-ws-url]').forEach((row) =>
+      row.addEventListener('click', () => { void copy(row.dataset.wsUrl || ''); }));
+  });
+}
+
 function openSpiderDebugDialog(): void {
   const el = document.createElement('div');
   el.className = 'overlay';
@@ -2556,8 +2623,10 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
         .then(() => renderFollowPage(host, state));
     },
     onSetGroup: (workId, group) => {
+      const check = validateFollowGroupName(group, []);
+      if (!check.ok) { showToast(check.reason); return; }
       const cur = store.state?.followGroups ?? {};
-      void store.patch({ followGroups: { ...cur, [workId]: group } })
+      void store.patch({ followGroups: { ...cur, [workId]: check.name } })
         .then(() => renderFollowPage(host, state));
     },
     onSwitchMember: (id) => {
@@ -2926,7 +2995,12 @@ async function sendFlowProgress() {
 async function openFlowDialog() {
   const payload = await buildFlowPayload();
   if (!payload) { showToast('还没有正在播放的地址'); return; }
-  const known = await lanFlowStart().catch(() => [] as LanDevice[]);
+  // 对齐上游 flow_part.dart：判据是 active 而不是 flowReady，
+  // 否则本机开过「接收设备流转」占住端口后会跳过 probe 广播，永远搜不到设备。
+  const discovering = flowActiveGate(true, true);
+  const known = discovering
+    ? await lanFlowStart().catch(() => [] as LanDevice[])
+    : (await lanFlowDevices().catch(() => [] as LanDevice[]));
   const el = document.createElement('div');
   el.className = 'overlay';
   el.innerHTML = `<div class="dialog dialog--wide">
@@ -2945,9 +3019,9 @@ async function openFlowDialog() {
     box.innerHTML = devices.length
       ? devices.map((d) => `<button class="sub-list-row" data-flow-target="${escapeHtml(`http://${d.host}:${d.port}`)}">
           <span class="sub-list-row__icon">${icons.devices}</span>
-          <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(d.name)}</span><span class="sub-list-row__sub">${escapeHtml(d.platform)} · ${escapeHtml(d.host)}:${d.port}</span></span>
+          <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(d.name)}</span><span class="sub-list-row__sub">${escapeHtml(d.platform || 'MisaTV')} · ${escapeHtml(d.host)}:${d.port} · ${isFlowDeviceOnline(d) ? '在线' : '刚离线'}</span></span>
         </button>`).join('')
-      : '<div class="set-mini-hint">还没有发现设备。请确认对方已开启「接收设备流转」，或直接在下方手填地址。</div>';
+      : '<div class="set-mini-hint">正在查找同网段的 MisaTV… 对方需在「功能 → 接收设备流转」开启接收；UDP 9981 被防火墙拦截时可手填 IP:端口。</div>';
     box.querySelectorAll<HTMLElement>('[data-flow-target]').forEach((row) =>
       row.addEventListener('click', () => {
         const input = el.querySelector<HTMLInputElement>('#flow-manual');
@@ -2961,19 +3035,24 @@ async function openFlowDialog() {
   }, 2000);
   const close = () => {
     window.clearInterval(timer);
-    void lanFlowStop().catch(() => {});
+    if (shouldStopFlowOnSheetClose()) void lanFlowStop().catch(() => {});
     el.remove();
   };
   el.querySelector('[data-close]')?.addEventListener('click', close);
   el.addEventListener('click', (e) => { if (e.target === el) close(); });
   el.querySelector('[data-push]')?.addEventListener('click', async () => {
-    const baseUrl = el.querySelector<HTMLInputElement>('#flow-manual')?.value.trim() ?? '';
-    if (!baseUrl) { result.textContent = '请选择设备或填写对方地址'; return; }
+    const raw = el.querySelector<HTMLInputElement>('#flow-manual')?.value.trim() ?? '';
+    const manual = normalizeFlowManualAddress(raw);
+    if (!manual) { result.textContent = '请选择设备或填写对方地址（如 192.168.1.20:9979）'; return; }
     result.textContent = '正在推送，等待对方确认…';
     try {
-      const ack = await lanFlowPush(baseUrl, payload);
+      const ack = await lanFlowPush(manual.url, payload);
       result.textContent = ack.message || (ack.accepted ? '对方已接受' : '对方未接受');
-      if (ack.accepted) { showToast('已推送到对方设备'); window.setTimeout(close, 700); }
+      if (shouldExitLocalPlayerOnPush(ack.accepted)) {
+        showToast(`已在 ${manual.name} 开始播放，本机已退出`);
+        close();
+        goBack();
+      }
     } catch (e) { result.textContent = `推送失败：${String(e)}`; }
   });
 }
@@ -3701,6 +3780,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'spider-debug':
       openSpiderDebugDialog();
+      return;
+    case 'web-sniffer':
+      openWebSnifferDialog();
       return;
     case 'association-ledger': {
       const initial = (store.state?.associationStore as unknown as AssociationStoreData) ?? emptyAssociationStore();

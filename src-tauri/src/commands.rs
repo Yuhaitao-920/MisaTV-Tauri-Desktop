@@ -4106,6 +4106,124 @@ pub fn tv_assist_intent_dispatch(intent: String) -> Result<serde_json::Value, St
     }))
 }
 
+// === v2.99：对齐上游 services/matching/episode_matcher.dart ===
+#[tauri::command]
+pub fn episode_match_evaluate(query_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&query_json)
+        .map_err(|e| format!("invalid episode match query: {e}"))?;
+    Ok(services::episode_matcher::match_episode(&q))
+}
+
+// === v2.99：对齐上游 services/viewer/history_progress_applier.dart ===
+#[tauri::command]
+pub fn history_progress_apply(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid history progress input: {e}"))?;
+    Ok(services::history_progress_applier::apply_progress(&q))
+}
+
+#[tauri::command]
+pub fn history_progress_update_in_store(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid history progress update: {e}"))?;
+    Ok(services::history_progress_applier::update_progress_in_store(&q))
+}
+
+#[tauri::command]
+pub fn history_snapshot_merge(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid history snapshot: {e}"))?;
+    Ok(services::history_progress_applier::merge_history_snapshot(&q))
+}
+
+#[tauri::command]
+pub fn history_personal_snapshot_merge(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid personal snapshot: {e}"))?;
+    Ok(services::history_progress_applier::merge_personal_snapshot(&q))
+}
+
+// === v2.99：对齐上游 services/follow_center/follow_catalog.dart ===
+#[tauri::command]
+pub fn follow_catalog_parse_token(token: String) -> serde_json::Value {
+    services::follow_catalog::parse_follow_episode_token(&token)
+}
+
+#[tauri::command]
+pub fn follow_catalog_build(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow catalog input: {e}"))?;
+    Ok(services::follow_catalog::build_follow_catalog(&q))
+}
+
+#[tauri::command]
+pub fn follow_catalog_plan_launch(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow launch input: {e}"))?;
+    Ok(services::follow_catalog::plan_follow_launch(&q))
+}
+
+#[tauri::command]
+pub fn follow_catalog_auto_mark(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow auto mark input: {e}"))?;
+    Ok(services::follow_catalog::auto_mark_decision(&q))
+}
+
+// === v2.99：对齐上游 services/jar_spider/payload_selection.dart 等 ===
+#[tauri::command]
+pub fn jar_payload_select(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid jar payload input: {e}"))?;
+    Ok(services::jar_payload::select_payload_candidates(&q))
+}
+
+#[tauri::command]
+pub fn jar_payload_first_category(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid category fallback input: {e}"))?;
+    Ok(services::jar_payload::first_available_category(&q))
+}
+
+#[tauri::command]
+pub fn jar_payload_class_count(bytes: Vec<u8>) -> i64 {
+    services::jar_payload::class_count_of_jar(&bytes)
+}
+
+// === v2.99：对齐上游 services/source/source_adapter.dart 等 ===
+#[tauri::command]
+pub fn source_adapter_resolve(site: serde_json::Value) -> serde_json::Value {
+    services::source_adapter::source_adapter_resolve(&site)
+}
+
+#[tauri::command]
+pub fn source_adapter_matrix(sites: serde_json::Value) -> serde_json::Value {
+    services::source_adapter::source_adapter_matrix(&sites)
+}
+
+#[tauri::command]
+pub fn source_adapter_supports_method(
+    site: serde_json::Value,
+    method: String,
+) -> serde_json::Value {
+    let (ok, reason) = services::source_adapter::supports_method(&site, &method);
+    serde_json::json!({ "ok": ok, "reason": reason, "method": method })
+}
+
+// === v2.99：对齐上游 ui/widgets/web_sniffer_scripts.dart ===
+#[tauri::command]
+pub fn web_sniffer_scripts() -> serde_json::Value {
+    serde_json::json!({
+        "hook": services::web_sniffer::WEB_SNIFF_HOOK_SCRIPT,
+        "scan": services::web_sniffer::WEB_SNIFF_SCAN_SCRIPT,
+    })
+}
+
+#[tauri::command]
+pub fn web_sniffer_parse_result(raw: String) -> serde_json::Value {
+    services::web_sniffer::parse_sniff_result(&raw)
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

@@ -43,6 +43,9 @@ import {
 import { swipeSeekTarget, isHorizontalSeekGesture, swipeSeekHint } from '../seek-gesture';
 import { PlayDiagnosisRecorder, type PlayDiagnosisReport } from '../play-diagnosis';
 import { parseVttIndex, findVttCue, PreviewImageCache, type VttIndex } from '../timeline-preview';
+import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../timeline-budget';
+import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
+import { loudnessFilterForMpv } from '../audio-loudness';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -1993,9 +1996,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let vttIndex: VttIndex | null = null;
   let vttImages: Record<string, string> = {};
   const previewCache = new PreviewImageCache();
+  let previewGeneration = 0;
   if (localPath && s.timelinePreview) {
-    void timelinePreviewData(localPath).then((data) => {
-      if (!data) return;
+    const gen = ++previewGeneration;
+    // 对齐上游 timeline_preview_internals.dart::runBoundedProvider：
+    // 超时或代次变化时先取消并丢弃迟到结果，不让过期缩略图覆盖当前会话。
+    void runBoundedProvider(
+      gen,
+      () => previewGeneration,
+      TIMELINE_BUDGET.loadTimeoutMs,
+      () => timelinePreviewData(localPath),
+    ).then((data) => {
+      if (!data || gen !== previewGeneration) return;
       vttIndex = parseVttIndex(data.vtt);
       vttImages = data.images;
     }).catch(() => {});
@@ -2037,8 +2049,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const img = cue ? (previewCache.get(cue.identity) ?? vttImages[cue.imagePath]) : null;
       if (img) {
         if (cue) previewCache.put(cue.identity, img);
-        const cropStyle = cue?.width && cue?.height
-          ? `width:${cue.width}px;height:${cue.height}px;transform:translate(${-(cue.x ?? 0)}px,${-(cue.y ?? 0)}px)`
+        // 对齐上游 decodeAndEncodeTimelineImage：裁剪矩形与输出尺寸必须落在预算内。
+        const cropBox = cue?.width && cue?.height
+          ? validateTimelineCrop(
+              1,
+              TIMELINE_BUDGET.maxImageDimension,
+              TIMELINE_BUDGET.maxImageDimension,
+              TIMELINE_BUDGET.maxDecodeWidth,
+              TIMELINE_BUDGET.maxDecodeHeight,
+              { x: cue.x ?? 0, y: cue.y ?? 0, width: cue.width, height: cue.height },
+            )
+          : null;
+        const cropStyle = cropBox
+          ? `width:${cropBox.outW}px;height:${cropBox.outH}px;transform:translate(${-(cue!.x ?? 0)}px,${-(cue!.y ?? 0)}px)`
           : '';
         preview.innerHTML = `<div class="player-progress__thumb-box"><img class="player-progress__thumb-img" src="${img}" style="${cropStyle}" alt="" /></div><span>${esc(label)}</span>`;
       } else {
@@ -2625,6 +2648,22 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }
       return;
     }
+    // 遥控器/媒体键意图（对齐上游 ui/immersive/tv_keys.dart）：
+    // 物理键先归一到意图，空格在 TV 语义下不视作确定键，避免与播放/暂停混淆。
+    const tvIntent = tvIntentOf(e.code, true);
+    if (isMediaKey(e.code) || isVolumeKey(e.code)) {
+      e.preventDefault();
+      switch (tvIntent) {
+        case 'playPause': void togglePlay(); break;
+        case 'stop': onBack(); break;
+        case 'next': ctx.onPlayNext?.(currentEpisode + 1); break;
+        case 'previous': ctx.onPlayNext?.(Math.max(0, currentEpisode - 1)); break;
+        case 'volumeUp': setVolume(volume + 5); break;
+        case 'volumeDown': setVolume(volume - 5); break;
+        case 'mute': toggleMute(); break;
+      }
+      return;
+    }
     if (e.code === 'F1') { e.preventDefault(); showKeyHelp(); }
   };
   window.addEventListener('keydown', onKeyDown);
@@ -2817,9 +2856,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     setVolume(initialVolume, false); // 同步音量条填充与图标，不弹 HUD，并恢复上次音量
     await mpv.setVolume(initialVolume).catch(() => {});
 
-    // 音量标准化（对齐上游 audio_loudness_capability）：libmpv 支持 FFmpeg
-    // loudnorm 滤镜，开启时挂上、关闭时移除。滤镜失败不影响播放，静默忽略。
-    void mpv.setProperty('af', s.loudnessNormalize ? 'loudnorm=I=-23:TP=-2:LRA=11' : '').catch(() => {});
+    // 音量标准化（对齐上游 audio_loudness_processor.dart）：目标 -16 LUFS /
+    // -1.5 dBTP / LRA 11，loudnorm 自带真峰值限幅，不叠加 alimiter。
+    // 滤镜失败不影响播放，静默忽略（不伪装成功）。
+    void mpv.setProperty('af', loudnessFilterForMpv(!!s.loudnessNormalize)).catch(() => {});
 
     // 内嵌字幕优先（对齐上游 embedded_subtitle.select）：加载后若存在内嵌
     // 字幕轨（非外挂）则选中第一条；关闭时交由 mpv 默认策略（外挂优先）。

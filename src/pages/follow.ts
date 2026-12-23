@@ -20,6 +20,7 @@ import {
   decideContinueTarget, buildViewingCalendar, viewingYears, summarizeViewingYear,
   type RuleEpisode, type ContinueTarget, type ContinueSummary,
 } from '../follow-rules';
+import { followEpisodeOrder, followEpisodeRowState } from '../follow-panels';
 
 /** 追剧状态（对齐上游 FollowStatus）。 */
 export type FollowStatus = 'wantToWatch' | 'watching' | 'completed';
@@ -213,8 +214,14 @@ function renderWorks(state: AppState | null, checking: boolean): string {
             <div class="follow-card__title">${esc(w.title)}</div>
             <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}${note ? ` · ${esc(note)}` : ''}</div>
             <div class="follow-card__continue">${icons.play} ${esc(t.message)}</div>
-            <div class="follow-card__eps">${w.episodes.slice(0, 12).map((e) => `
-              <button class="ep-chip ${e.watched ? 'is-watched' : ''}" data-toggle-watched="${esc(w.id)}|${esc(e.id)}" title="${esc(e.label)}">${esc(e.label)}</button>`).join('')}</div>
+            <div class="follow-card__eps">${followEpisodeOrder(w.episodes.map((e) => ({
+              id: e.id, label: e.label, watched: e.watched,
+              order: /S?\d*E(\d+)/i.exec(e.label) ? Number(/S?\d*E(\d+)/i.exec(e.label)![1]) : null,
+              scheduleTrust: 'none', playable: true,
+            }))).slice(0, 12).map((e) => {
+              const row = followEpisodeRowState(e, false);
+              return `<button class="ep-chip ${e.watched ? 'is-watched' : ''} ${row.tone === 'new' ? 'is-new' : ''}" data-toggle-watched="${esc(w.id)}|${esc(e.id)}" title="${esc(e.label)} · ${row.label}">${esc(e.label)}</button>`;
+            }).join('')}</div>
             <div class="follow-card__actions">
               <button class="follow-btn" data-set-status="${esc(w.id)}" title="切换追剧状态">${icons.tune} ${stLabel}</button>
               <button class="follow-btn" data-toggle-ended="${esc(w.id)}" title="标记作品已完结/未完结">${w.ended ? '✓已完结' : '完结?'}</button>

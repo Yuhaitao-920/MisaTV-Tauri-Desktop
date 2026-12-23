@@ -8,9 +8,10 @@ import type { AppSettings, SiteConfig, LiveChannel, SourceHealth } from '../api'
 import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel, externalPlayerDisplayName } from '../api';
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
+import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v2.98';
+export const APP_VERSION = 'v2.99';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -422,7 +423,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('prefetchNext', '连播预取下一集', s.prefetchNext ?? true, '播放当前集时预热下一集连接首字节，切集首帧更快；关闭可省流量')}
         ${toggleRow('preloadNext', '预加载下一集首片', s.preloadNext ?? false, '需开启自动连播和边播缓存；播到 70% 后仅预热本机 /chunk 下一集首片 1024B（对齐上游 NextEpisodePreload.due）')}
         ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
-        ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, '不同片源响度一致，避免忽大忽小（需 mpv 支持 loudnorm）')}
+        ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_processor，需 mpv 支持 loudnorm）`)}
         ${toggleRow('timelinePreview', '时间轴预览', s.timelinePreview ?? false, '拖动进度条时显示时间轴缩略图/章节标记（对齐上游 timeline_preview）')}
         ${toggleRow('embeddedSubtitle', '内嵌字幕优先', s.embeddedSubtitle ?? false, '有内嵌字幕时优先选用，再考虑外挂字幕')}
         ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
@@ -460,6 +461,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('feature:doh-diag', 'DNS 污染诊断', '检测 api.themoviedb.org 的实际解析与 DoH 结果')}
         ${actionRow('feature:cred-vault', '本地凭据保护', '媒体服务器密钥 / 代理密码落盘加密（Windows DPAPI）')}
         ${actionRow('spider-debug', '蜘蛛调试', '对接口跑一次原始请求，查看耗时与返回内容')}
+        ${actionRow('web-sniffer', '网页源嗅探', '解析页面扫描结果，识别无后缀 HLS 并按清单优先排序候选')}
         ${actionRow('association-ledger', '跨源关联账本', '按成员与订阅隔离；人工决定优先、20 步撤销（对齐上游 association_store.dart）')}
         ${actionRow('migrate-legacy', '旧数据目录迁移', '从旧版 Kniephos 目录搬迁订阅 / 登录态 / WebView2 会话')}
       `, false)}

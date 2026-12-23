@@ -3009,3 +3009,92 @@ export async function tvAssistIntentDispatch(
 ): Promise<{ dispatched: boolean; reason: string; intent: string; pageKeyHint: string | null }> {
   return invoke('tv_assist_intent_dispatch', { intent });
 }
+
+/** v2.99：同片同集识别与续播建议（对齐上游 episode_matcher.dart）。 */
+export async function episodeMatchEvaluate(query: unknown): Promise<{
+  decision: string; isAuto: boolean; reasons: string[]; matches: unknown[];
+  candidates: unknown[]; allowCarryProgress: boolean;
+  suggestedStartMs: number; restartRecommended: boolean; proposal: unknown; incognito: boolean;
+}> {
+  return invoke('episode_match_evaluate', { queryJson: JSON.stringify(query) });
+}
+
+/** v2.99：历史增量应用与墓碑/LWW 合并（对齐上游 history_progress_applier.dart）。 */
+export async function historyProgressApply(input: unknown): Promise<{ items: unknown[]; changed: boolean; reason: string }> {
+  return invoke('history_progress_apply', { inputJson: JSON.stringify(input) });
+}
+export async function historyProgressUpdateInStore(input: unknown): Promise<{ items: unknown[]; changed: boolean; reason: string }> {
+  return invoke('history_progress_update_in_store', { inputJson: JSON.stringify(input) });
+}
+export async function historySnapshotMerge(input: unknown): Promise<{ items: unknown[] }> {
+  return invoke('history_snapshot_merge', { inputJson: JSON.stringify(input) });
+}
+export async function historyPersonalSnapshotMerge(input: unknown): Promise<{ value: unknown; merged: boolean }> {
+  return invoke('history_personal_snapshot_merge', { inputJson: JSON.stringify(input) });
+}
+
+/** v2.99：追剧可信剧集目录与起播计划（对齐上游 follow_catalog.dart）。 */
+export interface FollowEpisodeIdentity {
+  token: string; season: number | null; episode: number | null;
+  dateOrdinal: string | null; isSpecial: boolean; trusted: boolean;
+  untrustedIndex: number | null; isRegular: boolean; order: number | null;
+}
+export async function followCatalogParseToken(token: string): Promise<FollowEpisodeIdentity> {
+  return invoke('follow_catalog_parse_token', { token });
+}
+export async function followCatalogBuild(input: unknown): Promise<{
+  workId: string; episodes: unknown[]; total: number; watchedCount: number;
+}> {
+  return invoke('follow_catalog_build', { inputJson: JSON.stringify(input) });
+}
+export async function followCatalogPlanLaunch(input: unknown): Promise<{
+  kind: string; reason: string; episode: unknown;
+}> {
+  return invoke('follow_catalog_plan_launch', { inputJson: JSON.stringify(input) });
+}
+export async function followCatalogAutoMark(input: unknown): Promise<{ mark: boolean; reason: string }> {
+  return invoke('follow_catalog_auto_mark', { inputJson: JSON.stringify(input) });
+}
+
+/** v2.99：加固壳 payload 候选选择、首页分类兜底与 shim 安全发布。 */
+export async function jarPayloadSelect(input: unknown): Promise<{ candidates: unknown[]; wantedKnown: boolean }> {
+  return invoke('jar_payload_select', { inputJson: JSON.stringify(input) });
+}
+export async function jarPayloadFirstCategory(input: unknown): Promise<unknown> {
+  return invoke('jar_payload_first_category', { inputJson: JSON.stringify(input) });
+}
+export async function jarPayloadClassCount(bytes: number[]): Promise<number> {
+  return invoke('jar_payload_class_count', { bytes });
+}
+
+/** v2.99：五类源适配器能力矩阵（对齐上游 source_adapters.dart）。 */
+export async function sourceAdapterResolve(site: unknown): Promise<{
+  family: string; isSpider: boolean; displayName: string;
+  supports: Record<string, boolean>; liveError: string | null;
+}> {
+  return invoke('source_adapter_resolve', { site });
+}
+export async function sourceAdapterMatrix(sites: unknown[]): Promise<{
+  sites: unknown[]; counts: Record<string, number>; total: number;
+}> {
+  return invoke('source_adapter_matrix', { sites });
+}
+export async function sourceAdapterSupportsMethod(site: unknown, method: string): Promise<{
+  ok: boolean; reason: string; method: string;
+}> {
+  return invoke('source_adapter_supports_method', { site, method });
+}
+
+/** v2.99：网页嗅探注入脚本与候选解析（对齐上游 web_sniffer_scripts.dart）。 */
+export async function webSnifferScripts(): Promise<{ hook: string; scan: string }> {
+  return invoke('web_sniffer_scripts');
+}
+export async function webSnifferParseResult(raw: string): Promise<{
+  ok: boolean;
+  media: Array<{ url: string; mime: string; loaded: boolean; page: string; rank: number }>;
+  frames: unknown[];
+  failed: boolean;
+  candidates: Array<{ url: string; mime: string; loaded: boolean }>;
+}> {
+  return invoke('web_sniffer_parse_result', { raw });
+}
