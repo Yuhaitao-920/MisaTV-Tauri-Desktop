@@ -278,8 +278,8 @@ pub fn start(data_dir: std::path::PathBuf) {
                                 }
                                 Err(e) => {
                                     log::warn!("[relay] /play 上游提前中断且补取校验失败: {e}");
-                                    let _ = request.respond(
                                     for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
+                                    let _ = request.respond(
                                         Response::from_string("upstream truncated")
                                             .with_status_code(StatusCode(502)),
                                     );
@@ -289,8 +289,8 @@ pub fn start(data_dir: std::path::PathBuf) {
                         }
                         Err(_) => {
                             log::warn!("[relay] /play 上游提前中断且补取失败");
-                            let _ = request.respond(
                             for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
+                            let _ = request.respond(
                                 Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
                             );
                             continue;
@@ -298,8 +298,8 @@ pub fn start(data_dir: std::path::PathBuf) {
                     }
                 } else if declared_len.is_some() && body.len() < declared_len.unwrap_or(0) as usize {
                     log::warn!("[relay] /play 上游提前中断 received={} expected={:?}", body.len(), declared_len);
-                    let _ = request.respond(
                     for q in &watch_keys { super::play_response_watch::record_status(q, 502); }
+                    let _ = request.respond(
                         Response::from_string("upstream truncated").with_status_code(StatusCode(502)),
                     );
                     continue;
