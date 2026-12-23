@@ -1297,6 +1297,17 @@ v2 真机日志证实加固壳站点已打通：内置 JRE 17 → dex2jar 转换
 - 便携 ZIP `MisaTV-Tauri-v2.80-portable.zip` 12,807,493 B，SHA256 `898af3ee85f2ceae6c6e6301c4f2151df1a6ee11fba76b062f33d29d390a668c`
 - 三包头校验（MSI `d0cf11e0` / ZIP `504b0304` + `testzip()`）均通过；交付目录 `C:\Users\Administrator\WorkBuddy\2026-12-09-08-14-41\deliver_v280\`。**待真机验证**：关于页显示 v2.80 且不再提示假更新；顶部整条可拖拽；百度网盘登录弹窗扫码后自动保存会话；订阅配置入口图标与合并导出禁用态。**推送方式**：常规 push 被代理挡住，走 GitHub Data API 影子提交，远端 tree `8ab2d1ad96` 与本地一致。
 
+### 交付校验（v3.07，2026-12-23，第六十二轮：一次补齐上游 7 项剩余真缺口）
+- **同步与审计**：远端 main `d55f251`（tree `98e79bbe13ace`）与本地一致（`HEAD...origin/main = 0 0`）；已读「接续开发须知」。上游完整源码快照 `_upstream_head/MisaTV-main/lib` 的 591 个 `lib/**.dart` 与最新 4 个提交二次全量审计后锁定 7 项真缺口一次补齐。
+- **补齐内容**：①`src/app-error.ts` 11 类统一错误分类与「结论+下一步」，接入蜘蛛调试与本地媒体库错误提示；②`src/prefetch-settings.ts` + `services/prefetch_settings.rs` + `AppSettings.downloadSettings`，默认关闭、仅 Wi-Fi、空间/流量预算门禁与旧 `prefetchNext` 迁移，设置页结构化弹窗与 `prefetch_url` / 播放器预算门禁；③`src/cover-resolver.ts` 豆瓣 418 中继、严格片名年份匹配、并发去重/负缓存/LRU 600，首页破图自动兜底，`fetch_text` 支持自定义 UA/Referer；④`src/timeline-source.ts` 复合 provider 链、单位身份去重、限时与 dispose 取消，播放器进度预览按链选帧；⑤`services/local_import.rs` + `local_import_rewrite` 命令，包内相对路径与 clan/assets/pkg 虚拟路径改写为 `file://`，导入订阅弹窗支持离线包目录；⑥`services/download_file_ops.rs` 链接/联接检查、不跟随链接删除、原子写与 Windows `GetDiskFreeSpaceExW` 查可用空间，接入预取预算；⑦`src/playback-progress.ts` 精确身份续播查询与完播/近尾/时长不匹配从 0 起播，接入历史续播。Rust 后端 269→270 个命令全注册；四处版本统一 v3.07。
+- **本地校验**：独立 Rust crate 纯规则 8/8、TS/v3.07 6/6、`tsc --noEmit && vite build` 96 模块无错。
+- **CI 与影子提交**：功能影子提交 `538188e6ee73`（tree `8b4b68f231e1`），修复 `reqwest::ClientBuilder` 自定义头与 `GetDiskFreeSpaceExW` PCWSTR 类型后影子提交 `4b400d4e6297`（tree `5b9da7fb4a62`）；Desktop CI `51346336022 success`。
+- **Release**：v3.07（id `494698600`）：https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/v3.07
+- 全内置 MSI `MisaTV-Tauri-v3.07-full.msi` 183,980,191 B，SHA256 `3571f169af2a87cca118681c5393157786b10881dfc7fa86afea1a5b10afd8a6`
+- 瘦包 MSI `MisaTV-Tauri-v3.07-thin.msi` 9,592,832 B，SHA256 `bb7a1590a1b48ae4ccb24258d67e688e7b77942a58deff7f9d4af7108c66827f`
+- 便携 ZIP `MisaTV-Tauri-v3.07-portable.zip` 15,858,090 B，SHA256 `5f84f7afba86a0fdb1da757cf38a39becdf9253936df20215ea28cc2738cf5e7`
+- 三包经 22 段 Range 并行下载，artifact ZIP `testzip()`、包头（MSI `d0cf11e0` / ZIP `504b0304`）、SHA256 与 Release 资产 digest 全部一致；交付目录 `C:\Users\1\Desktop\MisaTV-v3.07\`。**待真机验证**：连播预取预算开关与磁盘空间门禁、豆瓣封面破图兜底、时间轴预览按链选帧、离线包相对路径导入、历史续播精确身份与完播从 0 起播。
+
 ### 交付校验（v3.06，2026-12-23，第六十一轮：一次补齐上游 5 项成套真缺口）
 - **同步与审计**：远端 main `ac7173e`（tree `bad9c413286e`）与本地一致（`HEAD...origin/main = 0 0`）；已读「接续开发须知」。上游完整源码快照 `_upstream_head/MisaTV-main/lib` 的 591 个 `lib/**.dart` 二次全量审计并对照桌面端零命中清单，锁定 5 项真缺口一次补齐。
 - **补齐内容**：①`services/spider_failure.rs` + `spider_failure_classify` 命令，7 类蜘蛛失败归因与中文结论/下一步动作、403 签名服务特判；②`src/danmaku-endpoints.ts`，29 个内置弹幕接口 + 自定义清单、候选番剧排序与来源多样性展开，接入设置页与播放器；③`services/subtitle_pick_entry.rs` + `subtitle_pick_entries` 命令，字幕 ZIP 包噪声剔除、扩展名/语言/SDH/集号打分并接入 `subtitle.rs`；④`services/download_scope.rs` + 2 命令，下载删除归属/越界/链接/共享/占用守卫与作用域清理预览，接入 `download.rs::remove` 与下载管理页；⑤`services/media_server_sync.rs` + 5 命令 + `media_server.rs::push_progress`，四元组绑定隔离、能力门控、幂等事件与受控进度写回，经 `PlayerContext.onProgress` 接线。Rust 后端 261→269 个命令全注册；四处版本统一 v3.06。
