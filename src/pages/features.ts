@@ -10,6 +10,7 @@ import {
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
   createPartyInvite, parsePartyInvite,
   syncplayEndpointParse, baiduShareRulesHandle, baiduNativeHandle, DriveSharePushParse, PushHeadersParse,
+  contentFilterRulesHandle,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
   type SyncplayState, type SyncplayEvent,
@@ -20,6 +21,16 @@ import {
   hashFilterPassword, verifyFilterPassword,
 } from '../content-filter';
 import { sidecarMatches, sortSidecars } from '../subtitle-sidecar';
+
+/** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
+async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
+  try {
+    const r = await contentFilterRulesHandle({ action: 'verifyPassword', password, stored });
+    return r.valid === true;
+  } catch {
+    return verifyFilterPassword(password, stored);
+  }
+}
 
 export interface FeatureHandlers {
   onSettings?: (key: keyof AppSettings, value: boolean) => void;
@@ -1133,7 +1144,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
     if (!hash) return true;
     const pwd = window.prompt('关闭内容过滤需要输入密码：');
     if (pwd == null) return false;
-    if (!(await verifyFilterPassword(pwd, hash))) { showToast('密码错误，过滤保持开启'); return false; }
+    if (!(await verifyFilterPasswordStable(pwd, hash))) { showToast('密码错误，过滤保持开启'); return false; }
     return true;
   });
   syncSwitch('incognito', '#feat-incognito-state');
@@ -1218,7 +1229,7 @@ async function filterWordsDialog(handlers: FeatureHandlers = {}) {
     if (!pwd) { showToast('请先输入密码'); return; }
     if (currentHash) {
       // 已设密码：验证当前密码后才能清除。
-      if (!(await verifyFilterPassword(pwd, currentHash))) {
+      if (!(await verifyFilterPasswordStable(pwd, currentHash))) {
         showToast('密码错误，无法清除');
         return;
       }

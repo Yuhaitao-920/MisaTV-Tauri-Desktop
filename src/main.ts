@@ -209,7 +209,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, playDiagnosisRulesHandle, type ConfigProfile } from './api';
 import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { showRepoPicker } from './repo-picker';
@@ -3170,6 +3170,27 @@ async function runDiagnosis(host: HTMLElement) {
     lines.push('');
     lines.push(`网盘游客态：${gp.provider} · ${gp.warmTag} · noCookie=${gp.noCookie} · 契约${gp.ok ? '正常' : '异常'}`);
   } catch { /* 忽略 */ }
+  // 最近线路故障分类统计（对齐上游 play_diagnosis_panel.dart::RecentLineStatsBody）。
+  try {
+    const logs = await readLogs();
+    const reasons = (logs ?? '').split('\n')
+      .filter((l) => /error|失败|timeout|超时|403|401|404|bind/i.test(l))
+      .slice(-40);
+    if (reasons.length) {
+      const counts = new Map<string, number>();
+      for (const reason of reasons) {
+        const r = await playDiagnosisRulesHandle({ action: 'classifyReason', reason });
+        const kind = String(r.kind ?? 'other');
+        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      }
+      const summary = [...counts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([k, n]) => `${k}×${n}`)
+        .join(' · ');
+      lines.push('');
+      lines.push(`最近线路故障分类（${reasons.length} 条）：${summary}`);
+    }
+  } catch { /* 诊断面板在无 Rust 分类环境下不展示统计 */ }
   result.innerHTML = lines.map((l) => l.startsWith('●')
     ? `<span class="diag-ok">${escapeHtml(l)}</span>`
     : l.startsWith('○') ? `<span class="diag-bad">${escapeHtml(l)}</span>` : escapeHtml(l)).join('<br>');

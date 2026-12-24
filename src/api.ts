@@ -4043,3 +4043,48 @@ export async function tvAssistDanmakuHandle(args: Record<string, unknown>): Prom
 export async function tvFileStoreHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('tv_file_store_handle', { inputJson: JSON.stringify(args) });
 }
+export async function contentFilterRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('content_filter_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function downloadTaskModelHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_task_model_handle', { inputJson: JSON.stringify(args) });
+}
+export async function familyBackupPickerRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('family_backup_picker_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function immersiveGroupRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('immersive_group_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function nameInputRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('name_input_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function playDiagnosisRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_diagnosis_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function playerWindowRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_window_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function posterImageRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('poster_image_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function spiderDialogRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('spider_dialog_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function torrentPlayRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('torrent_play_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function updateDialogRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('update_dialog_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function videoDownloadIoRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('video_download_io_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function watchPartyRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('watch_party_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function windowServiceRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('window_service_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function xunleiVerifyRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('xunlei_verify_rules_handle', { inputJson: JSON.stringify(args) });
+}

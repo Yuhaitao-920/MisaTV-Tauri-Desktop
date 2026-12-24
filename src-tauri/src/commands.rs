@@ -6035,6 +6035,111 @@ pub fn tv_file_store_handle(input_json: String) -> Result<serde_json::Value, Str
     Ok(services::tv_file_store::handle(&q))
 }
 
+#[tauri::command]
+pub fn content_filter_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid content_filter_rules input: {e}"))?;
+    Ok(services::content_filter_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn download_task_model_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_task_model input: {e}"))?;
+    Ok(services::download_task_model::handle(&q))
+}
+
+#[tauri::command]
+pub fn family_backup_picker_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid family_backup_picker_rules input: {e}"))?;
+    Ok(services::family_backup_picker_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn immersive_group_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid immersive_group_rules input: {e}"))?;
+    Ok(services::immersive_group_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn name_input_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid name_input_rules input: {e}"))?;
+    Ok(services::name_input_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn play_diagnosis_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_diagnosis_rules input: {e}"))?;
+    Ok(services::play_diagnosis_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_window_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_window_rules input: {e}"))?;
+    Ok(services::player_window_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn poster_image_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid poster_image_rules input: {e}"))?;
+    Ok(services::poster_image_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn spider_dialog_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid spider_dialog_rules input: {e}"))?;
+    Ok(services::spider_dialog_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn torrent_play_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid torrent_play_rules input: {e}"))?;
+    Ok(services::torrent_play_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn update_dialog_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid update_dialog_rules input: {e}"))?;
+    Ok(services::update_dialog_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn video_download_io_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid video_download_io_rules input: {e}"))?;
+    Ok(services::video_download_io_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn watch_party_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid watch_party_rules input: {e}"))?;
+    Ok(services::watch_party_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn window_service_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid window_service_rules input: {e}"))?;
+    Ok(services::window_service_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn xunlei_verify_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid xunlei_verify_rules input: {e}"))?;
+    Ok(services::xunlei_verify_rules::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};
