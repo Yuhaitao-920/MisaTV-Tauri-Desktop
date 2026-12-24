@@ -6984,3 +6984,86 @@ pub fn detail_page_ops_handle(input_json: String) -> Result<serde_json::Value, S
         .map_err(|e| format!("invalid detail_page_ops input: {e}"))?;
     Ok(services::detail_page_ops::handle(&q))
 }
+#[tauri::command]
+pub fn upstream_core_platform_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_core_platform_ops input: {e}"))?;
+    Ok(services::upstream_core_platform_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_model_helpers_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_model_helpers input: {e}"))?;
+    Ok(services::upstream_model_helpers::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_source_runtime_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_source_runtime_ops input: {e}"))?;
+    Ok(services::upstream_source_runtime_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_discover_download_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_discover_download_ops input: {e}"))?;
+    Ok(services::upstream_discover_download_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_follow_reminder_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_follow_reminder_ops input: {e}"))?;
+    Ok(services::upstream_follow_reminder_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_spider_runtime_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_spider_runtime_ops input: {e}"))?;
+    Ok(services::upstream_spider_runtime_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_media_library_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_media_library_ops input: {e}"))?;
+    Ok(services::upstream_media_library_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_player_prefetch_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_player_prefetch_ops input: {e}"))?;
+    Ok(services::upstream_player_prefetch_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_relay_cache_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_relay_cache_ops input: {e}"))?;
+    Ok(services::upstream_relay_cache_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_subtitle_sync_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_subtitle_sync_ops input: {e}"))?;
+    Ok(services::upstream_subtitle_sync_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_tv_assist_viewer_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_tv_assist_viewer_ops input: {e}"))?;
+    Ok(services::upstream_tv_assist_viewer_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn upstream_immersive_ui_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid upstream_immersive_ui_ops input: {e}"))?;
+    Ok(services::upstream_immersive_ui_ops::handle(&q))
+}

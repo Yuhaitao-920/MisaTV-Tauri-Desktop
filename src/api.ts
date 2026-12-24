@@ -4499,3 +4499,50 @@ export async function TvAssistCandidateParsersHandle(args: Record<string, unknow
 export async function DetailPageOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('detail_page_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function UpstreamCorePlatformOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_core_platform_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamModelHelpersHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_model_helpers_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamSourceRuntimeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_source_runtime_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamDiscoverDownloadOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_discover_download_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamFollowReminderOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_follow_reminder_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamSpiderRuntimeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_spider_runtime_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamMediaLibraryOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_media_library_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamPlayerPrefetchOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_player_prefetch_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamRelayCacheOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_relay_cache_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamSubtitleSyncOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_subtitle_sync_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamTvAssistViewerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_tv_assist_viewer_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function UpstreamImmersiveUiOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('upstream_immersive_ui_ops_handle', { inputJson: JSON.stringify(args) });
+}
