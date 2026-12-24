@@ -5825,6 +5825,111 @@ pub fn timeline_preview_painter_handle(input_json: String) -> Result<serde_json:
     Ok(services::timeline_preview_painter::handle(&q))
 }
 
+#[tauri::command]
+pub fn app_http_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_http_rules input: {e}"))?;
+    Ok(services::app_http_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn artwork_probe_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid artwork_probe_rules input: {e}"))?;
+    Ok(services::artwork_probe_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn baidu_native_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid baidu_native input: {e}"))?;
+    Ok(services::baidu_native::handle(&q))
+}
+
+#[tauri::command]
+pub fn cache_scope_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid cache_scope input: {e}"))?;
+    Ok(services::cache_scope::handle(&q))
+}
+
+#[tauri::command]
+pub fn config_parser_rules_ex_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid config_parser_rules_ex input: {e}"))?;
+    Ok(services::config_parser_rules_ex::handle(&q))
+}
+
+#[tauri::command]
+pub fn discover_service_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid discover_service input: {e}"))?;
+    Ok(services::discover_service::handle(&q))
+}
+
+#[tauri::command]
+pub fn download_batch_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_batch_rules input: {e}"))?;
+    Ok(services::download_batch_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_book_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_book input: {e}"))?;
+    Ok(services::follow_book::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_reminder_models_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_reminder_models input: {e}"))?;
+    Ok(services::follow_reminder_models::handle(&q))
+}
+
+#[tauri::command]
+pub fn migration_drill_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid migration_drill input: {e}"))?;
+    Ok(services::migration_drill::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_library_index_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_library_index input: {e}"))?;
+    Ok(services::media_library_index::handle(&q))
+}
+
+#[tauri::command]
+pub fn member_runtime_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid member_runtime input: {e}"))?;
+    Ok(services::member_runtime::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_assistant_prefs_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_assistant_prefs input: {e}"))?;
+    Ok(services::player_assistant_prefs::handle(&q))
+}
+
+#[tauri::command]
+pub fn portable_app_data_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid portable_app_data input: {e}"))?;
+    Ok(services::portable_app_data::handle(&q))
+}
+
+#[tauri::command]
+pub fn viewer_identity_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid viewer_identity input: {e}"))?;
+    Ok(services::viewer_identity::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

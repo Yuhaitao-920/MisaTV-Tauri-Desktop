@@ -6,7 +6,7 @@ import {
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
   timelinePreviewData, playbackInUseAdd, playbackInUseRemove,
   preloadNextEpisode, assistantWatchApply, assistantWatchMark, assistantWatchStatus,
-  subtitleOffsetEphemeral,
+  subtitleOffsetEphemeral, playerAssistantPrefsHandle,
   type EpisodeWatchStateStore,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
@@ -1558,6 +1558,12 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const audio = tracks.filter((t) => t.kind === 'audio');
     const sub = tracks.filter((t) => t.kind === 'sub');
     const sidecars = sortSidecars(ctx.sidecars ?? []);
+    // 对齐上游 VideoBookmarkStore：按进度升序、同进度按创建时间升序展示。
+    const sortedBookmarks = (ctx.bookmarks ?? []).length
+      ? await playerAssistantPrefsHandle({ action: 'sortBookmarks', items: (ctx.bookmarks ?? []).map((b) => ({ ...b, workKey: ctx.workKey ?? ctx.vodId ?? ctx.title, createdAtMs: 0 })) })
+        .then((r) => (r.items ?? []) as typeof ctx.bookmarks)
+        .catch(() => [...(ctx.bookmarks ?? [])].sort((a, b) => a.positionMs - b.positionMs))
+      : [];
     const aspectRow = PLAYER_FIT_OPTIONS
       .map((o) => `<button class="setting-chip${o.id === aspect ? ' is-active' : ''}" data-aspect="${o.id}">${o.label}</button>`)
       .join('');
@@ -1584,8 +1590,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <button class="setting-chip" data-subshift="5">+5s</button>
       </div>
       ${watchStateKey ? `<div class="setting-item" data-watch-mark><span class="setting-item__label">单集观看状态<small>对齐上游 episode_watch_state · 按成员/版本隔离，抵抗旧窗口重放</small></span><span class="setting-item__value">${watchStateLabelOf(watchStatus)} · 标记未看 ›</span></div>` : ''}
-      ${(ctx.bookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${ctx.bookmarks!.length} 个</small></div>
-      ${ctx.bookmarks!.map((b) => `<div class="setting-item" data-jump-bm="${b.positionMs}"><span class="setting-item__label">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}</span><span class="setting-item__value">${b.label ? esc(b.label) : '跳转 ›'}</span></div>`).join('')}` : ''}
+      ${(sortedBookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${sortedBookmarks!.length} 个</small></div>
+      ${sortedBookmarks!.map((b) => `<div class="setting-item" data-jump-bm="${b.positionMs}"><span class="setting-item__label">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}</span><span class="setting-item__value">${b.label ? esc(b.label) : '跳转 ›'}</span></div>`).join('')}` : ''}
       <div class="panel__title">播放方向</div>
       <div class="setting-chips">
         <button class="setting-chip" data-orient="landscape">横屏</button>

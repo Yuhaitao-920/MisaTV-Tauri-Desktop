@@ -3951,3 +3951,50 @@ export async function folderBrowseHandle(args: Record<string, unknown>): Promise
 export async function appThemeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('app_theme_handle', { inputJson: JSON.stringify(args) });
 }
+
+// ---- v3.17：对齐上游成员身份 / 追剧账本 / 提醒 / 迁移 / 便携数据等 15 项封装 ----
+export async function appHttpRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_http_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function artworkProbeRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('artwork_probe_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function baiduNativeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('baidu_native_handle', { inputJson: JSON.stringify(args) });
+}
+export async function cacheScopeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('cache_scope_handle', { inputJson: JSON.stringify(args) });
+}
+export async function configParserRulesExHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('config_parser_rules_ex_handle', { inputJson: JSON.stringify(args) });
+}
+export async function discoverServiceHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('discover_service_handle', { inputJson: JSON.stringify(args) });
+}
+export async function downloadBatchRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_batch_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followBookHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_book_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followReminderModelsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_reminder_models_handle', { inputJson: JSON.stringify(args) });
+}
+export async function migrationDrillHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('migration_drill_handle', { inputJson: JSON.stringify(args) });
+}
+export async function mediaLibraryIndexHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_library_index_handle', { inputJson: JSON.stringify(args) });
+}
+export async function memberRuntimeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('member_runtime_handle', { inputJson: JSON.stringify(args) });
+}
+export async function playerAssistantPrefsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_assistant_prefs_handle', { inputJson: JSON.stringify(args) });
+}
+export async function portableAppDataHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('portable_app_data_handle', { inputJson: JSON.stringify(args) });
+}
+export async function viewerIdentityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('viewer_identity_handle', { inputJson: JSON.stringify(args) });
+}

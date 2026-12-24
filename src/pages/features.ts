@@ -9,7 +9,7 @@ import {
   syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
   createPartyInvite, parsePartyInvite,
-  syncplayEndpointParse, baiduShareRulesHandle, DriveSharePushParse, PushHeadersParse,
+  syncplayEndpointParse, baiduShareRulesHandle, baiduNativeHandle, DriveSharePushParse, PushHeadersParse,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
   type SyncplayState, type SyncplayEvent,
@@ -537,7 +537,18 @@ export async function netdiskShareDialog(handlers: FeatureHandlers, prefillUrl =
       if (provider === 'baidu' && errno) {
         const hint = await baiduShareRulesHandle({ action: 'errno', errno: Number(errno[1]) }).catch(() => null);
         const why = typeof hint?.message === 'string' ? hint.message : '';
-        result.textContent = `解析失败（errno ${errno[1]}）：${why || text}`;
+        // 对齐上游 baidu_native.dart：errno -7 时先怀疑 shareId/uk 段序，列出候选段序供核对。
+        const ids = url.match(/\d{6,}/g) ?? [];
+        const orderHint = Number(errno[1]) === -7 && ids.length >= 2
+          ? await baiduNativeHandle({ action: 'shareIdOrders', shareId: ids[0], uk: ids[1] }).catch(() => null)
+          : null;
+        const orders = Array.isArray(orderHint?.orders) ? orderHint!.orders as Array<{ shareId: string; uk: string }> : [];
+        const extra = Number(errno[1]) === -7
+          ? orders.length > 1
+            ? `（可尝试对调 shareId/uk：${orders[1].shareId} / ${orders[1].uk}）`
+            : '（请核对 shareId/uk 两段顺序，必要时对调）'
+          : '';
+        result.textContent = `解析失败（errno ${errno[1]}）：${why || text}${extra}`;
       } else {
         result.textContent = `解析失败：${text}`;
       }
