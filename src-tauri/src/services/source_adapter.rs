@@ -167,6 +167,28 @@ pub fn source_adapter_matrix(sites: &Value) -> Value {
     json!({ "sites": rows, "counts": counts, "total": total })
 }
 
+/// 上游 `SourceService.decodeThunder`：`thunder://` base64 解码并剥 `AA…ZZ` 包装。
+pub fn decode_thunder(raw: &str) -> String {
+    let s = raw.trim();
+    let Some(b64) = s.strip_prefix("thunder://").or_else(|| s.strip_prefix("THUNDER://")) else {
+        return String::new();
+    };
+    let b64 = b64.trim();
+    if b64.is_empty() {
+        return String::new();
+    }
+    use base64::Engine;
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) else {
+        return String::new();
+    };
+    let decoded = String::from_utf8_lossy(&bytes);
+    decoded
+        .strip_prefix("AA")
+        .and_then(|x| x.strip_suffix("ZZ"))
+        .map(|x| x.trim().to_string())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +238,13 @@ mod tests {
         assert_eq!(r["counts"]["js"], 2);
         assert_eq!(r["counts"]["cms"], 1);
         assert_eq!(r["counts"]["kazumi"], 1);
+    }
+
+    #[test]
+    fn decode_thunder_strips_aa_zz() {
+        let url = "magnet:?xt=urn:btih:ABC";
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, format!("AA{url}ZZ"));
+        assert_eq!(decode_thunder(&format!("thunder://{encoded}")), url);
+        assert_eq!(decode_thunder("https://a.b/1.mp4"), "");
     }
 }

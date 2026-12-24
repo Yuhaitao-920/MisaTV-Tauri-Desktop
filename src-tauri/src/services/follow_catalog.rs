@@ -310,6 +310,55 @@ pub fn parse_trusted_follow_ended(remarks: &str) -> Option<bool> {
     None
 }
 
+/// 上游 `followEpisodeTokenFromStateKey(workId, stateKey)`：
+/// 从观看状态键 `workId|token|v<version>` 反解可信剧集 token。
+pub fn follow_episode_token_from_state_key(work_id: &str, state_key: &str) -> Option<String> {
+    let prefix = format!("{work_id}|");
+    let rest = state_key.strip_prefix(&prefix)?;
+    let token = match rest.rfind("|v") {
+        Some(pos) => &rest[..pos],
+        None => rest,
+    };
+    let token = token.trim();
+    if token.is_empty() { None } else { Some(token.to_string()) }
+}
+
+/// 上游 `decideFollowAutoMarkOnFinished`：播完后自动标记已看的守卫链。
+///
+/// 顺序：偏好开关 → 播放完成 → 可信单集 → 未标记 → 档案未切换 → 归一化身份非空。
+pub fn decide_follow_auto_mark_on_finished(input: &Value) -> Value {
+    let auto_enabled = input
+        .get("autoMarkWatched")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !auto_enabled {
+        return json!({ "mark": false, "reason": "autoMarkDisabled" });
+    }
+    if !input.get("playbackCompleted").and_then(Value::as_bool).unwrap_or(false) {
+        return json!({ "mark": false, "reason": "notCompleted" });
+    }
+    if !input.get("trustedEpisode").and_then(Value::as_bool).unwrap_or(false) {
+        return json!({ "mark": false, "reason": "untrustedEpisode" });
+    }
+    if input.get("alreadyWatched").and_then(Value::as_bool).unwrap_or(false) {
+        return json!({ "mark": false, "reason": "alreadyWatched" });
+    }
+    let scope = input.get("scope").and_then(Value::as_str);
+    let active_scope = input.get("activeScope").and_then(Value::as_str);
+    if let (Some(a), Some(b)) = (scope, active_scope) {
+        if a != b {
+            return json!({ "mark": false, "reason": "scopeChanged" });
+        }
+    }
+    let work_id = s(input, "workId");
+    let episode_token = s(input, "episodeToken");
+    let token = normalize_follow_episode_id(&work_id, &episode_token);
+    if token.is_empty() {
+        return json!({ "mark": false, "reason": "emptyEpisode" });
+    }
+    json!({ "mark": true, "reason": "autoMarkEnabled", "token": token })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,5 +451,23 @@ mod tests {
             popped += 1;
         }
         assert_eq!(popped, 20);
+    }
+
+    #[test]
+    fn state_key_token_and_auto_mark_guard_chain() {
+        assert_eq!(
+            follow_episode_token_from_state_key("src|vod", "src|vod|S1E17|vunknown"),
+            Some("S1E17".into())
+        );
+        assert_eq!(follow_episode_token_from_state_key("src|vod", "other|S1E17"), None);
+        let base = json!({
+            "autoMarkWatched": true, "playbackCompleted": true, "trustedEpisode": true,
+            "alreadyWatched": false, "workId": "src|vod", "episodeToken": "S1E17"
+        });
+        assert_eq!(decide_follow_auto_mark_on_finished(&base)["mark"], true);
+        let mut changed = base;
+        changed["scope"] = json!("kid");
+        changed["activeScope"] = json!("adult");
+        assert_eq!(decide_follow_auto_mark_on_finished(&changed)["reason"], "scopeChanged");
     }
 }

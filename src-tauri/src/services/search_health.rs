@@ -197,6 +197,46 @@ pub fn rank_items(items: &[Value], query: &str, sites: &[Value]) -> Vec<Value> {
     scored.into_iter().map(|(_, _, v)| v.clone()).collect()
 }
 
+/// 对齐 `SearchAccumulator.allSnapshot`：「全部」保留每个源的原始条目，
+/// 不做跨源同名去重（否则网盘/CMS 先返回的同名资源会折叠掉视频网站结果）。
+pub fn all_snapshot(source_items: &[Value], counts: &HashMap<String, i32>, query: &str, sites: &[Value]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for list in source_items {
+        let Some(items) = list.as_array() else { continue };
+        for item in items {
+            let key = dedupe_key(
+                item.get("name").and_then(Value::as_str).unwrap_or(""),
+                item.get("year").and_then(Value::as_str).unwrap_or(""),
+            );
+            let same = (counts.get(&key).copied().unwrap_or(1) - 1).max(0);
+            let mut copy = item.clone();
+            if copy.get("sameFromOtherSources").and_then(Value::as_i64).unwrap_or(0) != same as i64 {
+                copy["sameFromOtherSources"] = json!(same);
+            }
+            out.push(copy);
+        }
+    }
+    rank_items(&out, query, sites)
+}
+
+/// 对齐 `SearchAccumulator.scheduleEmit`：全部完成时立即发射 finished，
+/// 否则按 `emitInterval` 节流，避免每来一个源都刷一次 UI。
+pub fn schedule_emit(
+    done: usize,
+    usable: usize,
+    timer_active: bool,
+    emit_interval_ms: i64,
+    now_ms: i64,
+) -> Value {
+    if done >= usable {
+        json!({ "finished": true, "emit": true, "startTimer": false, "atMs": now_ms })
+    } else if timer_active {
+        json!({ "finished": false, "emit": false, "startTimer": false, "atMs": now_ms })
+    } else {
+        json!({ "finished": false, "emit": false, "startTimer": true, "atMs": now_ms + emit_interval_ms })
+    }
+}
+
 pub fn handle(args: &Value) -> Value {
     let health = args
         .get("health")
@@ -233,6 +273,30 @@ pub fn handle(args: &Value) -> Value {
             let items = args.get("items").and_then(Value::as_array).cloned().unwrap_or_default();
             json!({ "items": rank_items(&items, args.get("query").and_then(Value::as_str).unwrap_or(""), &sites) })
         }
+        "allSnapshot" => {
+            let sites = args.get("sites").and_then(Value::as_array).cloned().unwrap_or_default();
+            let source_items = args.get("sourceItems").and_then(Value::as_array).cloned().unwrap_or_default();
+            let mut counts: HashMap<String, i32> = HashMap::new();
+            for list in &source_items {
+                if let Some(items) = list.as_array() {
+                    for item in items {
+                        let k = dedupe_key(
+                            item.get("name").and_then(Value::as_str).unwrap_or(""),
+                            item.get("year").and_then(Value::as_str).unwrap_or(""),
+                        );
+                        *counts.entry(k).or_insert(0) += 1;
+                    }
+                }
+            }
+            json!({ "items": all_snapshot(&source_items, &counts, args.get("query").and_then(Value::as_str).unwrap_or(""), &sites) })
+        }
+        "scheduleEmit" => schedule_emit(
+            args.get("done").and_then(Value::as_u64).unwrap_or(0) as usize,
+            args.get("usable").and_then(Value::as_u64).unwrap_or(0) as usize,
+            args.get("timerActive").and_then(Value::as_bool).unwrap_or(false),
+            args.get("emitIntervalMs").and_then(Value::as_i64).unwrap_or(150),
+            args.get("nowMs").and_then(Value::as_i64).unwrap_or(0),
+        ),
         _ => json!({ "health": health }),
     }
 }
@@ -240,6 +304,23 @@ pub fn handle(args: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_snapshot_keeps_duplicate_names_and_schedule_emit_throttles() {
+        let lists = vec![
+            json!([{"name": "权力的游戏", "year": "2011", "sourceName": "A"}]),
+            json!([{"name": "权力的游戏", "year": "2011", "sourceName": "B"}]),
+        ];
+        let mut counts = HashMap::new();
+        *counts.entry(dedupe_key("权力的游戏", "2011")).or_insert(0) = 2;
+        let all = all_snapshot(&lists, &counts, "权力的游戏", &[]);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0]["sameFromOtherSources"], 1);
+        assert_eq!(schedule_emit(1, 3, false, 150, 1000), json!({
+            "finished": false, "emit": false, "startTimer": true, "atMs": 1150
+        }));
+        assert_eq!(schedule_emit(3, 3, true, 150, 1000)["finished"], true);
+    }
 
     #[test]
     fn health_key_distinguishes_same_key_different_api() {

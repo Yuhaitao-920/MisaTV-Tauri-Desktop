@@ -167,9 +167,44 @@ pub fn sanitize_relay_headers(
     }
 }
 
+/// 上游 `guestIterUrls`：递归收集 JSON 中所有 http(s) URL（转码预览地址藏在多层结构里）。
+pub fn guest_iter_urls(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::String(s) => {
+            let t = s.trim();
+            if (t.starts_with("http://") || t.starts_with("https://")) && !out.contains(&t.to_string()) {
+                out.push(t.to_string());
+            }
+        }
+        Value::Array(list) => {
+            for item in list {
+                guest_iter_urls(item, out);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values() {
+                guest_iter_urls(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 上游 `guestBriefError`：错误消息单行化并截断到 120 字符，避免长堆栈/敏感参数外泄。
+pub fn guest_brief_error(text: &str, max_chars: usize) -> String {
+    let flat = text.replace(['\r', '\n'], " ");
+    let trimmed = flat.trim();
+    trim_chars(trimmed, max_chars.max(1))
+}
+
+fn trim_chars(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn provider_ua_and_hosts() {
@@ -237,5 +272,16 @@ mod tests {
         let (cookie, referer) = sanitize_relay_headers(false, Some("k=v".into()), Some("https://x".into()));
         assert_eq!(cookie.as_deref(), Some("k=v"));
         assert_eq!(referer.as_deref(), Some("https://x"));
+    }
+
+    #[test]
+    fn guest_iter_urls_and_brief_error() {
+        let node = json!({"a": {"b": ["https://a.b/1.m3u8", "x", {"c": "http://c.d/2"}]}});
+        let mut urls = Vec::new();
+        guest_iter_urls(&node, &mut urls);
+        assert_eq!(urls, vec!["https://a.b/1.m3u8", "http://c.d/2"]);
+        let err = guest_brief_error("第一行\n第二行  ", 12);
+        assert_eq!(err, "第一行 第二行");
+        assert_eq!(guest_brief_error("0123456789abcdef", 12), "0123456789ab");
     }
 }

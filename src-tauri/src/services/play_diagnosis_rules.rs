@@ -4,6 +4,7 @@
 //! 供播放器「播放诊断」面板与「最近线路统计」弹窗展示。
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -94,6 +95,68 @@ pub fn classify_reason(q: &Value) -> Value {
     json!({ "kind": kind, "reason": s(q, "reason") })
 }
 
+/// 上游 `PlayDiagnosisService._stableKey`：sha256 前 16 位的匿名稳定键。
+pub fn stable_key(prefix: &str, raw: &str) -> String {
+    let digest = Sha256::digest(raw.as_bytes());
+    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("{prefix}-{hex}")
+}
+
+pub fn stable_line_key(line_identity: &str) -> String {
+    stable_key("ln", line_identity)
+}
+
+pub fn stable_source_key(source_identity: &str) -> String {
+    stable_key("src", source_identity)
+}
+
+/// 上游 `markStageStart / markStageEnd / markStageUnknown` 的纯阶段状态判定。
+///
+/// 已完成/失败的阶段不再回退；`startUs` 只写一次；`unknown` 只把未结束阶段置为 unknown。
+pub fn mark_stage(stages: &mut BTreeMap<String, Value>, stage: &str, action: &str, now_us: i64, failed: bool) -> bool {
+    let entry = stages
+        .entry(stage.to_string())
+        .or_insert_with(|| json!({ "state": "pending", "startUs": Value::Null, "endUs": Value::Null }));
+    let state = entry.get("state").and_then(Value::as_str).unwrap_or("pending");
+    if state == "completed" || state == "failed" {
+        return false;
+    }
+    match action {
+        "start" => {
+            if entry.get("startUs").map(|v| v.is_null()).unwrap_or(true) {
+                entry["startUs"] = json!(now_us);
+            }
+            entry["state"] = json!("running");
+        }
+        "end" => {
+            if entry.get("startUs").map(|v| v.is_null()).unwrap_or(true) {
+                entry["startUs"] = json!(now_us);
+            }
+            entry["endUs"] = json!(now_us);
+            entry["state"] = json!(if failed { "failed" } else { "completed" });
+        }
+        "unknown" => {
+            entry["state"] = json!("unknown");
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// 上游 `isRequestOpen`：迟到调用只作用于未关闭、未归档、未冻结且进行中的请求。
+pub fn is_request_open(request: &Value) -> bool {
+    !(request.get("closed").and_then(Value::as_bool).unwrap_or(false)
+        || request.get("archived").and_then(Value::as_bool).unwrap_or(false)
+        || request.get("startupFrozen").and_then(Value::as_bool).unwrap_or(false)
+        || s(request, "outcome") == "success"
+        || s(request, "outcome") == "failed")
+}
+
+/// 上游 `activeRequestIdFor`：同成员只保留最新进行中请求。
+pub fn active_request_id_for(active_by_member: &BTreeMap<String, i64>, member_key: &str) -> Option<i64> {
+    active_by_member.get(member_key).copied()
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = match q.get("action") {
         Some(Value::String(a)) => a.as_str(),
@@ -101,6 +164,24 @@ pub fn handle(q: &Value) -> Value {
     };
     match action {
         "classifyReason" => classify_reason(q),
+        "stableLineKey" => json!({ "key": stable_line_key(s(q, "lineIdentity")) }),
+        "stableSourceKey" => json!({ "key": stable_source_key(s(q, "sourceIdentity")) }),
+        "isRequestOpen" => json!({ "open": is_request_open(q.get("request").unwrap_or(q)) }),
+        "markStage" => {
+            let mut stages: BTreeMap<String, Value> = q
+                .get("stages")
+                .and_then(Value::as_object)
+                .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                .unwrap_or_default();
+            let changed = mark_stage(
+                &mut stages,
+                s(q, "stage"),
+                s(q, "stageAction"),
+                i(q, "nowUs"),
+                q.get("failed").and_then(Value::as_bool).unwrap_or(false),
+            );
+            json!({ "changed": changed, "stages": Value::Object(stages.into_iter().collect()) })
+        }
         _ => diagnose_lines(q),
     }
 }
@@ -125,5 +206,19 @@ mod tests {
         assert_eq!(r["lines"][0]["avgStartMs"], 400);
         assert_eq!(classify_reason(&json!({ "reason": "Connect timeout" }))["kind"], "timeout");
         assert_eq!(classify_reason(&json!({ "reason": "no seeder" }))["kind"], "noSeeder");
+    }
+
+    #[test]
+    fn stable_keys_and_terminal_stage_guard() {
+        assert!(stable_line_key("http://a.b/1.m3u8").starts_with("ln-"));
+        assert_eq!(stable_line_key("x").len(), 19);
+        assert!(stable_source_key("site|vod").starts_with("src-"));
+        assert!(is_request_open(&json!({"outcome": "inProgress", "closed": false})));
+        assert!(!is_request_open(&json!({"outcome": "inProgress", "startupFrozen": true})));
+        let mut stages = BTreeMap::new();
+        assert!(mark_stage(&mut stages, "parse", "start", 100, false));
+        assert!(mark_stage(&mut stages, "parse", "end", 200, false));
+        assert!(!mark_stage(&mut stages, "parse", "start", 300, false));
+        assert_eq!(stages["parse"]["state"], "completed");
     }
 }

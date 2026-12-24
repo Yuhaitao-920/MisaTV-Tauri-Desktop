@@ -792,6 +792,43 @@ pub fn match_episode(query: &Value) -> Value {
     })
 }
 
+/// 上游 `EpisodeMatcher.buildProposal(workIndex, identity)`：
+/// 生成候选关联提案；无痕模式不持久化关联（返回 Null）。
+///
+/// 关联键使用 `title-<workSourceKey>` 的结构化哈希口径，避免字符串拼接与站内同号冲突。
+pub fn build_proposal(query: &Value, work_index: usize, identity: &Value) -> Value {
+    if bool_field(query, "incognito") {
+        return Value::Null;
+    }
+    let Some(cand) = query
+        .get("candidates")
+        .and_then(Value::as_array)
+        .and_then(|a| a.get(work_index))
+    else {
+        return Value::Null;
+    };
+    let cand_work = cand.get("work").cloned().unwrap_or_else(|| json!({}));
+    let src_work = query.get("sourceWork").cloned().unwrap_or_else(|| json!({}));
+    let profile_id = opt_s(&src_work, "profileId")
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty());
+    let member_key = s(query, "memberKey");
+    let member_key = if member_key.is_empty() { "default".to_string() } else { member_key };
+    json!({
+        "viewerId": member_key,
+        "canonicalTitleId": format!("title-{}", work_source_key(&cand_work)),
+        "source": {
+            "profileId": profile_id,
+            "siteKey": s(&src_work, "siteKey"),
+            "vodId": s(&src_work, "vodId"),
+            "sourceType": "unknown",
+        },
+        "episode": identity,
+        "state": "candidate",
+        "decidedBy": "trustedMetadata",
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,6 +920,22 @@ mod tests {
         assert_eq!(book.state_of("m1", "pair"), Some("rejected"));
         book.clear_member("m1");
         assert_eq!(book.state_of("m1", "pair"), None);
+    }
+
+    #[test]
+    fn build_proposal_respects_incognito_and_hash_key() {
+        let q = json!({
+            "memberKey": "m1", "sourceWork": {"siteKey": "s1", "vodId": "v1"},
+            "candidates": [{"work": {"name": "奥德赛", "year": "2026", "type": "vod"}}]
+        });
+        let identity = json!({"token": "S1E1"});
+        let p = build_proposal(&q, 0, &identity);
+        assert_eq!(p["state"], "candidate");
+        assert_eq!(p["viewerId"], "m1");
+        assert!(p["canonicalTitleId"].as_str().unwrap().starts_with("title-"));
+        let mut inc = q;
+        inc["incognito"] = json!(true);
+        assert!(build_proposal(&inc, 0, &identity).is_null());
     }
 
     #[test]

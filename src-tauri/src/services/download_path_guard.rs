@@ -190,6 +190,113 @@ pub fn evaluate_delete_decision(args: &Value) -> Value {
     })
 }
 
+fn base_without_part(lower: &str) -> &str {
+    lower.strip_suffix(".part").unwrap_or(lower)
+}
+
+fn same_file_family(a: &str, b: &str) -> bool {
+    let la = lower_if_windows(a);
+    let lb = lower_if_windows(b);
+    let ba = base_without_part(&la);
+    let bb = base_without_part(&lb);
+    la == lb || ba == bb || la == format!("{lb}.part") || lb == format!("{la}.part")
+}
+
+/// 对齐上游 `evaluateOrphanDeleteDecision`：孤立文件（无下载记录）的删除守卫。
+///
+/// 与任务文件共用受控目录/链接/目录边界；仍被任何记录（含未归属旧任务、
+/// 外部原片、保留项）、`.part` 兄弟文件、保护路径墓碑、正在播放或共享引用
+/// 的路径都不能作为孤立文件删除。
+pub fn evaluate_orphan_delete_decision(args: &Value) -> Value {
+    let raw = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
+    if raw.is_empty() {
+        return block("emptyPath", "文件路径为空", "");
+    }
+    let roots: Vec<String> = args
+        .get("managedRoots")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    let normalized = normalize_download_path(raw);
+    if roots.is_empty() {
+        return block("outsideManagedRoot", "没有可用的受控下载目录，拒绝删除", &normalized);
+    }
+    if !roots.iter().any(|r| is_path_inside_root(r, &normalized)) {
+        return block("outsideManagedRoot", "文件不在受控下载目录内，拒绝删除", &normalized);
+    }
+    if let Some(s) = args.get("snapshot") {
+        if !s.get("exists").and_then(Value::as_bool).unwrap_or(false) {
+            return block("missing", "文件不存在，无需删除", &normalized);
+        }
+        if s.get("isDirectory").and_then(Value::as_bool).unwrap_or(false) {
+            return block("notAFile", "目标是目录而不是下载文件，拒绝删除", &normalized);
+        }
+        let real = s.get("realPath").and_then(Value::as_str).unwrap_or("").trim();
+        let norm_real = normalize_download_path(real);
+        if s.get("isLink").and_then(Value::as_bool).unwrap_or(false)
+            || (!norm_real.is_empty() && lower_if_windows(&norm_real) != lower_if_windows(&normalized))
+        {
+            return block("symlinkOrJunction", "文件是符号链接或目录联接，拒绝删除", &normalized);
+        }
+        if !norm_real.is_empty() && !roots.iter().any(|r| is_path_inside_root(r, &norm_real)) {
+            return block("outsideManagedRoot", "链接指向受控下载目录之外，拒绝删除", &normalized);
+        }
+    }
+    let lower_target = lower_if_windows(&normalized);
+    let base_target = base_without_part(&lower_target);
+    let records = args.get("allRecords").and_then(Value::as_array).cloned().unwrap_or_default();
+    for rec in &records {
+        let p = rec.get("filePath").and_then(Value::as_str).unwrap_or("").trim();
+        if p.is_empty() {
+            continue;
+        }
+        let other = normalize_download_path(p);
+        if !same_file_family(&other, &normalized) {
+            continue;
+        }
+        return match rec.get("resourceKind").and_then(Value::as_str).unwrap_or("") {
+            "externalOriginal" => block("externalOriginal", "该路径属于外部原片，不属于下载缓存，拒绝删除", &normalized),
+            _ if rec.get("retained").and_then(Value::as_bool).unwrap_or(false) =>
+                block("protectedRetained", "该文件被保留任务引用，请先取消保留再清理", &normalized),
+            _ if rec.get("ownership").and_then(Value::as_str).unwrap_or("") == "legacyUnowned" =>
+                block("unowned", "该文件属于未归属旧任务，不能作为孤立文件删除", &normalized),
+            _ => block("sharedReference", "文件仍被下载任务引用，不能作为孤立文件删除", &normalized),
+        };
+    }
+    let protected = args.get("protectedPaths").and_then(Value::as_array).cloned().unwrap_or_default();
+    for p in protected {
+        let s = p.as_str().unwrap_or("").trim();
+        if !s.is_empty() && same_file_family(&normalize_download_path(s), &normalized) {
+            return block("protectedPath", "该路径曾登记为受保护文件（原片/旧任务/已清除记录），不会作为孤立文件删除", &normalized);
+        }
+    }
+    let in_use = args.get("inUsePaths").and_then(Value::as_array).cloned().unwrap_or_default();
+    for p in in_use {
+        let s = p.as_str().unwrap_or("").trim();
+        if s.is_empty() {
+            continue;
+        }
+        let l = lower_if_windows(&normalize_download_path(s));
+        let b = base_without_part(&l);
+        if l == lower_target || l == base_target || b == base_target {
+            return block("inUse", "文件正在播放或被占用，暂不删除", &normalized);
+        }
+    }
+    let shared = args.get("sharedPaths").and_then(Value::as_array).cloned().unwrap_or_default();
+    for p in shared {
+        let s = p.as_str().unwrap_or("").trim();
+        if s.is_empty() {
+            continue;
+        }
+        let l = lower_if_windows(&normalize_download_path(s));
+        let b = base_without_part(&l);
+        if l == lower_target || b == base_target || l == base_target {
+            return block("sharedReference", "文件被其他任务或共享引用，不能删除", &normalized);
+        }
+    }
+    json!({ "allowed": true, "reason": "none", "message": "", "normalizedPath": normalized })
+}
+
 pub fn handle(args: &Value) -> Value {
     match args.get("action").and_then(Value::as_str).unwrap_or("decide") {
         "normalize" => json!({ "path": normalize_download_path(args.get("path").and_then(Value::as_str).unwrap_or("")) }),
@@ -199,6 +306,7 @@ pub fn handle(args: &Value) -> Value {
                 args.get("target").and_then(Value::as_str).unwrap_or(""),
             )
         }),
+        "orphan" => evaluate_orphan_delete_decision(args),
         _ => evaluate_delete_decision(args),
     }
 }
@@ -254,5 +362,21 @@ mod tests {
             "snapshot": {"exists": true, "isLink": true, "realPath": "D:/secret.mp4"}
         }));
         assert_eq!(out["reason"], "symlinkOrJunction");
+    }
+
+    #[test]
+    fn orphan_guard_respects_part_sibling_and_tombstones() {
+        let args = json!({
+            "path": "C:/Downloads/x.mp4",
+            "managedRoots": ["C:/Downloads"],
+            "allRecords": [{"filePath": "C:/Downloads/x.mp4.part", "resourceKind": "offlineCopy"}]
+        });
+        assert_eq!(evaluate_orphan_delete_decision(&args)["reason"], "sharedReference");
+        let mut args2 = args;
+        args2["allRecords"] = json!([]);
+        args2["protectedPaths"] = json!(["C:/Downloads/x.mp4"]);
+        assert_eq!(evaluate_orphan_delete_decision(&args2)["reason"], "protectedPath");
+        args2["protectedPaths"] = json!([]);
+        assert_eq!(evaluate_orphan_delete_decision(&args2)["allowed"], true);
     }
 }

@@ -257,6 +257,120 @@ pub fn pick_seasons(seasons: &[Value], episode_count: i64, season_hint: Option<i
     Vec::new()
 }
 
+fn cn_number(raw: &str) -> Option<i64> {
+    const DIGITS: [(&str, i64); 10] = [
+        ("零", 0), ("一", 1), ("二", 2), ("三", 3), ("四", 4),
+        ("五", 5), ("六", 6), ("七", 7), ("八", 8), ("九", 9),
+    ];
+    if raw.chars().all(|c| c.is_ascii_digit()) {
+        return raw.parse().ok();
+    }
+    if raw == "两" {
+        return Some(2);
+    }
+    if raw == "十" {
+        return Some(10);
+    }
+    if raw == "百" {
+        return Some(100);
+    }
+    let mut total = 0i64;
+    let mut section = 0i64;
+    let mut number = 0i64;
+    for ch in raw.chars() {
+        if let Some((_, d)) = DIGITS.iter().find(|(k, _)| *k == ch.to_string()) {
+            number = *d;
+            continue;
+        }
+        match ch {
+            '十' => {
+                section += (if number == 0 { 1 } else { number }) * 10;
+                number = 0;
+            }
+            '百' => {
+                section += (if number == 0 { 1 } else { number }) * 100;
+                number = 0;
+            }
+            _ => return None,
+        }
+    }
+    total = section + number;
+    if total > 0 { Some(total) } else { None }
+}
+
+fn roman_number(raw: &str) -> Option<i64> {
+    let map: std::collections::BTreeMap<char, i64> = [
+        ('I', 1), ('V', 5), ('X', 10), ('L', 50), ('C', 100), ('D', 500), ('M', 1000),
+    ].into_iter().collect();
+    let upper = raw.to_ascii_uppercase();
+    let mut total = 0i64;
+    let chars: Vec<char> = upper.chars().collect();
+    for i in 0..chars.len() {
+        let val = *map.get(&chars[i])?;
+        let next = chars.get(i + 1).and_then(|c| map.get(c)).copied().unwrap_or(0);
+        if next > val {
+            total -= val;
+        } else {
+            total += val;
+        }
+    }
+    if total > 0 { Some(total) } else { None }
+}
+
+/// 上游 `ArtworkService.seasonHintOf`：从片名解析季号（中文/英文/序数/罗马/尾续集）。
+pub fn season_hint_of(text: &str, trailing_sequel: bool) -> Option<i64> {
+    let value = super::artwork_probe_rules::to_half_width(text.trim());
+    if value.is_empty() {
+        return None;
+    }
+    let re_zh = regex::Regex::new(r"第\s*([0-9]+|[一二三四五六七八九十百零两]+)\s*[季部]").unwrap();
+    if let Some(m) = re_zh.captures(&value) {
+        if let Some(n) = cn_number(&m[1]) {
+            if n > 0 {
+                return Some(n);
+            }
+        }
+    }
+    let re_en = regex::Regex::new(r"(?i)(?:season|series)\s*([0-9]{1,2})").unwrap();
+    if let Some(m) = re_en.captures(&value) {
+        return m[1].parse().ok();
+    }
+    let re_ord = regex::Regex::new(r"(?i)([0-9]{1,2})(?:st|nd|rd|th)\s+season").unwrap();
+    if let Some(m) = re_ord.captures(&value) {
+        return m[1].parse().ok();
+    }
+    let re_short = regex::Regex::new(r"(?i)(?:^|[\s._\-:：])S(?:eason)?\s*([0-9]{1,2})(?:[\s._\-]|$)").unwrap();
+    if let Some(m) = re_short.captures(&value) {
+        return m[1].parse().ok();
+    }
+    if !trailing_sequel {
+        return None;
+    }
+    let re_tail = regex::Regex::new(
+        r"(?i)[\s：:\-–—_]\s*(?:第\s*)?([2-9]|1[0-9]|II|III|IV|V|VI|VII|VIII|IX|X|2nd|3rd|4th|5th)\s*$",
+    ).unwrap();
+    let m = re_tail.captures(&value)?;
+    let token = &m[1];
+    if let Ok(n) = token.parse::<i64>() {
+        return Some(n);
+    }
+    if let Some(digits) = regex::Regex::new(r"^[0-9]+").unwrap().find(token) {
+        return digits.as_str().parse().ok();
+    }
+    roman_number(token)
+}
+
+/// 上游 `ArtworkService.episodeTitleCandidates`：剧名 + 去季尾候选，按出现顺序去重。
+pub fn episode_title_candidates(raw: &str) -> Vec<String> {
+    let mut out = vec![raw.trim().to_string()];
+    let stripped = strip_season_suffix(&drama_title(raw), true).trim().to_string();
+    if !stripped.is_empty() && !out.contains(&stripped) {
+        out.push(stripped);
+    }
+    out.retain(|x| !x.is_empty());
+    out
+}
+
 pub fn handle(args: &Value) -> Value {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
     let text = args.get("text").and_then(Value::as_str).unwrap_or("");
@@ -266,6 +380,10 @@ pub fn handle(args: &Value) -> Value {
             "title": strip_season_suffix(text, args.get("trailingSequel").and_then(Value::as_bool).unwrap_or(false))
         }),
         "dramaTitle" => json!({ "title": drama_title(text) }),
+        "seasonHint" => json!({
+            "season": season_hint_of(text, args.get("trailingSequel").and_then(Value::as_bool).unwrap_or(false))
+        }),
+        "episodeTitleCandidates" => json!({ "candidates": episode_title_candidates(text) }),
         "pickSeasons" => {
             let seasons = args.get("seasons").and_then(Value::as_array).cloned().unwrap_or_default();
             let count = args.get("episodeCount").and_then(Value::as_i64).unwrap_or(0);
@@ -308,5 +426,17 @@ mod tests {
         assert_eq!(pick_seasons(arr, 12, None, "2024"), vec![2]);
         assert_eq!(pick_seasons(arr, 12, None, ""), vec![2]);
         assert!(pick_seasons(arr, 100, None, "").is_empty());
+    }
+
+    #[test]
+    fn season_hint_and_episode_title_candidates() {
+        assert_eq!(season_hint_of("庆余年 第二季", false), Some(2));
+        assert_eq!(season_hint_of("Show Season 3", false), Some(3));
+        assert_eq!(season_hint_of("Show S2", false), Some(2));
+        assert_eq!(season_hint_of("Show IV", true), Some(4));
+        assert_eq!(season_hint_of("Show", true), None);
+        let c = episode_title_candidates("庆余年 第二季");
+        assert!(c.contains(&"庆余年".to_string()));
+        assert!(c.len() >= 2);
     }
 }

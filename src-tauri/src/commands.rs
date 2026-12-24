@@ -6509,3 +6509,113 @@ pub fn url_utils_handle(input_json: String) -> Result<serde_json::Value, String>
         .map_err(|e| format!("invalid url_utils input: {e}"))?;
     Ok(services::url_utils::handle(&q))
 }
+
+
+#[tauri::command]
+pub fn follow_calendar_format_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_calendar_format input: {e}"))?;
+    Ok(services::follow_calendar_format::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn follow_models_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_models_rules input: {e}"))?;
+    Ok(services::follow_models_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn hero_fonts_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid hero_fonts_rules input: {e}"))?;
+    Ok(services::hero_fonts_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn jar_spider_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid jar_spider_rules input: {e}"))?;
+    Ok(services::jar_spider_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn live_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid live_rules input: {e}"))?;
+    Ok(services::live_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn progress_service_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid progress_service_rules input: {e}"))?;
+    Ok(services::progress_service_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn runtime_extension_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid runtime_extension input: {e}"))?;
+    Ok(services::runtime_extension::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn sleep_timer_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid sleep_timer input: {e}"))?;
+    Ok(services::sleep_timer::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn subtitle_shift_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_shift input: {e}"))?;
+    Ok(services::subtitle_shift::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn subtitle_text_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_text input: {e}"))?;
+    Ok(services::subtitle_text::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn update_asset_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid update_asset_rules input: {e}"))?;
+    Ok(services::update_asset_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn viewing_stats_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid viewing_stats input: {e}"))?;
+    Ok(services::viewing_stats::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn follow_catalog_state_key_token(work_id: String, state_key: String) -> Option<String> {
+    services::follow_catalog::follow_episode_token_from_state_key(&work_id, &state_key)
+}
+
+
+#[tauri::command]
+pub fn follow_catalog_auto_mark_finished(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_catalog_auto_mark_finished input: {e}"))?;
+    Ok(services::follow_catalog::decide_follow_auto_mark_on_finished(&q))
+}

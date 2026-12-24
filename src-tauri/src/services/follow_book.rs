@@ -216,6 +216,38 @@ pub fn delete_group(book: &Value, id: &str, now: i64) -> Result<Value, String> {
     Ok(out)
 }
 
+/// 上游 `explicitStatusFor(workId)`：作品显式状态（无记录返回 None）。
+pub fn explicit_status_for(book: &Value, work_id: &str) -> Option<String> {
+    let work = book.get("works")?.get(work_id)?;
+    let status = s(work, "status");
+    if status.is_empty() { None } else { Some(status.to_string()) }
+}
+
+/// 上游 `groupIdFor(workId)`：作品的自定义分组 id（未分组返回 None）。
+pub fn group_id_for(book: &Value, work_id: &str) -> Option<String> {
+    let work = book.get("works")?.get(work_id)?;
+    let gid = s(work, "groupId");
+    if gid.is_empty() { None } else { Some(gid.to_string()) }
+}
+
+/// 上游 `hasBaseline(workId)`：作品是否已建立基线。
+pub fn has_baseline(book: &Value, work_id: &str) -> bool {
+    let Some(baseline) = book.get("baselines").and_then(Value::as_object).and_then(|m| m.get(work_id)) else {
+        return false;
+    };
+    match baseline.get("known") {
+        Some(Value::Array(list)) => !list.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+        _ => baseline.as_array().map(|a| !a.is_empty()).unwrap_or(false),
+    }
+}
+
+/// 上游 `updateEventFor(workId, episodeId)`：按作品/剧集查找可信更新事件。
+pub fn update_event_for<'a>(book: &'a Value, work_id: &str, episode_id: &str) -> Option<&'a Value> {
+    let events = book.get("events")?.as_array()?;
+    events.iter().find(|e| s(e, "workId") == work_id && s(e, "episodeId") == episode_id)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let book = q.get("book").cloned().unwrap_or_else(empty_book);
@@ -239,6 +271,10 @@ pub fn handle(q: &Value) -> Value {
         },
         "normalizeGroupName" => json!({ "name": normalize_group_name(s(q, "name")), "key": group_name_key(s(q, "name")) }),
         "parseStatus" => json!({ "status": parse_status(s(q, "status")) }),
+        "explicitStatus" => json!({ "status": explicit_status_for(&book, s(q, "workId")) }),
+        "groupId" => json!({ "groupId": group_id_for(&book, s(q, "workId")) }),
+        "hasBaseline" => json!({ "value": has_baseline(&book, s(q, "workId")) }),
+        "updateEvent" => json!({ "event": update_event_for(&book, s(q, "workId"), s(q, "episodeId")) }),
         _ => json!({ "error": "unknown follow_book action" }),
     }
 }
@@ -290,5 +326,21 @@ mod tests {
         assert_eq!(parse_status("want"), Some("want"));
         assert_eq!(parse_status("dropped"), Some("dropped"));
         assert_eq!(parse_status("unknown"), None);
+    }
+
+    #[test]
+    fn explicit_status_group_baseline_and_update_event() {
+        let b = json!({
+            "works": { "w1": { "status": "watching", "groupId": "g1", "updatedAt": 1 } },
+            "baselines": { "w1": { "known": ["S-E1"] } },
+            "events": [{ "workId": "w1", "episodeId": "S-E2", "detectedAt": 100 }]
+        });
+        assert_eq!(explicit_status_for(&b, "w1"), Some("watching".into()));
+        assert_eq!(group_id_for(&b, "w1"), Some("g1".into()));
+        assert_eq!(group_id_for(&b, "w2"), None);
+        assert!(has_baseline(&b, "w1"));
+        assert!(!has_baseline(&b, "w2"));
+        assert_eq!(update_event_for(&b, "w1", "S-E2").unwrap()["detectedAt"], 100);
+        assert!(update_event_for(&b, "w1", "S-E9").is_none());
     }
 }

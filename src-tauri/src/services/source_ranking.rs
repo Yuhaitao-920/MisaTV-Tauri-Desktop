@@ -462,6 +462,22 @@ impl ClarityFilter {
             _ => Self::All,
         }
     }
+
+    /// 上游 `clarityFilterLabel`：清晰度筛选项展示文案。
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "全部",
+            Self::Uhd4k => "4K",
+            Self::Fhd1080 => "1080P",
+            Self::Hd720 => "720P",
+            Self::Smooth => "流畅",
+            Self::Unknown => "未知",
+        }
+    }
+}
+
+pub fn clarity_filter_label(filter: ClarityFilter) -> &'static str {
+    filter.label()
 }
 
 pub fn clarity_of_text(text: &str) -> ClarityFilter {

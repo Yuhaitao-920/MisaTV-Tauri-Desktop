@@ -217,6 +217,24 @@ pub fn visible_class(cfg: &Value, cls: &Value) -> Value {
     out
 }
 
+/// 上游 `blocksClass`：分类名 / 分类 id / 类型词干命中屏蔽词。
+pub fn blocks_class(cfg: &Value, cls: &Value) -> bool {
+    matches_fields(cfg, &[s(cls, "name"), s(cls, "id")]) || matches_genre_stem(cfg, s(cls, "name"))
+}
+
+/// 上游 `blocksFilterOption`：筛选选项显示名 / 提交值 / 所属标签 / 类型词干。
+pub fn blocks_filter_option(cfg: &Value, option: &Value) -> bool {
+    matches_fields(cfg, &[s(option, "n"), s(option, "v"), s(option, "tab")])
+        || matches_genre_stem(cfg, s(option, "n"))
+        || matches_genre_stem(cfg, s(option, "v"))
+}
+
+/// 上游 `blocksFilterGroup`：筛选组名 / key / 类型词干。
+pub fn blocks_filter_group(cfg: &Value, group: &Value) -> bool {
+    matches_fields(cfg, &[s(group, "name"), s(group, "key")])
+        || matches_genre_stem(cfg, s(group, "name"))
+}
+
 pub fn blocks_vod(cfg: &Value, item: &Value) -> bool {
     matches_fields(cfg, &[
         s(item, "name"), s(item, "remarks"), s(item, "type"),
@@ -297,6 +315,9 @@ pub fn handle(q: &Value) -> Value {
         "editKeywordsGate" => edit_keywords_gate(q),
         "visibleFilterGroup" => visible_filter_group(&settings_from_json(q.get("settings")), q.get("group").unwrap_or(&Value::Null)),
         "visibleClass" => visible_class(&settings_from_json(q.get("settings")), q.get("class").unwrap_or(&Value::Null)),
+        "blocksClass" => json!({ "blocked": blocks_class(&settings_from_json(q.get("settings")), q.get("class").unwrap_or(&Value::Null)) }),
+        "blocksFilterOption" => json!({ "blocked": blocks_filter_option(&settings_from_json(q.get("settings")), q.get("option").unwrap_or(&Value::Null)) }),
+        "blocksFilterGroup" => json!({ "blocked": blocks_filter_group(&settings_from_json(q.get("settings")), q.get("group").unwrap_or(&Value::Null)) }),
         "blocksVod" => json!({ "blocked": blocks_vod(&settings_from_json(q.get("settings")), q.get("item").unwrap_or(&Value::Null)) }),
         "blocksDetail" => json!({ "blocked": blocks_detail(&settings_from_json(q.get("settings")), q.get("item").unwrap_or(&Value::Null)) }),
         "blocksSource" => json!({ "blocked": blocks_source(&settings_from_json(q.get("settings")), q.get("item").unwrap_or(&Value::Null)) }),

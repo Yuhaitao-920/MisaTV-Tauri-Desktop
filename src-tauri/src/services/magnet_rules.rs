@@ -349,9 +349,29 @@ pub fn bt_stream_url(player_base: &str, info_hash: &str, file_index: u64) -> Str
 
 /// 统一命令入口：`action` 为 parse / normalizeBtih / withTrackers / offsets /
 /// pickFile / blockReason / pieceSet / pieceRange / route / streamUrl。
+/// 上游 `magnetKey`：磁力链 infoHash，解析失败返回空串。
+pub fn magnet_key(magnet: &str) -> String {
+    parse_magnet_info(magnet).map(|i| i.info_hash).unwrap_or_default()
+}
+
+/// 上游 `firstFollowedBy`：aria2 1.37 返回数组，早期版本返回字符串，兼容取首个非空。
+pub fn first_followed_by(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Array(list)) => list
+            .iter()
+            .find_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
 pub fn handle(args: &Value) -> Value {
     let action = args.get("action").and_then(Value::as_str).unwrap_or("");
     match action {
+        "magnetKey" => json!({ "key": magnet_key(args.get("magnet").and_then(Value::as_str).unwrap_or("")) }),
+        "firstFollowedBy" => json!({ "url": first_followed_by(args.get("value")) }),
         "normalizeBtih" => {
             json!({ "hash": normalize_btih(args.get("hash").and_then(Value::as_str).unwrap_or("")) })
         }
@@ -490,5 +510,14 @@ mod tests {
         );
         assert_eq!(parse_bt_route("/bt/short/1"), None);
         assert!(bt_stream_url("http://127.0.0.1:9978/", &hash, 2).ends_with("/bt/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2"));
+    }
+
+    #[test]
+    fn magnet_key_and_first_followed_by() {
+        let hash = "a".repeat(40);
+        assert_eq!(magnet_key(&format!("magnet:?xt=urn:btih:{hash}&dn=test")), hash);
+        assert_eq!(magnet_key("not a magnet"), "");
+        assert_eq!(first_followed_by(Some(&json!("http://a.b/1"))), "http://a.b/1");
+        assert_eq!(first_followed_by(Some(&json!(["", "http://a.b/2", "http://a.b/3"]))), "http://a.b/2");
     }
 }

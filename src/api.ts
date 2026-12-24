@@ -4239,3 +4239,59 @@ export async function ucTvTokenHandle(args: Record<string, unknown>): Promise<Re
 export async function urlUtilsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('url_utils_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function followCalendarFormatHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_calendar_format_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function followModelsRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_models_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function heroFontsRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('hero_fonts_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function jarSpiderRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('jar_spider_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function liveRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('live_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function progressServiceRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('progress_service_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function runtimeExtensionHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('runtime_extension_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function sleepTimerHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('sleep_timer_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function subtitleShiftHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_shift_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function subtitleTextHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_text_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function updateAssetRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('update_asset_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function viewingStatsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('viewing_stats_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function followCatalogStateKeyToken(workId: string, stateKey: string): Promise<string | null> {
+  return invoke('follow_catalog_state_key_token', { workId, stateKey });
+}
+
+export async function followCatalogAutoMarkFinished(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_catalog_auto_mark_finished', { inputJson: JSON.stringify(args) });
+}

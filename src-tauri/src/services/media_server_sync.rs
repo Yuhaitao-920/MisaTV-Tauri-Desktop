@@ -218,6 +218,17 @@ impl SyncQueue {
     }
 }
 
+/// 上游 `encodeMediaServerProgressBody`：Emby/Jellyfin 进度上报体。
+/// `PositionTicks = positionMs * 10000`（100ns 单位）。
+pub fn encode_media_server_progress_body(report: &PlaybackReport) -> String {
+    serde_json::json!({
+        "ItemId": report.item_id,
+        "PositionTicks": report.position_ms.saturating_mul(10_000),
+        "Played": report.played,
+    })
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +309,26 @@ mod tests {
         let retry = q.take_for_binding(&b, 10);
         assert_eq!(retry.len(), 1);
         assert_eq!(retry[0].event_id, "e2");
+    }
+
+    #[test]
+    fn progress_body_uses_100ns_ticks() {
+        let r = PlaybackReport {
+            event_id: "e1".into(),
+            binding_id: "b1".into(),
+            member_id: "m1".into(),
+            server_id: "s1".into(),
+            server_user_id: "u1".into(),
+            item_id: "item-1".into(),
+            position_ms: 12_345,
+            played: true,
+            reported_at_ms: 0,
+            origin: "local".into(),
+            media_url: String::new(),
+        };
+        let body: serde_json::Value = serde_json::from_str(&encode_media_server_progress_body(&r)).unwrap();
+        assert_eq!(body["ItemId"], "item-1");
+        assert_eq!(body["PositionTicks"], 123_450_000);
+        assert_eq!(body["Played"], true);
     }
 }

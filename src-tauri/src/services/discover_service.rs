@@ -261,6 +261,94 @@ pub fn merge_douban_cast(actors: &[String], credits: &[Value]) -> Vec<Value> {
     out
 }
 
+fn names_of(value: Option<&Value>) -> Vec<String> {
+    let Some(Value::Array(list)) = value else { return Vec::new() };
+    let mut out = Vec::new();
+    for row in list {
+        let name = row.as_str().or_else(|| row.get("name").and_then(Value::as_str)).unwrap_or("").trim();
+        if !name.is_empty() && !out.iter().any(|x| x == name) {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+fn as_double(v: Option<&Value>) -> Option<f64> {
+    v.and_then(|x| x.as_f64()).or_else(|| v.and_then(Value::as_str).and_then(|x| x.parse().ok()))
+}
+
+/// 上游 `parseDoubanInfo`：豆瓣 subject JSON → 详情信息；缺 id/title 返回 Null。
+pub fn parse_douban_info(root: &Value, media_type: &str, credits: &[Value]) -> Value {
+    let id = s(root, "id").trim().to_string();
+    let title = s(root, "title").trim().to_string();
+    if id.is_empty() || title.is_empty() {
+        return Value::Null;
+    }
+    let pic = root.get("pic").and_then(Value::as_object);
+    let cover = pic
+        .and_then(|p| p.get("large").or_else(|| p.get("normal")))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let genres: Vec<String> = root
+        .get("genres")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default();
+    let actors = names_of(root.get("actors"));
+    let directors = names_of(root.get("directors"));
+    let cast = merge_douban_cast(&actors, credits);
+    json!({
+        "id": id,
+        "mediaType": media_type,
+        "title": title,
+        "year": s(root, "year").trim(),
+        "intro": one_line_text(s(root, "intro"), 1200),
+        "rating": as_double(root.get("rating").and_then(|r| r.get("value"))),
+        "cover": cover,
+        "genres": genres,
+        "countries": names_of(root.get("countries")),
+        "originalTitle": s(root, "original_title").trim(),
+        "directors": directors,
+        "actors": actors,
+        "cast": cast,
+    })
+}
+
+/// 上游 `parseDoubanRecommendations`：至少 5 位数字 id、去重，支持数组或 `recommendations` 包装。
+pub fn parse_douban_recommendations(root: &Value) -> Vec<Value> {
+    let rows = root.as_array().or_else(|| root.get("recommendations").and_then(Value::as_array));
+    let Some(rows) = rows else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for raw in rows {
+        let id = s(raw, "id").trim().to_string();
+        let title = s(raw, "title").trim().to_string();
+        if id.len() < 5 || !id.chars().all(|c| c.is_ascii_digit()) || title.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let pic = raw.get("pic").and_then(Value::as_object);
+        let poster = pic
+            .and_then(|p| p.get("large").or_else(|| p.get("normal")))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let subtitle = s(raw, "card_subtitle");
+        out.push(json!({
+            "id": id,
+            "title": title,
+            "year": year_from_card_subtitle(&subtitle),
+            "poster": poster,
+            "subtitle": one_line_text(&subtitle, 80),
+            "rating": as_double(raw.get("rating").and_then(|r| r.get("value"))),
+            "mediaType": if s(raw, "type") == "tv" { "tv" } else { "movie" },
+        }));
+    }
+    out
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let empty = json!({});
@@ -269,6 +357,11 @@ pub fn handle(q: &Value) -> Value {
         "parseExploreItems" => json!({ "items": parse_douban_explore_items(q.get("json").unwrap_or(&empty), s(q, "mediaType")) }),
         "parseCollectionItems" => json!({ "items": parse_douban_collection_items(q.get("json").unwrap_or(&empty), s(q, "mediaType")) }),
         "parseCredits" => json!({ "cast": parse_douban_credits(q.get("json").unwrap_or(&empty)) }),
+        "parseInfo" => {
+            let credits: Vec<Value> = q.get("credits").and_then(Value::as_array).cloned().unwrap_or_default();
+            json!({ "info": parse_douban_info(q.get("json").unwrap_or(&empty), s(q, "mediaType"), &credits) })
+        }
+        "parseRecommendations" => json!({ "items": parse_douban_recommendations(q.get("json").unwrap_or(&empty)) }),
         "mergeCast" => {
             let actors: Vec<String> = q.get("actors").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
@@ -332,5 +425,26 @@ mod tests {
         assert_eq!(douban_match_title("庆余年 第一季 (2019)"), "庆余年");
         assert_eq!(large_douban_poster("https://img1.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg"), "https://img3.doubanio.com/view/photo/l/public/p123.jpg");
         assert_eq!(one_line_text("a  \n b", 10), "a b");
+    }
+
+    #[test]
+    fn parse_info_and_recommendations() {
+        let root = json!({
+            "id": "1234567", "title": "测试剧", "year": "2026",
+            "rating": {"value": 8.9}, "pic": {"large": "https://img/a.jpg"},
+            "genres": ["剧情"], "countries": [{"name": "中国大陆"}],
+            "directors": [{"name": "张三"}], "actors": [{"name": "李四"}]
+        });
+        let info = parse_douban_info(&root, "tv", &[]);
+        assert_eq!(info["title"], "测试剧");
+        assert_eq!(info["rating"], 8.9);
+        assert_eq!(info["directors"][0], "张三");
+        assert!(parse_douban_info(&json!({}), "tv", &[]).is_null());
+        let recs = parse_douban_recommendations(&json!({"recommendations": [
+            {"id": "7654321", "title": "推荐", "card_subtitle": "2025 / 剧情", "type": "movie"},
+            {"id": "12", "title": "短 id 丢弃", "card_subtitle": "2025"}
+        ]}));
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0]["year"], 2025);
     }
 }

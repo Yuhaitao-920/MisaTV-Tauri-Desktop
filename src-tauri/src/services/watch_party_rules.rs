@@ -98,6 +98,32 @@ pub fn truncate_chats(q: &Value) -> Value {
     json!({ "chats": keep, "count": keep.len(), "limit": CHAT_LIMIT })
 }
 
+/// 上游 `generateRoomName`：`MisaTV-` + 6 位无歧义字母数字（避开 0/O/1/I/L）。
+pub fn generate_room_name(seed: u64) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let mut x = seed ^ 0x9e37_79b9_7f4a_7c15;
+    let mut code = String::with_capacity(6);
+    for _ in 0..6 {
+        // xorshift64*
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        let v = x.wrapping_mul(0x2545_f491_4f6c_dd1d);
+        code.push(ALPHABET[(v % ALPHABET.len() as u64) as usize] as char);
+    }
+    format!("MisaTV-{code}")
+}
+
+pub fn room_name_now() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    generate_room_name(nanos ^ SEQ.fetch_add(1, Ordering::Relaxed).wrapping_mul(0x517c_c1b7_2722_0a95))
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = match q.get("action") {
         Some(Value::String(a)) => a.as_str(),
@@ -109,6 +135,7 @@ pub fn handle(q: &Value) -> Value {
         "syncGate" => sync_gate(q),
         "inviteCode" => invite_code(q),
         "truncateChats" => truncate_chats(q),
+        "generateRoomName" => json!({ "room": room_name_now() }),
         _ => publish_decision(q),
     }
 }
@@ -146,5 +173,14 @@ mod tests {
         assert_eq!(r["count"], 200);
         assert_eq!(r["chats"][0]["id"], 5);
         assert_eq!(remote_position_now(&json!({ "position": 10.0, "paused": false, "elapsedMs": 2500 }))["position"], 12.5);
+    }
+
+    #[test]
+    fn room_name_uses_unambiguous_alphabet() {
+        let room = generate_room_name(42);
+        assert!(room.starts_with("MisaTV-"));
+        assert_eq!(room.len(), 6 + 7);
+        assert!(room[7..].chars().all(|c| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(c)));
+        assert_ne!(generate_room_name(42), generate_room_name(43));
     }
 }

@@ -61,9 +61,28 @@ pub struct SpiderDebugSession {
 }
 
 impl SpiderDebugSession {
+    /// 上游 `SpiderDebugSession.isExpired`：进行中会话不会因 TTL 被清理。
     pub fn expired(&self, now_ms: u64) -> bool {
-        now_ms.saturating_sub(self.created_at_ms) > self.ttl_ms
+        !self.state.is_busy() && now_ms.saturating_sub(self.created_at_ms) > self.ttl_ms
     }
+}
+
+/// 上游 `spiderDebugStateLabel`：调试面板展示文案。
+pub fn spider_debug_state_label(state: SpiderDebugStateKind) -> &'static str {
+    match state {
+        SpiderDebugStateKind::Idle => "待运行",
+        SpiderDebugStateKind::Loading => "准备中",
+        SpiderDebugStateKind::Running => "运行中",
+        SpiderDebugStateKind::Done => "已完成",
+        SpiderDebugStateKind::Error => "失败",
+        SpiderDebugStateKind::Cancelled => "已取消",
+        SpiderDebugStateKind::TimedOut => "已超时",
+    }
+}
+
+/// 上游 `encodeSpiderDebugResponse`：快照序列化为 JSON 字符串。
+pub fn encode_spider_debug_response(snapshot: &SpiderDebugSnapshot) -> String {
+    serde_json::to_string(snapshot).unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -255,5 +274,15 @@ mod tests {
         m.sweep(7000);
         assert_eq!(m.snapshot(&id, 7000).unwrap().state, "timedout");
         assert!(m.start("detail", 5000, 7001).is_some());
+    }
+
+    #[test]
+    fn busy_session_not_expired_and_snapshot_encodes() {
+        let mut m = SpiderDebugManager::default();
+        let (id, _) = m.start("home", 600_000, 1000).unwrap();
+        assert!(!m.sessions[&id].expired(1_000_000));
+        let snap = m.snapshot(&id, 1001).unwrap();
+        assert_eq!(spider_debug_state_label(SpiderDebugStateKind::Loading), "准备中");
+        assert!(encode_spider_debug_response(&snap).contains("loading"));
     }
 }

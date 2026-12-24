@@ -13,7 +13,7 @@ fn num(v: &Value, key: &str) -> f64 {
     }
 }
 
-fn to_half_width(text: &str) -> String {
+pub fn to_half_width(text: &str) -> String {
     text.chars().map(|c| {
         let cp = c as u32;
         if cp == 0x3000 { ' ' }

@@ -95,11 +95,69 @@ pub fn enable_scope_baseline(q: &Value) -> Value {
     })
 }
 
+/// 上游 `FollowReminderEngine.disableScope`：仅关闭该范围的提醒开关。
+pub fn disable_scope(q: &Value) -> Value {
+    json!({
+        "scope": s(q, "scope"),
+        "enabled": false,
+        "quietHours": q.get("quietHours").cloned().unwrap_or(Value::Null),
+        "baselineInitialized": bf(q, "baselineInitialized"),
+    })
+}
+
+/// 上游 `FollowReminderEngine.setQuietHours`：免打扰时段只作用于指定范围。
+pub fn set_quiet_hours(q: &Value) -> Value {
+    json!({
+        "scope": s(q, "scope"),
+        "enabled": bf(q, "enabled"),
+        "quietHours": q.get("quietHours").cloned().unwrap_or(Value::Null),
+        "baselineInitialized": bf(q, "baselineInitialized"),
+    })
+}
+
+/// 上游 `FollowReminderEngine.recordKnownEventsForScope`：
+/// 记录范围内所有可信更新事件为已见（不投递），用于首次开启基线。
+pub fn record_known_events_for_scope(q: &Value) -> Value {
+    let scope = s(q, "scope");
+    let now_ms = q.get("nowMs").and_then(Value::as_i64).unwrap_or(0);
+    let mut known: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
+    if let Some(obj) = q.get("knownEvents").and_then(Value::as_object) {
+        for (k, v) in obj {
+            if let Some(n) = v.as_i64() {
+                known.insert(k.clone(), n);
+            }
+        }
+    }
+    let events = q.get("updateEvents").and_then(Value::as_array).cloned().unwrap_or_default();
+    let mut added = 0usize;
+    for ev in &events {
+        let work_id = s(ev, "workId");
+        let episode_id = s(ev, "episodeId");
+        let token = super::follow_catalog::normalize_follow_episode_id(work_id, &episode_id);
+        if token.is_empty() || super::follow_catalog::parse_follow_episode_token(&token)["trusted"] != true {
+            continue;
+        }
+        let key = format!("{scope}|{work_id}|{token}");
+        if !known.contains_key(&key) {
+            known.insert(key, now_ms);
+            added += 1;
+        }
+    }
+    json!({
+        "scope": scope,
+        "added": added,
+        "knownEvents": Value::Object(known.into_iter().map(|(k, v)| (k, json!(v))).collect()),
+    })
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     match action {
         "decision" => scheduler_decision(q),
         "enableScope" => enable_scope_baseline(q),
+        "disableScope" => disable_scope(q),
+        "setQuietHours" => set_quiet_hours(q),
+        "recordKnownEvents" => record_known_events_for_scope(q),
         _ => json!({ "error": "unknown follow_reminder_scheduler action", "action": action }),
     }
 }
@@ -147,5 +205,21 @@ mod tests {
         }));
         assert_eq!(r["addedBaseline"], 1);
         assert_eq!(r["baselineInitialized"], true);
+    }
+
+    #[test]
+    fn disable_scope_quiet_hours_and_trusted_event_recording() {
+        assert_eq!(handle(&json!({"action": "disableScope", "scope": "favorites"}))["enabled"], false);
+        let q = json!({"action": "setQuietHours", "scope": "favorites", "quietHours": {"start": 23, "end": 7}});
+        assert_eq!(handle(&q)["quietHours"]["start"], 23);
+        let r = handle(&json!({
+            "action": "recordKnownEvents", "scope": "favorites", "nowMs": 5000,
+            "updateEvents": [
+                {"workId": "w1", "episodeId": "S1E1"},
+                {"workId": "w1", "episodeId": "未知集"}
+            ]
+        }));
+        assert_eq!(r["added"], 1);
+        assert_eq!(r["knownEvents"]["favorites|w1|S1E1"], 5000);
     }
 }
