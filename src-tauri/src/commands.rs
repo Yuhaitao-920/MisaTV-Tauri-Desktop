@@ -6921,3 +6921,24 @@ pub fn local_store_catalog_handle(input_json: String) -> Result<serde_json::Valu
         .map_err(|e| format!("invalid local_store_catalog input: {e}"))?;
     Ok(services::local_store_catalog::handle(&q))
 }
+
+#[tauri::command]
+pub fn app_state_profile_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_state_profile_ops input: {e}"))?;
+    Ok(services::app_state_profile_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn app_state_viewer_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_state_viewer_ops input: {e}"))?;
+    Ok(services::app_state_viewer_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn app_state_runtime_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_state_runtime_ops input: {e}"))?;
+    Ok(services::app_state_runtime_ops::handle(&q))
+}

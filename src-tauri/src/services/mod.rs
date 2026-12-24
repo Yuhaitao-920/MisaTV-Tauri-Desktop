@@ -313,3 +313,6 @@ pub mod proxy_bridge_reader;
 pub mod jar_serve_host_runtime;
 pub mod tv_assist_contract_v2;
 pub mod local_store_catalog;
+pub mod app_state_profile_ops;
+pub mod app_state_viewer_ops;
+pub mod app_state_runtime_ops;

@@ -4463,3 +4463,15 @@ export async function TvAssistContractV2Handle(args: Record<string, unknown>): P
 export async function LocalStoreCatalogHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('local_store_catalog_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function AppStateProfileOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_state_profile_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function AppStateViewerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_state_viewer_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function AppStateRuntimeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_state_runtime_ops_handle', { inputJson: JSON.stringify(args) });
+}
