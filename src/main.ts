@@ -209,7 +209,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, playDiagnosisRulesHandle, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, playDiagnosisRulesHandle, playPageUnwrapHandle, type ConfigProfile } from './api';
 import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { showRepoPicker } from './repo-picker';
@@ -5818,6 +5818,34 @@ async function doEnterPlayer(
       return;
     }
   }
+
+  // v3.20：对齐上游 play_page_unwrap.dart —— 海报/截图地址在进播放器前拦下，
+  // 云播 /play/、/share/ 页抓取一次 HTML 解出内嵌 m3u8（网盘 CDN 直链一律放行）。
+  try {
+    const img = await playPageUnwrapHandle({ action: 'looksLikeImageMediaUrl', url: play.url });
+    if (img.image === true) {
+      showToast('该线路返回的是图片地址，请换一条线路');
+      return;
+    }
+    const need = await playPageUnwrapHandle({ action: 'needsUnwrap', url: play.url });
+    if (need.needsUnwrap === true) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000);
+      try {
+        const resp = await fetch(play.url, { signal: ctl.signal, redirect: 'follow' });
+        if (resp.ok) {
+          const html = await resp.text();
+          const unwrapped = await playPageUnwrapHandle({ action: 'extractMediaFromHtml', html });
+          const first = unwrapped.first;
+          if (typeof first === 'string' && first) {
+            play = { ...play, url: first };
+          }
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  } catch { /* 解包失败保持原地址，由播放器给出诊断 */ }
 
   // 对齐上游 EpisodeQualities：按画质偏好在同一次取链的多清晰度里选流，
   // 并把整组流带到播放器供用户手动切换。仅在有 alternatives 时生效，不改变单清晰度链路。

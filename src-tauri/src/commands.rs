@@ -6206,3 +6206,146 @@ mod favorite_tests {
         assert!(parse_skip_record(&serde_json::json!({})).is_none());
     }
 }
+
+#[tauri::command]
+pub fn auto_line_switch_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid auto_line_switch input: {e}"))?;
+    Ok(services::auto_line_switch::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn chapter_timeline_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid chapter_timeline input: {e}"))?;
+    Ok(services::chapter_timeline::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn danmaku_settings_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid danmaku_settings_rules input: {e}"))?;
+    Ok(services::danmaku_settings_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn danmaku_xml_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid danmaku_xml input: {e}"))?;
+    Ok(services::danmaku_xml::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn episode_target_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid episode_target input: {e}"))?;
+    Ok(services::episode_target::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn follow_calendar_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_calendar_rules input: {e}"))?;
+    Ok(services::follow_calendar_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn follow_reminder_scheduler_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_reminder_scheduler input: {e}"))?;
+    Ok(services::follow_reminder_scheduler::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn log_redact_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid log_redact input: {e}"))?;
+    Ok(services::log_redact::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn network_speed_smoother_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid network_speed_smoother input: {e}"))?;
+    Ok(services::network_speed_smoother::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn payload_selection_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid payload_selection input: {e}"))?;
+    Ok(services::payload_selection::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn play_page_unwrap_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_page_unwrap input: {e}"))?;
+    Ok(services::play_page_unwrap::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn play_performance_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_performance input: {e}"))?;
+    Ok(services::play_performance::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn playback_progress_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid playback_progress input: {e}"))?;
+    Ok(services::playback_progress::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn player_window_session_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_window_session input: {e}"))?;
+    Ok(services::player_window_session::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn share_listing_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid share_listing input: {e}"))?;
+    Ok(services::share_listing::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn skip_segments_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid skip_segments input: {e}"))?;
+    Ok(services::skip_segments::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn track_language_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid track_language input: {e}"))?;
+    Ok(services::track_language::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn tv_assist_types_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_types input: {e}"))?;
+    Ok(services::tv_assist_types::handle(&q))
+}

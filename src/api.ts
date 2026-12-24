@@ -4088,3 +4088,74 @@ export async function windowServiceRulesHandle(args: Record<string, unknown>): P
 export async function xunleiVerifyRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('xunlei_verify_rules_handle', { inputJson: JSON.stringify(args) });
 }
+export async function autoLineSwitchHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('auto_line_switch_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function chapterTimelineHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('chapter_timeline_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function danmakuSettingsRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('danmaku_settings_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function danmakuXmlHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('danmaku_xml_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function episodeTargetHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('episode_target_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function followCalendarRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_calendar_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function followReminderSchedulerHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_reminder_scheduler_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function logRedactHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('log_redact_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function networkSpeedSmootherHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('network_speed_smoother_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function payloadSelectionHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('payload_selection_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playPageUnwrapHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_page_unwrap_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playPerformanceHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_performance_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playbackProgressHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('playback_progress_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playerWindowSessionHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_window_session_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function shareListingHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('share_listing_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function skipSegmentsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('skip_segments_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function trackLanguageHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('track_language_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function tvAssistTypesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_types_handle', { inputJson: JSON.stringify(args) });
+}
