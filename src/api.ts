@@ -4475,3 +4475,11 @@ export async function AppStateViewerOpsHandle(args: Record<string, unknown>): Pr
 export async function AppStateRuntimeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('app_state_runtime_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function PlayerSessionLifecycleHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_session_lifecycle_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function PlayerControllerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_controller_ops_handle', { inputJson: JSON.stringify(args) });
+}

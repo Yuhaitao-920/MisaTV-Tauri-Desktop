@@ -316,3 +316,5 @@ pub mod local_store_catalog;
 pub mod app_state_profile_ops;
 pub mod app_state_viewer_ops;
 pub mod app_state_runtime_ops;
+pub mod player_session_lifecycle;
+pub mod player_controller_ops;

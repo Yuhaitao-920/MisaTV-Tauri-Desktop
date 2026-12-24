@@ -6942,3 +6942,17 @@ pub fn app_state_runtime_ops_handle(input_json: String) -> Result<serde_json::Va
         .map_err(|e| format!("invalid app_state_runtime_ops input: {e}"))?;
     Ok(services::app_state_runtime_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn player_session_lifecycle_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_session_lifecycle input: {e}"))?;
+    Ok(services::player_session_lifecycle::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_controller_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_controller_ops input: {e}"))?;
+    Ok(services::player_controller_ops::handle(&q))
+}

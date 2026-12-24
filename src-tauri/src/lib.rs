@@ -649,6 +649,8 @@ pub fn run() {
             commands::app_state_profile_ops_handle,
             commands::app_state_viewer_ops_handle,
             commands::app_state_runtime_ops_handle,
+            commands::player_session_lifecycle_handle,
+            commands::player_controller_ops_handle,
             commands::video_download_lifecycle_handle,
             commands::member_runtime_host_handle,
             commands::local_store_scope_handle,
