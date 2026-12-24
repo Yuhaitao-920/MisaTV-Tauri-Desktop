@@ -212,6 +212,7 @@ import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from '.
 import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, type ConfigProfile } from './api';
 import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
+import { showRepoPicker } from './repo-picker';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import {
   flowActiveGate, isFlowDeviceOnline, normalizeFlowManualAddress,
@@ -741,7 +742,7 @@ function renderPrefetchSettingsDialog(): void {
   el.innerHTML = `
     <div class="dialog" style="width:min(520px,92vw)">
       <h2>下载与连播预取</h2>
-      <p>对齐上游 PrefetchSettings：默认关闭，高流量预取需主动开启；预算不足或网络不满足时只预热当前集，不下载整段。</p>
+      <p>Windows 上预存单码率 HLS 清单和首片，或视频直链、同一网盘代理的开头（最多 4 MB），不代表整集可离线观看。不会为预取触发登录、付费、网页嗅探或外部应用。</p>
       <div class="chip-row" id="pf-mode">
         ${(['off', 'next', 'nextTwo'] as const).map((m) =>
           `<button class="btn-ghost btn-ghost--sm ${cur.prefetch.mode === m ? 'is-on' : ''}" data-mode="${m}">${PREFETCH_MODE_LABELS[m]}</button>`).join('')}
@@ -751,9 +752,10 @@ function renderPrefetchSettingsDialog(): void {
         <input id="pf-wifi" type="checkbox" ${cur.prefetch.wifiOnly ? 'checked' : ''} />
       </label>
       <label class="setting-item setting-item--toggle">
-        <span class="setting-item__label">看完自动清理缓存<small>仅清理符合条件的托管可清理缓存</small></span>
+        <span class="setting-item__label">看完自动清理托管缓存<small>默认关闭；开启后仅清理符合条件、未被保留/共享/占用的托管可清理内容</small></span>
         <input id="pf-auto-clean" type="checkbox" ${cur.autoCleanWatched ? 'checked' : ''} />
       </label>
+      <div class="set-hint" style="margin:4px 0 8px">保留项、外部原片、未完成任务和共享引用不受自动清理影响。</div>
       <div class="search-bar" style="margin-top:10px"><input id="pf-space" type="number" min="0" value="${cur.prefetch.spaceLimitMb}" placeholder="预取空间上限 MB（0=不限制但仍要求可判断）" /></div>
       <div class="search-bar" style="margin-top:8px"><input id="pf-traffic" type="number" min="0" value="${cur.prefetch.trafficLimitMb}" placeholder="预取流量上限 MB" /></div>
       <div class="search-bar" style="margin-top:8px"><input id="pf-quota" type="number" min="0" value="${cur.cacheQuotaMb}" placeholder="流式缓存配额 MB" /></div>
@@ -764,9 +766,15 @@ function renderPrefetchSettingsDialog(): void {
     </div>`;
   document.body.appendChild(el);
   let mode = cur.prefetch.mode;
-  const sync = () => el.querySelectorAll<HTMLElement>('#pf-mode [data-mode]').forEach((b) => {
-    b.classList.toggle('is-on', b.dataset.mode === mode);
-  });
+  const sync = () => {
+    el.querySelectorAll<HTMLElement>('#pf-mode [data-mode]').forEach((b) => {
+      b.classList.toggle('is-on', b.dataset.mode === mode);
+    });
+    el.querySelectorAll<HTMLInputElement>('#pf-wifi, #pf-space, #pf-traffic').forEach((input) => {
+      input.disabled = mode === 'off';
+    });
+  };
+  sync();
   el.querySelectorAll<HTMLElement>('#pf-mode [data-mode]').forEach((b) => b.addEventListener('click', () => {
     mode = b.dataset.mode as typeof mode;
     sync();
@@ -4325,6 +4333,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'site-favorites':
       openSiteFavoritesDialog();
+      return;
+    case 'repo-picker':
+      void showRepoPicker({ onActivated: () => { homeCategoryCache.clear(); void renderTab(); } });
       return;
     case 'live-open': {
       const idx = Number(feature.slice('live-open:'.length));

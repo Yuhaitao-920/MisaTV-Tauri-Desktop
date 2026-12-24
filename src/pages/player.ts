@@ -50,6 +50,7 @@ import { parseVttIndex, findVttCue, PreviewImageCache, type VttIndex } from '../
 import { parsePrefetchSettings, prefetchBudget, migratedDownloadSettings } from '../prefetch-settings';
 import { createTimelineSource, createCancel, type CompositeTimelineSource, type TimelineCancel, type TimelineUnitLoader } from '../timeline-source';
 import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../timeline-budget';
+import { paintTimelineMarks, clearTimelineMarks, type TimelineMark } from '../timeline-preview-painter';
 import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
 import { loudnessFilterForMpv } from '../audio-loudness';
 import { frameCaptureHandle } from '../api';
@@ -718,15 +719,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (leftEl) {
       const left = sleepRemainingMs(sleepState, Date.now());
       leftEl.textContent = left === null
-        ? '已设为「播完当前视频后暂停」，不会自动连播下一集'
-        : `剩余 ${formatSleepDuration(left)}，到点自动暂停`;
+        ? '当前设置：播完这一集后暂停，不会自动连播。'
+        : `剩余 ${formatSleepDuration(left)}，到点自动暂停。`;
     }
     const label = sleepBtn?.querySelector<HTMLElement>('.player-text-btn__label');
     if (label) {
       const left = sleepRemainingMs(sleepState, Date.now());
       label.textContent = left === null
-        ? (active ? '播完暂停' : '睡眠')
-        : (active ? formatSleepDuration(left) : '睡眠');
+        ? (active ? '本集播完' : '睡眠')
+        : (active ? `剩余 ${formatSleepDuration(left)}` : '睡眠');
     }
   };
   const armSleep = (mode: 'off' | 'endOfVideo' | number) => {
@@ -767,11 +768,16 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       { m: 30, label: '30 分钟' },
       { m: 45, label: '45 分钟' },
       { m: 60, label: '60 分钟' },
-      { m: 90, label: '90 分钟' },
-      { m: 'endOfVideo', label: '播完当前视频' },
+      { m: 90, label: '1 小时 30 分' },
+      { m: 120, label: '2 小时' },
+      { m: 'endOfVideo', label: '播完当前视频后暂停（不连播）' },
     ];
     const left = sleepRemainingMs(sleepState, Date.now());
     sheet.innerHTML = `<div class="player-sheet__head">睡眠定时 <button data-sheet-close>✕</button></div>
+      <div class="set-hint" style="margin-bottom:8px">${isSleepTimerActive(sleepState)
+        ? (left === null ? '当前设置：播完这一集后暂停，不会自动连播。' : `剩余 ${formatSleepDuration(left)}，到点自动暂停。`)
+        : '到点自动暂停播放，适合躺着看片时使用。'}</div>
+      <div class="panel__title">定时时长</div>
       <div class="setting-chips">
         ${opts.map((o) => {
           const selected = o.m === 'off'
@@ -782,7 +788,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           return `<button class="setting-chip${selected ? ' is-active' : ''}" data-sleep-mode="${o.m}">${o.label}</button>`;
         }).join('')}
       </div>
-      ${isSleepTimerActive(sleepState) ? `<div class="panel__title" id="sleep-left">${left === null ? '已设为「播完当前视频后暂停」，不会自动连播下一集' : `剩余 ${formatSleepDuration(left)}，到点自动暂停`}</div>` : ''}`;
+      <div class="set-hint" style="margin-top:8px">「播完当前视频」会跳过自动连播，等你自己决定看下一集。</div>
+      ${isSleepTimerActive(sleepState) ? `<div class="panel__title" id="sleep-left">${left === null ? '当前设置：播完这一集后暂停，不会自动连播。' : `剩余 ${formatSleepDuration(left)}，到点自动暂停。`}</div>` : ''}`;
     sheet.style.display = 'block';
     sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
     sheet.querySelectorAll<HTMLElement>('[data-sleep-mode]').forEach((b) =>
@@ -2023,18 +2030,31 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   /** 章节刻度（对齐上游 timeline_preview/chapter_timeline.dart）。 */
   let chapters: Array<{ title: string; time: number }> = [];
   let chaptersForDuration = 0;
+  let markSignature = '';
   const renderChapters = () => {
     if (!chaptersEl) return;
-    if (!s.timelinePreview || !chapters.length || !duration || duration <= 0) {
+    if (!s.timelinePreview || !duration || duration <= 0) {
       chaptersEl.innerHTML = '';
+      clearTimelineMarks(progress);
+      chaptersForDuration = 0;
+      markSignature = '';
       return;
     }
-    if (chaptersForDuration === duration && chaptersEl.childElementCount) return;
+    const chapterRows = chapters.filter((c) => c.time >= 0 && c.time <= duration);
+    const marks: TimelineMark[] = [
+      ...chapterRows.map((c) => ({ atUs: Math.round(c.time * 1_000_000), kind: 'chapter' as const })),
+      ...(ctx.bookmarks ?? [])
+        .filter((b) => b.positionMs >= 0 && b.positionMs <= duration * 1000)
+        .map((b) => ({ atUs: Math.round(b.positionMs * 1000), kind: 'bookmark' as const })),
+    ];
+    const signature = `${duration}|${marks.length}|${marks.map((m) => `${m.kind}:${m.atUs}`).join(',')}`;
+    if (chaptersForDuration === duration && chaptersEl.childElementCount === chapterRows.length && markSignature === signature) return;
     chaptersForDuration = duration;
-    chaptersEl.innerHTML = chapters
-      .filter((c) => c.time >= 0 && c.time <= duration)
+    markSignature = signature;
+    chaptersEl.innerHTML = chapterRows
       .map((c) => `<span class="player-chapter" style="left:${((c.time / duration) * 100).toFixed(3)}%" title="${esc(c.title)}"></span>`)
       .join('');
+    void paintTimelineMarks(progress, marks, Math.round(duration * 1_000_000)).catch(() => {});
   };
   // 本地 WebVTT 缩略图索引（对齐上游 timeline_preview/local_vtt_index.dart）：
   // 只读取视频同目录的 <stem>.vtt 与同目录图片 cue，由后端转 data URL 交付。

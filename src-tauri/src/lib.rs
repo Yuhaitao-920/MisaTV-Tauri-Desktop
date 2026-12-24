@@ -495,6 +495,21 @@ pub fn run() {
             commands::immersive_metrics_handle,
             commands::follow_format_handle,
             commands::media_info_compat_handle,
+            commands::app_theme_handle,
+            commands::family_allowed_works_handle,
+            commands::family_backup_handle,
+            commands::follow_panels_handle,
+            commands::follow_reminder_panel_handle,
+            commands::folder_browse_handle,
+            commands::live_catchup_sheet_handle,
+            commands::live_ua_policy_handle,
+            commands::offline_record_tile_handle,
+            commands::prefetch_controls_handle,
+            commands::repo_picker_handle,
+            commands::site_favorites_handle,
+            commands::sleep_timer_sheet_handle,
+            commands::text_utils_handle,
+            commands::timeline_preview_painter_handle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

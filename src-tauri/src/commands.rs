@@ -5720,6 +5720,111 @@ pub fn media_info_compat_handle(input_json: String) -> Result<serde_json::Value,
     Ok(services::media_info_compat::handle(&q))
 }
 
+#[tauri::command]
+pub fn app_theme_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_theme input: {e}"))?;
+    Ok(services::app_theme::handle(&q))
+}
+
+#[tauri::command]
+pub fn family_allowed_works_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid family_allowed_works input: {e}"))?;
+    Ok(services::family_allowed_works::handle(&q))
+}
+
+#[tauri::command]
+pub fn family_backup_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid family_backup input: {e}"))?;
+    Ok(services::family_backup::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_panels_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_panels input: {e}"))?;
+    Ok(services::follow_panels::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_reminder_panel_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_reminder_panel input: {e}"))?;
+    Ok(services::follow_reminder_panel::handle(&q))
+}
+
+#[tauri::command]
+pub fn folder_browse_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid folder_browse input: {e}"))?;
+    Ok(services::folder_browse::handle(&q))
+}
+
+#[tauri::command]
+pub fn live_catchup_sheet_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid live_catchup_sheet input: {e}"))?;
+    Ok(services::live_catchup_sheet::handle(&q))
+}
+
+#[tauri::command]
+pub fn live_ua_policy_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid live_ua_policy input: {e}"))?;
+    Ok(services::live_ua_policy::handle(&q))
+}
+
+#[tauri::command]
+pub fn offline_record_tile_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid offline_record_tile input: {e}"))?;
+    Ok(services::offline_record_tile::handle(&q))
+}
+
+#[tauri::command]
+pub fn prefetch_controls_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid prefetch_controls input: {e}"))?;
+    Ok(services::prefetch_controls::handle(&q))
+}
+
+#[tauri::command]
+pub fn repo_picker_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid repo_picker input: {e}"))?;
+    Ok(services::repo_picker::handle(&q))
+}
+
+#[tauri::command]
+pub fn site_favorites_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid site_favorites input: {e}"))?;
+    Ok(services::site_favorites::handle(&q))
+}
+
+#[tauri::command]
+pub fn sleep_timer_sheet_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid sleep_timer_sheet input: {e}"))?;
+    Ok(services::sleep_timer_sheet::handle(&q))
+}
+
+#[tauri::command]
+pub fn text_utils_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid text_utils input: {e}"))?;
+    Ok(services::text_utils::handle(&q))
+}
+
+#[tauri::command]
+pub fn timeline_preview_painter_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid timeline_preview_painter input: {e}"))?;
+    Ok(services::timeline_preview_painter::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

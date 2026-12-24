@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.15';
+export const APP_VERSION = 'v3.16';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -353,6 +353,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="sub-action" data-action="import-zip">${icons.archive} 本地包 ZIP</button>
           <button class="sub-action" data-action="sub-history">${icons.history} 订阅历史（${handlers.historyCount ?? (subs.length || 1)}）</button>
           <button class="sub-action" data-action="import-live-file">${icons.live} 导入本地直播源</button>
+          <button class="sub-action" data-action="repo-picker">${icons.library} 切换仓库 / 订阅</button>
           <button class="sub-action" data-action="merge-export">${icons.merge} 合并导出</button>
         </div>
         ${subBody}

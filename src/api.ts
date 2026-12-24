@@ -3904,3 +3904,50 @@ export async function followFormatHandle(args: Record<string, unknown>): Promise
 export async function mediaInfoCompatHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('media_info_compat_handle', { inputJson: JSON.stringify(args) });
 }
+
+// ---- v3.16：对齐上游剩余成套真缺口的 15 项封装 ----
+export async function textUtilsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('text_utils_handle', { inputJson: JSON.stringify(args) });
+}
+export async function liveUaPolicyHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('live_ua_policy_handle', { inputJson: JSON.stringify(args) });
+}
+export async function liveCatchupSheetHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('live_catchup_sheet_handle', { inputJson: JSON.stringify(args) });
+}
+export async function sleepTimerSheetHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('sleep_timer_sheet_handle', { inputJson: JSON.stringify(args) });
+}
+export async function siteFavoritesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('site_favorites_handle', { inputJson: JSON.stringify(args) });
+}
+export async function repoPickerHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('repo_picker_handle', { inputJson: JSON.stringify(args) });
+}
+export async function offlineRecordTileHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('offline_record_tile_handle', { inputJson: JSON.stringify(args) });
+}
+export async function prefetchControlsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('prefetch_controls_handle', { inputJson: JSON.stringify(args) });
+}
+export async function timelinePreviewPainterHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('timeline_preview_painter_handle', { inputJson: JSON.stringify(args) });
+}
+export async function familyAllowedWorksHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('family_allowed_works_handle', { inputJson: JSON.stringify(args) });
+}
+export async function familyBackupHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('family_backup_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followPanelsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_panels_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followReminderPanelHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_reminder_panel_handle', { inputJson: JSON.stringify(args) });
+}
+export async function folderBrowseHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('folder_browse_handle', { inputJson: JSON.stringify(args) });
+}
+export async function appThemeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_theme_handle', { inputJson: JSON.stringify(args) });
+}
