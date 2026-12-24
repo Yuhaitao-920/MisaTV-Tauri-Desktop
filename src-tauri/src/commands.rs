@@ -6349,3 +6349,163 @@ pub fn tv_assist_types_handle(input_json: String) -> Result<serde_json::Value, S
         .map_err(|e| format!("invalid tv_assist_types input: {e}"))?;
     Ok(services::tv_assist_types::handle(&q))
 }
+
+
+#[tauri::command]
+pub fn custom_subtitle_provider_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid custom_subtitle_provider input: {e}"))?;
+    Ok(services::custom_subtitle_provider::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn dav_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid dav_rules input: {e}"))?;
+    Ok(services::dav_rules::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn drive_cookie_input_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid drive_cookie_input input: {e}"))?;
+    Ok(services::drive_cookie_input::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn drive_cookie_merge_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid drive_cookie_merge input: {e}"))?;
+    Ok(services::drive_cookie_merge::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn esm_transform_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid esm_transform input: {e}"))?;
+    Ok(services::esm_transform::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn external_players_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid external_players input: {e}"))?;
+    Ok(services::external_players::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn flow_payload_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid flow_payload input: {e}"))?;
+    Ok(services::flow_payload::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn hls_playlist_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid hls_playlist input: {e}"))?;
+    Ok(services::hls_playlist::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn json_repair_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid json_repair input: {e}"))?;
+    Ok(services::json_repair::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn kazumi_rule_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid kazumi_rule input: {e}"))?;
+    Ok(services::kazumi_rule::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn local_vtt_index_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid local_vtt_index input: {e}"))?;
+    Ok(services::local_vtt_index::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn movie_parser_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid movie_parser input: {e}"))?;
+    Ok(services::movie_parser::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn party_media_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid party_media input: {e}"))?;
+    Ok(services::party_media::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn play_result_parser_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_result_parser input: {e}"))?;
+    Ok(services::play_result_parser::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn subtitle_archive_kind_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_archive_kind input: {e}"))?;
+    Ok(services::subtitle_archive_kind::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn subtitle_offset_files_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_offset_files input: {e}"))?;
+    Ok(services::subtitle_offset_files::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn subtitle_package_store_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_package_store input: {e}"))?;
+    Ok(services::subtitle_package_store::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn tv_assist_push_wait_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_push_wait input: {e}"))?;
+    Ok(services::tv_assist_push_wait::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn uc_tv_token_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid uc_tv_token input: {e}"))?;
+    Ok(services::uc_tv_token::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn url_utils_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid url_utils input: {e}"))?;
+    Ok(services::url_utils::handle(&q))
+}

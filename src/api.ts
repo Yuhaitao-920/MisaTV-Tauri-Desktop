@@ -4159,3 +4159,83 @@ export async function trackLanguageHandle(args: Record<string, unknown>): Promis
 export async function tvAssistTypesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('tv_assist_types_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function customSubtitleProviderHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('custom_subtitle_provider_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function davRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('dav_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function driveCookieInputHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('drive_cookie_input_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function driveCookieMergeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('drive_cookie_merge_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function esmTransformHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('esm_transform_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function externalPlayersHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('external_players_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function flowPayloadHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('flow_payload_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function hlsPlaylistHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('hls_playlist_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function jsonRepairHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('json_repair_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function kazumiRuleHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('kazumi_rule_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function localVttIndexHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('local_vtt_index_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function movieParserHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('movie_parser_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function partyMediaHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('party_media_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playResultParserHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_result_parser_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function subtitleArchiveKindHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_archive_kind_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function subtitleOffsetFilesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_offset_files_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function subtitlePackageStoreHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_package_store_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function tvAssistPushWaitHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_push_wait_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function ucTvTokenHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('uc_tv_token_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function urlUtilsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('url_utils_handle', { inputJson: JSON.stringify(args) });
+}
