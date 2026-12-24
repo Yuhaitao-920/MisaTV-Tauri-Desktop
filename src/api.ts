@@ -4423,3 +4423,23 @@ export async function JsSpiderStateHandle(args: Record<string, unknown>): Promis
 export async function MediaLibraryServiceStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('media_library_service_state_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function AppStateAggregationHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('app_state_aggregation_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function LocalStoreScopeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('local_store_scope_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function MemberRuntimeHostHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('member_runtime_host_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function VideoDownloadLifecycleHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('video_download_lifecycle_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function JarSpiderHostHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('jar_spider_host_handle', { inputJson: JSON.stringify(args) });
+}

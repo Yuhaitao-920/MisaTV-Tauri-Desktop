@@ -303,3 +303,8 @@ pub mod boss_key_state;
 pub mod content_filter_state;
 pub mod js_spider_state;
 pub mod media_library_service_state;
+pub mod app_state_aggregation;
+pub mod local_store_scope;
+pub mod member_runtime_host;
+pub mod video_download_lifecycle;
+pub mod jar_spider_host;

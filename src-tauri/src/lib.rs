@@ -640,6 +640,11 @@ pub fn run() {
             commands::content_filter_state_handle,
             commands::js_spider_state_handle,
             commands::media_library_service_state_handle,
+            commands::jar_spider_host_handle,
+            commands::video_download_lifecycle_handle,
+            commands::member_runtime_host_handle,
+            commands::local_store_scope_handle,
+            commands::app_state_aggregation_handle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

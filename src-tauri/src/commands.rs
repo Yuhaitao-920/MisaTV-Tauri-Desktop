@@ -6851,3 +6851,38 @@ pub fn media_library_service_state_handle(input_json: String) -> Result<serde_js
         .map_err(|e| format!("invalid media_library_service_state input: {e}"))?;
     Ok(services::media_library_service_state::handle(&q))
 }
+
+#[tauri::command]
+pub fn app_state_aggregation_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid app_state_aggregation input: {e}"))?;
+    Ok(services::app_state_aggregation::handle(&q))
+}
+
+#[tauri::command]
+pub fn local_store_scope_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid local_store_scope input: {e}"))?;
+    Ok(services::local_store_scope::handle(&q))
+}
+
+#[tauri::command]
+pub fn member_runtime_host_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid member_runtime_host input: {e}"))?;
+    Ok(services::member_runtime_host::handle(&q))
+}
+
+#[tauri::command]
+pub fn video_download_lifecycle_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid video_download_lifecycle input: {e}"))?;
+    Ok(services::video_download_lifecycle::handle(&q))
+}
+
+#[tauri::command]
+pub fn jar_spider_host_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid jar_spider_host input: {e}"))?;
+    Ok(services::jar_spider_host::handle(&q))
+}
