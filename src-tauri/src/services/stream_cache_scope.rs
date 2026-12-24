@@ -225,22 +225,52 @@ fn hash_file(path: &Path) -> Result<String, String> {
     Ok(stream_cache::sha256_hex(&bytes))
 }
 
+fn rejection(member: &str, device_level: bool, is_child: bool, code: &str, message: &str) -> Value {
+    json!({
+        "memberId": member,
+        "isChild": is_child,
+        "deviceLevel": device_level,
+        "rejected": true,
+        "rejectReason": code,
+        "rejectMessage": message,
+        "matchedEntries": 0,
+        "matchedBytes": 0,
+        "clearedEntries": 0,
+        "reclaimedBytes": 0,
+        "skippedEntries": 0,
+        "untouchedOtherEntries": 0,
+        "remainingBytes": 0,
+        "items": [],
+    })
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
+    let member = s(q, "memberId").trim().to_string();
+    let device_level = b(q, "deviceLevel");
+    let is_child = b(q, "isChild");
     let expectations: Option<HashMap<String, Value>> = q.get("expectations").and_then(Value::as_object)
         .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
     match action {
-        "preview" => preview(
-            s(q, "memberId"), b(q, "deviceLevel"), b(q, "isChild"), b(q, "includeRetained"),
-        ),
-        "clearScope" => clear_scope(
-            s(q, "memberId"), b(q, "deviceLevel"), b(q, "isChild"), b(q, "includeRetained"),
-            expectations.as_ref(),
-        ),
-        "compressScope" => compress_scope(
-            s(q, "memberId"), b(q, "deviceLevel"), b(q, "isChild"),
-            i(q, "quotaBytes"),
-        ),
+        "preview" => preview(&member, device_level, is_child, b(q, "includeRetained")),
+        "clearScope" => {
+            if is_child && device_level {
+                return rejection(&member, device_level, is_child, "childNotAllowed", "儿童档案不能执行设备级缓存清理");
+            }
+            if member.is_empty() || member.contains('\\') || member.contains('/') {
+                return rejection(&member, device_level, is_child, "memberRequired", "缺少当前档案，未执行清理");
+            }
+            clear_scope(&member, device_level, is_child, b(q, "includeRetained"), expectations.as_ref())
+        }
+        "compressScope" => {
+            if is_child && device_level {
+                return rejection(&member, device_level, is_child, "childNotAllowed", "儿童档案不能执行设备级缓存压缩");
+            }
+            if member.is_empty() || member.contains('\\') || member.contains('/') {
+                return rejection(&member, device_level, is_child, "memberRequired", "缺少当前档案，未执行清理");
+            }
+            compress_scope(&member, device_level, is_child, i(q, "quotaBytes"))
+        }
         "migrateLegacy" => json!({ "changed": stream_cache::migrate_legacy_metadata() }),
         _ => json!({ "error": "unknown stream_cache_scope action" }),
     }

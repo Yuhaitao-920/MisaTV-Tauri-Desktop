@@ -87,6 +87,17 @@ fn http() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+/// 手动跟随重定向所需的「不自动跳转」客户端（本工程 reqwest 未开 `redirect` feature，
+/// 不能调用 `RequestBuilder::redirect`，只能在 ClientBuilder 上设置 Policy::none）。
+fn http_no_redirect() -> Result<reqwest::Client, String> {
+    crate::services::proxy::client_builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .danger_accept_invalid_certs(true)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("static baidu regex")
 }
@@ -542,7 +553,7 @@ async fn share_list_once(
     headers.insert("User-Agent".into(), DL_UA.into());
     headers.insert("Referer".into(), REF.into());
     // 手动跟随重定向：避免自动跟随丢掉客户端 UA 导致 CDN 403。
-    if let Some(invalid) = probe_shared_direct(client, &dlink, &headers).await {
+    if let Some(invalid) = probe_shared_direct(&dlink, &headers).await {
         return ShareListAttempt::fail(format!("免转存直链不可用（{invalid}）"));
     }
     ShareListAttempt {
@@ -555,10 +566,12 @@ async fn share_list_once(
 /// Range 预探测 `bytes=0-0`：必须 206 + `bytes 0-0/<总长>` + 非 text/json/xml。
 /// 只看响应头，最多 5 跳且整条链 12 秒预算；跨源剥离 Cookie/Authorization。
 async fn probe_shared_direct(
-    client: &reqwest::Client,
     url: &str,
     headers: &BTreeMap<String, String>,
 ) -> Option<String> {
+    let Ok(client) = http_no_redirect() else {
+        return Some("无法创建 Range 探测客户端".into());
+    };
     let sensitive = ["cookie", "cookie2", "authorization", "proxy-authorization", "www-authenticate", "proxy-authenticate"];
     let origin = reqwest::Url::parse(url).ok()?;
     let mut current = origin.clone();
@@ -570,7 +583,6 @@ async fn probe_shared_direct(
         let mut req = client
             .get(current.clone())
             .header("Range", "bytes=0-0")
-            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(8));
         let cross_origin = current.scheme() != origin.scheme()
             || current.host_str() != origin.host_str()
