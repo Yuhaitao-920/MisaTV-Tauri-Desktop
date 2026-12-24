@@ -5930,6 +5930,111 @@ pub fn viewer_identity_handle(input_json: String) -> Result<serde_json::Value, S
     Ok(services::viewer_identity::handle(&q))
 }
 
+#[tauri::command]
+pub fn cache_quota_sync_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid cache_quota_sync input: {e}"))?;
+    Ok(services::cache_quota_sync::handle(&q))
+}
+
+#[tauri::command]
+pub fn danmaku_search_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid danmaku_search input: {e}"))?;
+    Ok(services::danmaku_search::handle(&q))
+}
+
+#[tauri::command]
+pub fn danmaku_service_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid danmaku_service_rules input: {e}"))?;
+    Ok(services::danmaku_service_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn danmaku_selection_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid danmaku_selection input: {e}"))?;
+    Ok(services::danmaku_selection::handle(&q))
+}
+
+#[tauri::command]
+pub fn detail_opener_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid detail_opener_rules input: {e}"))?;
+    Ok(services::detail_opener_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn history_episode_index_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid history_episode_index input: {e}"))?;
+    Ok(services::history_episode_index::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_library_platform_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_library_platform_rules input: {e}"))?;
+    Ok(services::media_library_platform_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_server_history_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_server_history input: {e}"))?;
+    Ok(services::media_server_history::handle(&q))
+}
+
+#[tauri::command]
+pub fn next_episode_preload_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid next_episode_preload_rules input: {e}"))?;
+    Ok(services::next_episode_preload_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_chrome_prefs_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_chrome_prefs input: {e}"))?;
+    Ok(services::player_chrome_prefs::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_sheet_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_sheet_rules input: {e}"))?;
+    Ok(services::player_sheet_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn source_web_fallback_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid source_web_fallback input: {e}"))?;
+    Ok(services::source_web_fallback::handle(&q))
+}
+
+#[tauri::command]
+pub fn subtitle_package_cache_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid subtitle_package_cache input: {e}"))?;
+    Ok(services::subtitle_package_cache::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_danmaku_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_danmaku input: {e}"))?;
+    Ok(services::tv_assist_danmaku::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_file_store_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_file_store input: {e}"))?;
+    Ok(services::tv_file_store::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

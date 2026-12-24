@@ -3998,3 +3998,48 @@ export async function portableAppDataHandle(args: Record<string, unknown>): Prom
 export async function viewerIdentityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('viewer_identity_handle', { inputJson: JSON.stringify(args) });
 }
+export async function cacheQuotaSyncHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('cache_quota_sync_handle', { inputJson: JSON.stringify(args) });
+}
+export async function danmakuSearchHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('danmaku_search_handle', { inputJson: JSON.stringify(args) });
+}
+export async function danmakuServiceRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('danmaku_service_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function danmakuSelectionHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('danmaku_selection_handle', { inputJson: JSON.stringify(args) });
+}
+export async function detailOpenerRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('detail_opener_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function historyEpisodeIndexHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('history_episode_index_handle', { inputJson: JSON.stringify(args) });
+}
+export async function mediaLibraryPlatformRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_library_platform_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function mediaServerHistoryHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_server_history_handle', { inputJson: JSON.stringify(args) });
+}
+export async function nextEpisodePreloadRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('next_episode_preload_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function playerChromePrefsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_chrome_prefs_handle', { inputJson: JSON.stringify(args) });
+}
+export async function playerSheetRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_sheet_rules_handle', { inputJson: JSON.stringify(args) });
+}
+export async function sourceWebFallbackHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('source_web_fallback_handle', { inputJson: JSON.stringify(args) });
+}
+export async function subtitlePackageCacheHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('subtitle_package_cache_handle', { inputJson: JSON.stringify(args) });
+}
+export async function tvAssistDanmakuHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_danmaku_handle', { inputJson: JSON.stringify(args) });
+}
+export async function tvFileStoreHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_file_store_handle', { inputJson: JSON.stringify(args) });
+}

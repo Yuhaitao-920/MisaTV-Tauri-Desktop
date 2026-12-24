@@ -2096,3 +2096,34 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .marquee-copy { flex: 0 0 auto; white-space: nowrap; }
 @keyframes misatv-marquee { from { transform: translateX(0); } to { transform: translateX(calc(-1 * var(--marquee-shift, 200px))); } }
 @media (pointer: coarse) { .marquee-track { animation: none; } }
+
+/* 手动弹幕搜索两级弹窗（对齐上游 DanmakuSearchDialog 520×520） */
+.dm-search-overlay { z-index: 2400; }
+.dm-search-dialog {
+  width: 520px; max-width: 94vw; height: 520px; max-height: 88vh;
+  display: flex; flex-direction: column; gap: 10px; padding: 14px;
+  background: var(--card, #181c22); color: var(--text, #eee);
+  border: 1px solid var(--divider, rgba(255,255,255,.12)); border-radius: 14px;
+  box-shadow: 0 18px 48px rgba(0,0,0,.45);
+}
+.dm-search__header { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.dm-search__title { flex: 1; font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-search__controls { display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
+.dm-search__query, .dm-search__filter { display: flex; gap: 8px; align-items: center; }
+.dm-search__query input, .dm-search__filter input {
+  flex: 1; min-width: 0; height: 36px; padding: 0 10px;
+  background: var(--card-2, rgba(127,127,127,.08)); color: var(--text, #eee);
+  border: 1px solid var(--divider, rgba(255,255,255,.14)); border-radius: 8px; font: inherit;
+}
+.dm-search__loading { font-size: 12px; color: var(--accent, #6c8cff); }
+.dm-search__message { font-size: 12px; color: var(--danger, #ff6b6b); }
+.dm-search__list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.dm-search__row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; padding: 10px 12px; border: 0; border-radius: 8px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.dm-search__row:hover { background: var(--accent-soft, rgba(108,140,255,.12)); }
+.dm-search__row.is-selected { color: var(--accent, #6c8cff); font-weight: 600; }
+.dm-search__row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-search__row small { flex: 0 0 auto; font-size: 12px; opacity: .72; }

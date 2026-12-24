@@ -21,8 +21,9 @@ import {
   type DanmakuStyle,
 } from '../danmaku-style';
 import { parseDanmakuResponse, type DanmakuItem } from '../danmaku-parse';
-import { readDanmakuEndpoints } from '../danmaku-endpoints';
+import { readDanmakuEndpoints, seasonOf } from '../danmaku-endpoints';
 import { DanmakuLaneSet, danmakuLookback, shouldResetSchedule } from '../danmaku-schedule';
+import { showDanmakuSearchDialog } from '../danmaku-search';
 import { BufferWatch } from '../buffer-watch';
 import { loadSidecar, sortSidecars, type SubtitleSidecar } from '../subtitle-sidecar';
 import { channelGridColumns, channelGridOffsetFor } from '../channel-grid';
@@ -395,6 +396,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn player-text-btn" id="btn-offline-download" title="离线下载（对齐上游 video_download）">${icons.download}<span class="player-text-btn__label">下载</span></button>
             <button class="icon-btn player-text-btn" id="btn-screenshot" title="画面截图（对齐上游 frame_capture）">${icons.crop}<span class="player-text-btn__label">截图</span></button>
             <button class="icon-btn player-text-btn" id="btn-danmaku" title="字幕">${icons.subtitle}<span class="player-text-btn__label">字幕</span></button>
+            <button class="icon-btn player-text-btn" id="btn-danmaku-search" title="搜索弹幕（对齐上游 DanmakuSearchDialog）">${icons.search ?? icons.subtitle}<span class="player-text-btn__label">搜弹幕</span></button>
             <button class="icon-btn player-text-btn" id="btn-skip" title="跳过片头/片尾">${icons.timer}<span class="player-text-btn__label">跳过</span></button>
             <button class="icon-btn player-text-btn" id="btn-rate" title="倍速">${icons.speed}<span class="player-text-btn__label">${settings.defaultRate.toFixed(2).replace(/0$/, '')}×</span></button>
             ${(ctx.qualities?.length ?? 0) > 1 ? `<button class="icon-btn player-text-btn" id="btn-quality" title="清晰度（本次取链可选）">${icons.filter}<span class="player-text-btn__label">${esc(ctx.qualityLabel || '清晰度')}</span></button>` : ''}
@@ -1535,6 +1537,28 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     else danmaku.push('弹幕已开启');
   };
   dmBtn?.addEventListener('click', (e) => { e.stopPropagation(); setDm(!dmOn); });
+
+  // 手动两级「搜索弹幕」（对齐上游 DanmakuSearchDialog：作品 → 剧集 → 取到弹幕后应用）。
+  const dmSearchBtn = root.querySelector<HTMLButtonElement>('#btn-danmaku-search');
+  dmSearchBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const keyword = (ctx.vod?.name || ctx.title || '').trim();
+    const episode = String(ctx.episodeIndex !== undefined ? ctx.episodeIndex + 1 : 1);
+    void showDanmakuSearchDialog({
+      keyword,
+      episode,
+      season: seasonOf(ctx.title) ?? seasonOf(keyword),
+    }).then((selection) => {
+      if (!selection) return;
+      const items = selection.items as DanmakuItem[];
+      if (!items.length) return;
+      if (items.some((x) => x.timed)) items.sort((a, b) => a.time - b.time);
+      remoteDanmaku.splice(0, remoteDanmaku.length, ...items);
+      dmIndex = 0;
+      setDm(true);
+      toast(`弹幕已加载 ${items.length} 条（${selection.candidate.sourceName}）`);
+    }).catch(() => toast('弹幕搜索失败，请检查设置中的弹幕接口'));
+  });
 
   // 字幕静音（对齐上游 a037d44 subtitle_part.dart `_subtitleMuted`）：
   // 关闭时保留已选字幕、临时文件与时间偏移，仅切换内核活动轨，重新开启可立即恢复。
