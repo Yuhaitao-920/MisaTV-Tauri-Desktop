@@ -308,3 +308,8 @@ pub mod local_store_scope;
 pub mod member_runtime_host;
 pub mod video_download_lifecycle;
 pub mod jar_spider_host;
+pub mod play_diagnosis_recorder;
+pub mod proxy_bridge_reader;
+pub mod jar_serve_host_runtime;
+pub mod tv_assist_contract_v2;
+pub mod local_store_catalog;

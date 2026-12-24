@@ -4443,3 +4443,23 @@ export async function VideoDownloadLifecycleHandle(args: Record<string, unknown>
 export async function JarSpiderHostHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('jar_spider_host_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function PlayDiagnosisRecorderHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_diagnosis_recorder_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function ProxyBridgeReaderHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('proxy_bridge_reader_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function JarServeHostRuntimeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('jar_serve_host_runtime_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function TvAssistContractV2Handle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_contract_v2_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function LocalStoreCatalogHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('local_store_catalog_handle', { inputJson: JSON.stringify(args) });
+}

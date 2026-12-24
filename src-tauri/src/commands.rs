@@ -6886,3 +6886,38 @@ pub fn jar_spider_host_handle(input_json: String) -> Result<serde_json::Value, S
         .map_err(|e| format!("invalid jar_spider_host input: {e}"))?;
     Ok(services::jar_spider_host::handle(&q))
 }
+
+#[tauri::command]
+pub fn play_diagnosis_recorder_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_diagnosis_recorder input: {e}"))?;
+    Ok(services::play_diagnosis_recorder::handle(&q))
+}
+
+#[tauri::command]
+pub fn proxy_bridge_reader_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid proxy_bridge_reader input: {e}"))?;
+    Ok(services::proxy_bridge_reader::handle(&q))
+}
+
+#[tauri::command]
+pub fn jar_serve_host_runtime_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid jar_serve_host_runtime input: {e}"))?;
+    Ok(services::jar_serve_host_runtime::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_contract_v2_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_contract_v2 input: {e}"))?;
+    Ok(services::tv_assist_contract_v2::handle(&q))
+}
+
+#[tauri::command]
+pub fn local_store_catalog_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid local_store_catalog input: {e}"))?;
+    Ok(services::local_store_catalog::handle(&q))
+}
