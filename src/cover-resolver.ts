@@ -7,6 +7,7 @@
  * 请求间隔 120ms，避免把豆瓣打成 403。
  */
 import { fetchText, relayImageUrl } from './api';
+import { cleanMetadataTitle, stripSeasonSuffix } from './artwork-metadata';
 
 export type CoverLookup = (name: string, year: string) => Promise<string | null>;
 
@@ -43,10 +44,9 @@ export function cleanDoubanSearchTitle(raw: string): string {
 }
 
 export function doubanMatchTitle(raw: string): string {
-  return cleanDoubanSearchTitle(raw)
-    .replace(/\s*第\s*[0-9一二三四五六七八九十两]+\s*[季部]\s*$/, '')
+  const cleaned = cleanMetadataTitle(cleanDoubanSearchTitle(raw));
+  return stripSeasonSuffix(cleaned)
     .replace(/\s*(?:season|series)\s*[0-9]{1,2}\s*$/i, '')
-    .replace(/\s*S[0-9]{1,2}\s*$/i, '')
     .trim();
 }
 

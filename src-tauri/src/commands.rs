@@ -5494,6 +5494,93 @@ pub fn player_fit_decide(input_json: String) -> Result<serde_json::Value, String
     Ok(services::player_fit::decide(&q))
 }
 
+
+// ---- v3.13：对齐上游 0b0938e921aa 的 12 项纯决策模块 ----
+
+#[tauri::command]
+pub fn magnet_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid magnet rules input: {e}"))?;
+    Ok(services::magnet_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn baidu_share_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid baidu share rules input: {e}"))?;
+    Ok(services::baidu_share_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn proxy_host_policy_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid proxy host policy input: {e}"))?;
+    Ok(services::proxy_host_policy::handle(&q))
+}
+
+#[tauri::command]
+pub fn js_asset_key_resolve(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid js asset key input: {e}"))?;
+    Ok(services::js_asset_key::handle(&q))
+}
+
+#[tauri::command]
+pub fn syncplay_endpoint_parse(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid syncplay endpoint input: {e}"))?;
+    Ok(services::syncplay_endpoint::handle(&q))
+}
+
+#[tauri::command]
+pub fn node_cat_vod_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid node cat vod rules input: {e}"))?;
+    Ok(services::node_cat_vod_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn artwork_metadata_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid artwork metadata input: {e}"))?;
+    Ok(services::artwork_metadata::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_defaults_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player defaults input: {e}"))?;
+    Ok(services::player_defaults::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_group_rules_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow group rules input: {e}"))?;
+    Ok(services::follow_group_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_library_member_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media library member input: {e}"))?;
+    Ok(services::media_library_member::handle(&q))
+}
+
+#[tauri::command]
+pub fn cat_vod_script_validate(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid cat vod script input: {e}"))?;
+    Ok(services::cat_vod_script_rules::handle(&q))
+}
+
+#[tauri::command]
+pub fn live_key_map_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid live key map input: {e}"))?;
+    Ok(services::live_key_map::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

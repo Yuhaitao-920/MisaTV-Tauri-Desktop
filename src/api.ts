@@ -3779,3 +3779,63 @@ export async function playerFitDecide(args: Record<string, unknown>): Promise<{
 }> {
   return invoke('player_fit_decide', { inputJson: JSON.stringify(args) });
 }
+
+// ---- v3.13：对齐上游 0b0938e921aa 的 12 项纯决策封装 ----
+
+export async function magnetRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('magnet_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function baiduShareRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('baidu_share_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function proxyHostPolicyDecide(args: Record<string, unknown>): Promise<{
+  local: boolean; private: boolean; proxyFor: string; noProxy: string;
+}> {
+  return invoke('proxy_host_policy_decide', { inputJson: JSON.stringify(args) });
+}
+
+export async function jsAssetKeyResolve(api: string): Promise<{ assetKey: string | null }> {
+  return invoke('js_asset_key_resolve', { inputJson: JSON.stringify({ api }) });
+}
+
+export async function syncplayEndpointParse(input: string): Promise<{
+  host: string; port: number; label: string; official: boolean; startTls: boolean;
+}> {
+  return invoke('syncplay_endpoint_parse', { inputJson: JSON.stringify({ input }) });
+}
+
+export async function nodeCatVodRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('node_cat_vod_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function artworkMetadataHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('artwork_metadata_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playerDefaultsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_defaults_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function followGroupRulesHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_group_rules_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function mediaLibraryMemberDecide(args: Record<string, unknown>): Promise<{
+  allowed: boolean; reason: string;
+}> {
+  return invoke('media_library_member_decide', { inputJson: JSON.stringify(args) });
+}
+
+export async function catVodScriptValidate(args: Record<string, unknown>): Promise<{
+  ok: boolean; text: string; error: string;
+}> {
+  return invoke('cat_vod_script_validate', { inputJson: JSON.stringify(args) });
+}
+
+export async function liveKeyMapDecide(args: Record<string, unknown>): Promise<{
+  action: string; digit: number | null;
+}> {
+  return invoke('live_key_map_decide', { inputJson: JSON.stringify(args) });
+}

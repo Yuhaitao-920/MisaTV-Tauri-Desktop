@@ -9,6 +9,7 @@ import {
   syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
   createPartyInvite, parsePartyInvite,
+  syncplayEndpointParse, baiduShareRulesHandle,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
   type SyncplayState, type SyncplayEvent,
@@ -500,6 +501,14 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
     const url = el.querySelector<HTMLInputElement>('#sh-url')!.value.trim();
     let cookie = el.querySelector<HTMLInputElement>('#sh-cookie')!.value.trim();
     if (!url) { result.textContent = '请填写分享链接'; return; }
+    // 上游 baidu_native.dart：只有 surl 而无完整凭据时原生解链必定失败，提前给出人话提示。
+    if (provider === 'baidu') {
+      const hint = await baiduShareRulesHandle({ action: 'looksLikeShare', text: url }).catch(() => null);
+      if (hint && hint.looksLikeShare === false) {
+        result.textContent = '这不是完整的百度分享链接（缺少 shareId/uk 或提取码），请粘贴完整分享地址或 CAT ++ 描述串';
+        return;
+      }
+    }
     if (!cookie) cookie = signedIn(accountOf(accounts, provider))
       ? (accountOf(accounts, provider)!.cookie || accountOf(accounts, provider)!.token || accountOf(accounts, provider)!.session || '')
       : '';
@@ -520,7 +529,17 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
           if (handlers.onOpenUrl) { handlers.onOpenUrl(row.dataset.stream!, row.dataset.name!); el.remove(); }
         });
       });
-    } catch (e) { result.textContent = `解析失败：${String(e)}`; }
+    } catch (e) {
+      const text = String(e);
+      const errno = /errno\s*[:=]\s*(-?\d+)/i.exec(text);
+      if (provider === 'baidu' && errno) {
+        const hint = await baiduShareRulesHandle({ action: 'errno', errno: Number(errno[1]) }).catch(() => null);
+        const why = typeof hint?.message === 'string' ? hint.message : '';
+        result.textContent = `解析失败（errno ${errno[1]}）：${why || text}`;
+      } else {
+        result.textContent = `解析失败：${text}`;
+      }
+    }
   });
 }
 
@@ -902,11 +921,18 @@ async function syncplayDialog(handlers: FeatureHandlers = {}) {
     });
     result.querySelector('[data-connect]')?.addEventListener('click', async () => {
       const endpoint = (result.querySelector<HTMLInputElement>('#sp-endpoint')!.value).trim() || 'syncplay.pl:8996';
+      // 对齐上游 syncplay_endpoint.dart：官方端点强制 STARTTLS，非法端点提前拦住。
+      const parsedEp = await syncplayEndpointParse(endpoint).catch(() => null);
+      if (!parsedEp || !parsedEp.host) {
+        feed.push({ who: '错误', text: '服务器地址格式应为 host:port（IPv6 用 [::1]:8996）' });
+        render();
+        return;
+      }
       const user = (result.querySelector<HTMLInputElement>('#sp-user')!.value).trim() || '观众';
       const room = (result.querySelector<HTMLInputElement>('#sp-room')!.value).trim() || 'misatv';
       try {
         state = await syncplayConnect(endpoint, room, user, null);
-        feed.push({ who: '系统', text: `正在连接 ${endpoint} · 房间 ${room}` });
+        feed.push({ who: '系统', text: `正在连接 ${parsedEp.label} · 房间 ${room}${parsedEp.startTls ? '（官方端点 STARTTLS）' : '（自建端点，明文）'}` });
         render();
       } catch (e) { feed.push({ who: '错误', text: String(e) }); render(); }
     });

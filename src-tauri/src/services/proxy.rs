@@ -18,7 +18,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-const NO_PROXY: &str = "localhost,127.0.0.1,::1";
+/// 与上游 `proxy_runtime_io.dart::isPrivateHost` 对齐：本机与私有网段直连，不走外网代理。
+fn no_proxy() -> String {
+    super::proxy_host_policy::no_proxy_string()
+}
 
 fn default_type() -> String {
     "http".into()
@@ -390,7 +393,7 @@ pub fn client_builder() -> reqwest::ClientBuilder {
         proxy_url(&config)
     };
     let with_auth = |p: reqwest::Proxy| {
-        let p = p.no_proxy(reqwest::NoProxy::from_string(NO_PROXY));
+        let p = p.no_proxy(reqwest::NoProxy::from_string(&no_proxy()));
         if config.username.trim().is_empty() {
             p
         } else {
@@ -433,7 +436,7 @@ pub fn blocking_client_builder() -> reqwest::blocking::ClientBuilder {
         proxy_url(&config)
     };
     let with_auth = |p: reqwest::Proxy| {
-        let p = p.no_proxy(reqwest::NoProxy::from_string(NO_PROXY));
+        let p = p.no_proxy(reqwest::NoProxy::from_string(&no_proxy()));
         if config.username.trim().is_empty() {
             p
         } else {

@@ -25,33 +25,17 @@ pub struct BtInfo {
     pub trackers: Vec<String>,
 }
 
-/// 解析 magnet:?xt=urn:btih:<hash>&dn=<name>&tr=<tracker>
+/// 解析 magnet:?xt=urn:btih:<hash>&dn=<name>&tr=<tracker>。
+/// 对齐上游 `services/torrent/magnet.dart`：40 hex 与 32 base32 均归一为 40 小写 hex，
+/// tracker 去重并保持出现顺序；`+` 不当空格（tracker 里合法出现 `+`）。
 pub fn parse_magnet(uri: &str) -> Result<BtInfo, String> {
-    if !uri.starts_with("magnet:") {
-        return Err("不是 magnet 链接".to_string());
-    }
-    let query = uri.split_once('?').map(|(_, q)| q).unwrap_or("");
-    let mut info_hash = None;
-    let mut display_name = None;
-    let mut trackers = Vec::new();
-    for pair in query.split('&') {
-        let (k, v) = match pair.split_once('=') {
-            Some(p) => p,
-            None => continue,
-        };
-        let decoded = percent_decode(v);
-        match k {
-            "xt" if decoded.starts_with("urn:btih:") => info_hash = Some(decoded[9..].to_string()),
-            "dn" => display_name = Some(decoded),
-            "tr" => trackers.push(decoded),
-            _ => {}
-        }
-    }
+    let info = super::magnet_rules::parse_magnet_info(uri)
+        .ok_or_else(|| "不是有效的 magnet 链接（缺少合法 btih）".to_string())?;
     Ok(BtInfo {
         is_magnet: true,
-        info_hash,
-        display_name,
-        trackers,
+        info_hash: Some(info.info_hash),
+        display_name: if info.display_name.is_empty() { None } else { Some(info.display_name) },
+        trackers: info.trackers,
     })
 }
 
