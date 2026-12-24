@@ -6683,3 +6683,171 @@ pub fn play_diagnosis_recent_handle(input_json: String) -> Result<serde_json::Va
         .map_err(|e| format!("invalid play_diagnosis_recent input: {e}"))?;
     Ok(services::play_diagnosis_recent::handle(&q))
 }
+
+#[tauri::command]
+pub fn next_episode_preload_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid next_episode_preload_state input: {e}"))?;
+    Ok(services::next_episode_preload_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn migration_drill_io_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid migration_drill_io input: {e}"))?;
+    Ok(services::migration_drill_io::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_operation_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_operation input: {e}"))?;
+    Ok(services::tv_assist_operation::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_server_sync_queue_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_server_sync_queue input: {e}"))?;
+    Ok(services::media_server_sync_queue::handle(&q))
+}
+
+#[tauri::command]
+pub fn player_assistant_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player_assistant_state input: {e}"))?;
+    Ok(services::player_assistant_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_book_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_book_state input: {e}"))?;
+    Ok(services::follow_book_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn viewer_progress_service_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid viewer_progress_service input: {e}"))?;
+    Ok(services::viewer_progress_service::handle(&q))
+}
+
+#[tauri::command]
+pub fn local_relay_io_ext_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid local_relay_io_ext input: {e}"))?;
+    Ok(services::local_relay_io_ext::handle(&q))
+}
+
+#[tauri::command]
+pub fn local_import_io_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid local_import_io input: {e}"))?;
+    Ok(services::local_import_io::handle(&q))
+}
+
+#[tauri::command]
+pub fn discover_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid discover_state input: {e}"))?;
+    Ok(services::discover_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_session_host_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_session_host input: {e}"))?;
+    Ok(services::tv_assist_session_host::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_action_router_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_action_router input: {e}"))?;
+    Ok(services::tv_assist_action_router::handle(&q))
+}
+
+#[tauri::command]
+pub fn xunlei_cloud_auth_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid xunlei_cloud_auth input: {e}"))?;
+    Ok(services::xunlei_cloud_auth::handle(&q))
+}
+
+#[tauri::command]
+pub fn file_dialog_io_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid file_dialog_io input: {e}"))?;
+    Ok(services::file_dialog_io::handle(&q))
+}
+
+#[tauri::command]
+pub fn watch_party_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid watch_party_state input: {e}"))?;
+    Ok(services::watch_party_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn runtime_install_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid runtime_install_state input: {e}"))?;
+    Ok(services::runtime_install_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn viewer_progress_merge_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid viewer_progress_merge_state input: {e}"))?;
+    Ok(services::viewer_progress_merge_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn hero_fonts_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid hero_fonts_state input: {e}"))?;
+    Ok(services::hero_fonts_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn lan_discovery_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid lan_discovery_state input: {e}"))?;
+    Ok(services::lan_discovery_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn portable_app_data_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid portable_app_data_state input: {e}"))?;
+    Ok(services::portable_app_data_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn boss_key_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid boss_key_state input: {e}"))?;
+    Ok(services::boss_key_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn content_filter_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid content_filter_state input: {e}"))?;
+    Ok(services::content_filter_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn js_spider_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid js_spider_state input: {e}"))?;
+    Ok(services::js_spider_state::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_library_service_state_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_library_service_state input: {e}"))?;
+    Ok(services::media_library_service_state::handle(&q))
+}

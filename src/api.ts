@@ -4327,3 +4327,99 @@ export async function updateRevealHandle(args: Record<string, unknown>): Promise
 export async function playDiagnosisRecentHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('play_diagnosis_recent_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function NextEpisodePreloadStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('next_episode_preload_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function MigrationDrillIoHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('migration_drill_io_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function TvAssistOperationHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_operation_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function MediaServerSyncQueueHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_server_sync_queue_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function PlayerAssistantStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('player_assistant_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function FollowBookStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_book_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function ViewerProgressServiceHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('viewer_progress_service_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function LocalRelayIoExtHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('local_relay_io_ext_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function LocalImportIoHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('local_import_io_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function DiscoverStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('discover_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function TvAssistSessionHostHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_session_host_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function TvAssistActionRouterHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_action_router_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function XunleiCloudAuthHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('xunlei_cloud_auth_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function FileDialogIoHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('file_dialog_io_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function WatchPartyStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('watch_party_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function RuntimeInstallStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('runtime_install_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function ViewerProgressMergeStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('viewer_progress_merge_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function HeroFontsStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('hero_fonts_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function LanDiscoveryStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('lan_discovery_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function PortableAppDataStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('portable_app_data_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function BossKeyStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('boss_key_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function ContentFilterStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('content_filter_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function JsSpiderStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('js_spider_state_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function MediaLibraryServiceStateHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_library_service_state_handle', { inputJson: JSON.stringify(args) });
+}
