@@ -4,7 +4,7 @@
  * 本项目不内置任何影视源，数据全部来自使用者订阅。
  */
 import { icons } from '../components/icons';
-import { relayImageUrl, type Vod, type VodCategory, type VodList } from '../api';
+import { relayImageUrl, immersiveMetricsHandle, type Vod, type VodCategory, type VodList } from '../api';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -194,6 +194,17 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     });
   });
 
+  // 对齐上游 ImmersiveMetrics：按窗口尺寸同步断点与焦点设计令牌。
+  void applyImmersiveMetrics(root);
+  if (root.dataset.imMetricsBound !== '1') {
+    root.dataset.imMetricsBound = '1';
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => void applyImmersiveMetrics(root), 160);
+    });
+  }
+
   // 更新时间显示
   const clock = root.querySelector<HTMLElement>('#im-clock');
   if (clock) {
@@ -204,4 +215,40 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     tick();
     setInterval(tick, 30_000);
   }
+}
+
+/**
+ * 按上游 ImmersiveMetrics / ImmersiveTokens 同步沉浸页的断点与焦点 CSS 变量。
+ * 桌面窗口尺寸变化时防抖重算，避免硬编码宽度与上游大屏布局漂移。
+ */
+export async function applyImmersiveMetrics(root: HTMLElement): Promise<void> {
+  const rect = root.getBoundingClientRect();
+  const width = Math.max(320, rect.width || window.innerWidth);
+  const height = Math.max(320, rect.height || window.innerHeight);
+  const [m, t] = await Promise.all([
+    immersiveMetricsHandle({ action: 'metrics', width, height, topPadding: 0, sidePadding: 0 }),
+    immersiveMetricsHandle({ action: 'tokens' }),
+  ]);
+  const colors = (t.colors ?? {}) as Record<string, string>;
+  const focus = (t.focus ?? {}) as Record<string, number>;
+  const vars: Record<string, string> = {
+    '--im-gutter': `${m.gutter ?? 56}px`,
+    '--im-chrome-gutter': `${m.chromeGutter ?? 28}px`,
+    '--im-wide-gutter': `${m.wideGutter ?? 64}px`,
+    '--im-content-top': `${m.contentTop ?? 98}px`,
+    '--im-hero-height': `${m.heroHeight ?? 420}px`,
+    '--im-hero-title-size': `${m.heroTitleSize ?? 58}px`,
+    '--im-rail-width': `${m.railCollapsedWidth ?? 76}px`,
+    '--im-rail-expanded-width': `${m.railExpandedWidth ?? 232}px`,
+    '--im-shelf-card-width': `${m.shelfCardWidth ?? 168}px`,
+    '--im-live-tile-width': `${m.liveTileWidth ?? 232}px`,
+    '--im-canvas': colors.canvas ?? '#101216',
+    '--im-surface1': colors.surface1 ?? '#191C22',
+    '--im-surface2': colors.surface2 ?? '#252932',
+    '--im-focus-ring-width': `${focus.ringWidth ?? 3}px`,
+    '--im-focus-scale-card': String(focus.scaleCard ?? 1.08),
+  };
+  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
+  root.dataset.imCompact = m.compact ? '1' : '0';
+  root.dataset.imUseRail = m.useRail ? '1' : '0';
 }

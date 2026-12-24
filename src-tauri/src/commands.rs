@@ -5643,6 +5643,83 @@ pub fn discover_vocab_decide(input_json: String) -> Result<serde_json::Value, St
     Ok(services::discover_vocab::handle(&q))
 }
 
+#[tauri::command]
+pub fn js_curl_http_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid js_curl_http input: {e}"))?;
+    Ok(services::js_curl_http::handle(&q))
+}
+
+#[tauri::command]
+pub fn download_identity_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_identity input: {e}"))?;
+    Ok(services::download_identity::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_host_store_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_host_store input: {e}"))?;
+    Ok(services::follow_host_store::handle(&q))
+}
+
+#[tauri::command]
+pub fn frame_capture_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid frame_capture input: {e}"))?;
+    Ok(services::frame_capture::handle(&q))
+}
+
+#[tauri::command]
+pub fn audio_loudness_capability_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid audio_loudness_capability input: {e}"))?;
+    Ok(services::audio_loudness_capability::handle(&q))
+}
+
+#[tauri::command]
+pub fn backup_restore_flow_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid backup_restore_flow input: {e}"))?;
+    Ok(services::backup_restore_flow::handle(&q))
+}
+
+#[tauri::command]
+pub fn default_external_player_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid default_external_player input: {e}"))?;
+    Ok(services::default_external_player::handle(&q))
+}
+
+#[tauri::command]
+pub fn archive_extract_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid archive_extract input: {e}"))?;
+    Ok(services::archive_extract::handle(&q))
+}
+
+#[tauri::command]
+pub fn immersive_metrics_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid immersive_metrics input: {e}"))?;
+    Ok(services::immersive_metrics::handle(&q))
+}
+
+#[tauri::command]
+pub fn follow_format_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid follow_format input: {e}"))?;
+    Ok(services::follow_format::handle(&q))
+}
+
+#[tauri::command]
+pub fn media_info_compat_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid media_info_compat input: {e}"))?;
+    Ok(services::media_info_compat::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

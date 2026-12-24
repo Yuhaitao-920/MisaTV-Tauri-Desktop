@@ -18,6 +18,8 @@ import {
   homeCacheAge,
   importBackup,
   validateBackup,
+  backupRestoreFlowHandle,
+  defaultExternalPlayerHandle,
   importLive,
   importLiveText,
   downloadUpdate,
@@ -222,7 +224,7 @@ import {
   sortKazumiIndex, toggleKazumiSelection, kazumiToggleAllLabel, mergeKazumiSelection, kazumiRuleName,
 } from './kazumi-picker';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
-import { bindSettings, renderSettings, APP_VERSION, WINDOWS_DECODER_LABELS, TEXTURE_LIMIT_LABELS, type SettingsPageKey } from './pages/settings';
+import { bindSettings, renderSettings, initLoudnessCapability, APP_VERSION, WINDOWS_DECODER_LABELS, TEXTURE_LIMIT_LABELS, type SettingsPageKey } from './pages/settings';
 import { PLAYER_FIT_OPTIONS, playerFitLabel } from './player-fit';
 import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
 import { bindPlayer, renderPlayer, setSyncplayActive, type LivePlayerInfo, type LiveLine } from './pages/player';
@@ -1243,6 +1245,14 @@ function renderBackupImportDialog() {
       const recheck = await validateBackup(validatedText);
       if (!recheck.canImport) {
         showToast('备份校验未通过，未导入');
+        return;
+      }
+      // 对齐上游 applyBackupRestore：应用前通过四态流程再次校验，确认按钮不能绕过校验。
+      const flow = await backupRestoreFlowHandle({
+        action: 'confirm', rawText: validatedText, confirmed: true,
+      });
+      if (flow.outcome !== 'ready') {
+        showToast(String(flow.message || '备份校验未通过，未导入'));
         return;
       }
       await importBackup(validatedText, true);
@@ -5585,11 +5595,12 @@ async function enterLocalPlayer(
 ) {
   if (!path.trim()) return;
   const settings = store.state?.settings ?? ({} as AppSettings);
-  if (settings.player && settings.player !== 'libmpv') {
+  const localExternalStart = await externalPlayerStartSeconds(settings.player, path, (settings.thirdPartyPlayer ?? '').trim(), !!settings.incognito);
+  if (localExternalStart !== null) {
     const exe = (settings.thirdPartyPlayer ?? '').trim();
     try {
       if (exe) {
-        if (await launchExternalPlayer(exe, path, 0)) { showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`); return; }
+        if (await launchExternalPlayer(exe, path, localExternalStart)) { showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`); return; }
       } else {
         await openExternal(path);
         showToast('已在系统默认播放器中打开');
@@ -5830,7 +5841,8 @@ async function doEnterPlayer(
   // 默认播放器选择：非内置时交给第三方 exe（对齐上游 defaultPlayer=custom/mpv + launchExternalPlayer）。
   // 未指定 exe 则回退系统默认打开；启动失败时回退内置 mpv，不让用户「点了没反应」。
   const settings = store.state?.settings ?? ({} as AppSettings);
-  if (settings.player && settings.player !== 'libmpv') {
+  const vodExternalStart = await externalPlayerStartSeconds(settings.player, currentPlayUrl, (settings.thirdPartyPlayer ?? '').trim(), !!settings.incognito);
+  if (vodExternalStart !== null) {
     const exe = (settings.thirdPartyPlayer ?? '').trim();
     try {
       // 对齐上游 cast_part.dart::_externalPlaylistPath：多集时生成选集 M3U（当前集排首位），
@@ -5842,7 +5854,7 @@ async function doEnterPlayer(
         if (pl.path) externalTarget = pl.path;
       }
       if (exe) {
-        const ok = await launchExternalPlayer(exe, externalTarget, 0);
+        const ok = await launchExternalPlayer(exe, externalTarget, vodExternalStart);
         if (ok) {
           showToast(`已在 ${externalPlayerDisplayName(exe)} 中打开`);
           return; // 外部播放器接手：不进内置播放器页、不写观看历史。
@@ -6342,6 +6354,28 @@ function formatBytesLocal(n: number): string {
 }
 
 await store.init();
+// 对齐上游 AudioLoudnessCapability：启动即探测当前播放内核是否真实支持响度归一与峰值保护。
+void initLoudnessCapability();
+
+/** 对齐上游 DefaultExternalPlayer.tryOpen：所有播放入口统一走默认播放器决策。 */
+async function externalPlayerStartSeconds(
+  setting: string | undefined,
+  url: string,
+  exe: string,
+  incognito: boolean,
+): Promise<number | null> {
+  if (!setting || setting === 'libmpv') return null;
+  if (!exe) return 0; // 兼容桌面端「未指定 exe → 系统默认播放器」行为
+  try {
+    const d = await defaultExternalPlayerHandle({
+      action: 'decide', setting, playable: true, parse: 0,
+      url, customPath: exe, incognito,
+    });
+    return d.useExternal === true ? Number(d.startSeconds || 0) : null;
+  } catch {
+    return 0;
+  }
+}
 // 同步 Yaozhi MPV 扩展的真实安装状态（对齐上游 MpvExtension.isInstalled）。
 void mpvExtensionStatus().then((st) => {
   const s = store.state?.settings;

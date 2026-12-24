@@ -25,7 +25,9 @@ pub fn parse_follow_episode_token(raw: &str) -> Value {
         if let Some(e) = rest.find('E') {
             let season_str = rest[..e].trim();
             let ep_str = rest[e + 1..].trim();
-            if (season_str.is_empty() || season_str.chars().all(|c| c.is_ascii_digit()))
+            if (season_str.is_empty()
+                || season_str == "-"
+                || season_str.chars().all(|c| c.is_ascii_digit()))
                 && !ep_str.is_empty()
                 && ep_str.chars().all(|c| c.is_ascii_digit())
             {

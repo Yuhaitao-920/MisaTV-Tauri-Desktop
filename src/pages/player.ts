@@ -52,6 +52,8 @@ import { createTimelineSource, createCancel, type CompositeTimelineSource, type 
 import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../timeline-budget';
 import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
 import { loudnessFilterForMpv } from '../audio-loudness';
+import { frameCaptureHandle } from '../api';
+import { VolumeHud } from '../volume-hud';
 
 /** 一起看是否已连接房间（由 main.ts 订阅 syncplay-state 更新）。 */
 let syncplayActive = false;
@@ -1491,11 +1493,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     toast('已加入下载队列，可在「下载管理」查看进度');
   });
 
-  // 截图（对齐上游 frame_capture）：复用 mpv screenshot。
+  // 截图（对齐上游 frame_capture / frame_storage_io）：mpv 出帧后按上游命名唯一落盘。
   root.querySelector<HTMLButtonElement>('#btn-screenshot')?.addEventListener('click', async (e) => {
     e.stopPropagation();
-    try { const p = await mpv.screenshot(); ctx.onScreenshot?.(p); toast('画面已保存'); }
-    catch { toast('截图失败'); }
+    try {
+      const p = await mpv.screenshot();
+      const supportDir = p.replace(/[\\/][^\\/]+$/, '');
+      const res = await frameCaptureHandle({
+        action: 'store', supportDir, title: ctx.title, sourcePath: p, nowMs: Date.now(), seq: 1,
+      });
+      const saved = res.ok && typeof res.path === 'string' ? res.path : p;
+      ctx.onScreenshot?.(saved);
+      toast('画面已保存');
+    } catch { toast('截图失败'); }
   });
 
   // 画面比例（对齐上游 models/player_fit.dart 的 6 档 TVBox 菜单）
@@ -1764,11 +1774,18 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     if (defaultKw) await doSearch();
   };
 
-  // 截图
+  // 截图（对齐上游 frame_storage_io 唯一命名）
   root.querySelector('#btn-screenshot')?.addEventListener('click', async (e) => {
     e.stopPropagation();
-    try { const p = await mpv.screenshot(); toast(p ? `已截图：${p.split('/').pop()}` : '已截图'); }
-    catch { toast('截图失败'); }
+    try {
+      const p = await mpv.screenshot();
+      const supportDir = p.replace(/[\\/][^\\/]+$/, '');
+      const res = await frameCaptureHandle({
+        action: 'store', supportDir, title: ctx.title, sourcePath: p, nowMs: Date.now(), seq: 1,
+      });
+      const saved = res.ok && typeof res.path === 'string' ? res.path : p;
+      toast(saved ? `已截图：${saved.split(/[\\/]/).pop()}` : '已截图');
+    } catch { toast('截图失败'); }
   });
 
   // 全屏按钮：对齐上游桌面端的窗口级全屏。
@@ -2247,6 +2264,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   let persistVolumeTimer = 0;
   const volumeIcon = () => (volume <= 0 ? icons.volumeOff : volume < 50 ? icons.volumeDown : icons.volume);
   const volumeToggleBtn = root.querySelector<HTMLButtonElement>('#btn-volume-toggle');
+  const volumeHud = new VolumeHud(root);
   const setVolume = (v: number, flash = true) => {
     volume = Math.min(100, Math.max(0, Math.round(v)));
     if (volume > 0) lastVolume = volume;
@@ -2261,6 +2279,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     volumeText.textContent = `${volume}%`;
     if (volumeToggleBtn) volumeToggleBtn.innerHTML = volumeIcon();
     if (!flash) return;
+    volumeHud.show(volume / 100);
     volumeBox.style.display = 'flex';
     clearTimeout((volumeBox as unknown as { _t?: number })._t!);
     (volumeBox as unknown as { _t?: number })._t = window.setTimeout(() => (volumeBox.style.display = 'none'), 1200);

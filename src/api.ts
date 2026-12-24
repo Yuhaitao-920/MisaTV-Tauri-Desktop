@@ -3870,3 +3870,37 @@ export async function ConfigParserRulesDecide(args: Record<string, unknown>): Pr
 export async function DiscoverVocabDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('discover_vocab_decide', { inputJson: JSON.stringify(args) });
 }
+// ---- v3.15：对齐上游全量缺失符号审计的 11 项封装 ----
+export async function jsCurlHttpHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('js_curl_http_handle', { inputJson: JSON.stringify(args) });
+}
+export async function downloadIdentityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_identity_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followHostStoreHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_host_store_handle', { inputJson: JSON.stringify(args) });
+}
+export async function frameCaptureHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('frame_capture_handle', { inputJson: JSON.stringify(args) });
+}
+export async function audioLoudnessCapabilityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('audio_loudness_capability_handle', { inputJson: JSON.stringify(args) });
+}
+export async function backupRestoreFlowHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('backup_restore_flow_handle', { inputJson: JSON.stringify(args) });
+}
+export async function defaultExternalPlayerHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('default_external_player_handle', { inputJson: JSON.stringify(args) });
+}
+export async function archiveExtractHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('archive_extract_handle', { inputJson: JSON.stringify(args) });
+}
+export async function immersiveMetricsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('immersive_metrics_handle', { inputJson: JSON.stringify(args) });
+}
+export async function followFormatHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('follow_format_handle', { inputJson: JSON.stringify(args) });
+}
+export async function mediaInfoCompatHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('media_info_compat_handle', { inputJson: JSON.stringify(args) });
+}

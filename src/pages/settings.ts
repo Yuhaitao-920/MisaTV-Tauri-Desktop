@@ -9,6 +9,21 @@ import { defaultSettings, openExternal, normalizeHoldRate, holdRateLabel, extern
 import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
+import { audioLoudnessCapabilityHandle } from '../api';
+
+/** 对齐上游 AudioLoudnessCapability：只有真实支持归一+峰值保护的内核才展示开关。 */
+let loudnessCanOffer = true;
+export async function initLoudnessCapability(): Promise<boolean> {
+  try {
+    const res = await audioLoudnessCapabilityHandle({
+      action: 'toggleDecision', kernel: 'windowsMpv', enabled: true,
+    });
+    loudnessCanOffer = res.canOffer === true;
+  } catch {
+    loudnessCanOffer = true;
+  }
+  return loudnessCanOffer;
+}
 import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
 import { playerFitLabel } from '../player-fit';
 
@@ -26,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.14';
+export const APP_VERSION = 'v3.15';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -442,7 +457,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${valueRow('prefetchNext', '连播预取', (PREFETCH_MODE_LABELS[parsePrefetchSettings(s.downloadSettings).mode] ?? '关闭'), '默认关闭；高流量预取需主动开启，受仅 Wi-Fi / 空间 / 流量预算限制（对齐上游 PrefetchSettings）')}
         ${toggleRow('preloadNext', '预加载下一集首片', s.preloadNext ?? false, '需开启自动连播和边播缓存；播到 70% 后仅预热本机 /chunk 下一集首片 1024B（对齐上游 NextEpisodePreload.due）')}
         ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
-        ${toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_processor，需 mpv 支持 loudnorm）`)}
+        ${loudnessCanOffer ? toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_capability，需 mpv 支持 loudnorm）`) : ''}
         ${toggleRow('timelinePreview', '时间轴预览', s.timelinePreview ?? false, '拖动进度条时显示时间轴缩略图/章节标记（对齐上游 timeline_preview）')}
         ${toggleRow('embeddedSubtitle', '内嵌字幕优先', s.embeddedSubtitle ?? false, '有内嵌字幕时优先选用，再考虑外挂字幕')}
         ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
