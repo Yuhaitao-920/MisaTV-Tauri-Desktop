@@ -318,3 +318,7 @@ pub mod app_state_viewer_ops;
 pub mod app_state_runtime_ops;
 pub mod player_session_lifecycle;
 pub mod player_controller_ops;
+pub mod video_download_manager_ops;
+pub mod hls_fixture_ops;
+pub mod tv_assist_candidate_parsers;
+pub mod detail_page_ops;

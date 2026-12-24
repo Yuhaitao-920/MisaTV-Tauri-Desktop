@@ -6956,3 +6956,31 @@ pub fn player_controller_ops_handle(input_json: String) -> Result<serde_json::Va
         .map_err(|e| format!("invalid player_controller_ops input: {e}"))?;
     Ok(services::player_controller_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn video_download_manager_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid video_download_manager_ops input: {e}"))?;
+    Ok(services::video_download_manager_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn hls_fixture_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid hls_fixture_ops input: {e}"))?;
+    Ok(services::hls_fixture_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn tv_assist_candidate_parsers_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_candidate_parsers input: {e}"))?;
+    Ok(services::tv_assist_candidate_parsers::handle(&q))
+}
+
+#[tauri::command]
+pub fn detail_page_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid detail_page_ops input: {e}"))?;
+    Ok(services::detail_page_ops::handle(&q))
+}

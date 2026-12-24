@@ -4483,3 +4483,19 @@ export async function PlayerSessionLifecycleHandle(args: Record<string, unknown>
 export async function PlayerControllerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('player_controller_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function VideoDownloadManagerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('video_download_manager_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function HlsFixtureOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('hls_fixture_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function TvAssistCandidateParsersHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_candidate_parsers_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function DetailPageOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('detail_page_ops_handle', { inputJson: JSON.stringify(args) });
+}
