@@ -237,9 +237,15 @@ pub struct CacheMeta {
     pub pinned: bool,
     pub retained: bool,
     pub retained_owner: String,
+    pub owner_uncertain: bool,
+    pub local_copy: String,
 }
 
 impl CacheMeta {
+    fn complete(&self) -> bool {
+        self.length > 0 && self.persistable && !self.sha256.is_empty()
+    }
+
     fn to_json(&self) -> Value {
         json!({
             "type": self.content_type.as_str(),
@@ -249,6 +255,8 @@ impl CacheMeta {
             "notPersistableReason": self.not_persistable_reason.as_str(),
             "wholeResource": self.whole_resource,
             "owner": self.owner.as_str(),
+            "ownerUncertain": self.owner_uncertain,
+            "localCopy": self.local_copy.as_str(),
             "touchedAt": self.touched_ms,
             "pinned": self.pinned,
             "retained": self.retained,
@@ -280,6 +288,8 @@ impl CacheMeta {
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
                 .to_string(),
+            owner_uncertain: v.get("ownerUncertain").and_then(|x| x.as_bool()).unwrap_or(false),
+            local_copy: v.get("localCopy").and_then(|x| x.as_str()).unwrap_or("").to_string(),
         })
     }
 }
@@ -634,6 +644,8 @@ impl StreamDiskCache {
             pinned: self.pinned.contains(key),
             retained: self.retained.contains_key(key),
             retained_owner: self.retained.get(key).cloned().unwrap_or_default(),
+            owner_uncertain: false,
+            local_copy: String::new(),
         };
         if fs::rename(&tmp, &entry).is_err() {
             let _ = fs::remove_file(&tmp);
@@ -753,6 +765,79 @@ impl StreamDiskCache {
         }
         out.sort_by(|a, b| b.touched_ms.cmp(&a.touched_ms));
         out
+    }
+
+    /// 带成员归属 / 转换资格 / 本地副本引用的完整条目视图（对齐上游 StreamCacheEntryInfo）。
+    pub fn scoped_entries(&mut self) -> Vec<Value> {
+        self.warm_up();
+        let mut out = Vec::new();
+        for path in self.index.keys() {
+            let key = Self::key_of_path(path);
+            let Some(meta) = self.read_meta(&key) else { continue };
+            let convertible = meta.complete()
+                && meta.persistable
+                && meta.whole_resource
+                && meta.local_copy.is_empty()
+                && !meta.owner_uncertain
+                && is_convertible_content_type(&meta.content_type);
+            out.push(json!({
+                "key": key,
+                "filePath": path.to_string_lossy(),
+                "sizeBytes": meta.length,
+                "lastUsedAtMs": meta.touched_ms,
+                "contentType": meta.content_type,
+                "sha256": meta.sha256,
+                "complete": meta.complete(),
+                "persistable": meta.persistable,
+                "notPersistableReason": meta.not_persistable_reason,
+                "retained": self.retained.contains_key(&key),
+                "pinned": self.pinned.contains(&key),
+                "convertible": convertible,
+                "wholeResource": meta.whole_resource,
+                "owner": meta.owner,
+                "ownerUncertain": meta.owner_uncertain,
+                "hasLocalCopy": !meta.local_copy.is_empty(),
+                "localCopy": meta.local_copy,
+            }));
+        }
+        out.sort_by(|a, b| b["lastUsedAtMs"].as_u64().cmp(&a["lastUsedAtMs"].as_u64()));
+        out
+    }
+
+    pub fn set_owner(&mut self, key: &str, owner: &str, uncertain: bool) -> bool {
+        if !is_valid_key(key) { return false; }
+        let Some(mut meta) = self.read_meta(key) else { return false };
+        meta.owner = owner.to_string();
+        meta.owner_uncertain = uncertain;
+        self.write_meta(key, &meta).is_ok()
+    }
+
+    pub fn set_local_copy(&mut self, key: &str, local_copy: &str) -> bool {
+        if !is_valid_key(key) { return false; }
+        let Some(mut meta) = self.read_meta(key) else { return false };
+        meta.local_copy = local_copy.to_string();
+        self.write_meta(key, &meta).is_ok()
+    }
+
+    pub fn entry_file(&self, key: &str) -> Option<PathBuf> {
+        if !is_valid_key(key) { return None; }
+        let p = self.entry_path(key);
+        p.is_file().then_some(p)
+    }
+
+    /// 旧版本元数据迁移：无 owner 字段的旧条目标记 `ownerUncertain`，保守不跨成员展示。
+    pub fn migrate_legacy_metadata(&mut self) -> usize {
+        self.warm_up();
+        let mut changed = 0usize;
+        for path in self.index.keys() {
+            let key = Self::key_of_path(path);
+            let Some(mut meta) = self.read_meta(&key) else { continue };
+            if meta.owner.is_empty() && !meta.owner_uncertain {
+                meta.owner_uncertain = true;
+                if self.write_meta(&key, &meta).is_ok() { changed += 1; }
+            }
+        }
+        changed
     }
 
     pub fn info(&mut self) -> CacheInfo {
@@ -1030,6 +1115,30 @@ pub fn pin(key: &str, pinned: bool, retained: bool) -> bool {
         c.release_key(key);
         true
     }
+}
+
+pub fn scoped_entries() -> Vec<Value> {
+    global().and_then(|g| g.lock().ok()).map(|mut c| c.scoped_entries()).unwrap_or_default()
+}
+
+pub fn set_owner(key: &str, owner: &str, uncertain: bool) -> bool {
+    global().and_then(|g| g.lock().ok()).map(|mut c| c.set_owner(key, owner, uncertain)).unwrap_or(false)
+}
+
+pub fn set_local_copy(key: &str, local_copy: &str) -> bool {
+    global().and_then(|g| g.lock().ok()).map(|mut c| c.set_local_copy(key, local_copy)).unwrap_or(false)
+}
+
+pub fn entry_file(key: &str) -> Option<PathBuf> {
+    global().and_then(|g| g.lock().ok()).and_then(|c| c.entry_file(key))
+}
+
+pub fn migrate_legacy_metadata() -> usize {
+    global().and_then(|g| g.lock().ok()).map(|mut c| c.migrate_legacy_metadata()).unwrap_or(0)
+}
+
+pub fn remove_by_key(key: &str, allow_retained: bool) -> u64 {
+    global().and_then(|g| g.lock().ok()).map(|mut c| c.remove_entry(key, allow_retained)).unwrap_or(0)
 }
 
 #[cfg(test)]

@@ -52,11 +52,26 @@ pub fn scope_preview(entries: &[Value], member_id: &str, device_level: bool, is_
         total_bytes += size;
         expectations.insert(s(e, "key").into(), expectation_from_entry(e));
         let owner = s(e, "owner");
-        if owner.is_empty() {
-            shared_entries += 1;
-        } else if owner != member_id && !device_level {
-            other_member_entries += 1;
-            continue;
+        if !device_level {
+            // 成员级预览：归属不确定的旧条目、共享条目与其他成员条目一律不动。
+            if b(e, "ownerUncertain") {
+                uncertain_skipped += 1;
+                continue;
+            }
+            if owner.is_empty() {
+                shared_entries += 1;
+                continue;
+            }
+            if owner != member_id {
+                other_member_entries += 1;
+                continue;
+            }
+        } else {
+            if owner.is_empty() {
+                shared_entries += 1;
+            } else if owner != member_id {
+                other_member_entries += 1;
+            }
         }
         if b(e, "pinned") {
             pinned_skipped += 1;
@@ -66,7 +81,7 @@ pub fn scope_preview(entries: &[Value], member_id: &str, device_level: bool, is_
             retained_skipped += 1;
             continue;
         }
-        if b(e, "ownerUncertain") && !device_level {
+        if b(e, "ownerUncertain") {
             uncertain_skipped += 1;
             continue;
         }

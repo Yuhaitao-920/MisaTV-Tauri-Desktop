@@ -8,6 +8,8 @@
 //!    仅使用分享本身允许的 https 地址（不创建订单或转存任务），
 //!    并经本机中继补游客 UA（不带 Cookie / Referer）。
 
+use std::collections::BTreeMap;
+
 use serde_json::{json, Value};
 
 use super::drive_guest::GUEST_BROWSER_UA;
@@ -168,7 +170,7 @@ pub async fn list_guangya_share(link: &str) -> Result<Vec<ShareFile>, String> {
                             }
                         }
                     }
-                    out.push(ShareFile { name, fid, size, is_dir: false, download_url });
+                    out.push(ShareFile { name, fid, size, is_dir: false, download_url, headers: BTreeMap::new() });
                 }
             }
             let has_more = data.get("hasMore").and_then(|v| v.as_bool()).unwrap_or(false);

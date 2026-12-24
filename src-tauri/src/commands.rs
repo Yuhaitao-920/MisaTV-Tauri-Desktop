@@ -6619,3 +6619,67 @@ pub fn follow_catalog_auto_mark_finished(input_json: String) -> Result<serde_jso
         .map_err(|e| format!("invalid follow_catalog_auto_mark_finished input: {e}"))?;
     Ok(services::follow_catalog::decide_follow_auto_mark_on_finished(&q))
 }
+
+
+#[tauri::command]
+pub fn baidu_native_resolve_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid baidu_native_resolve input: {e}"))?;
+    Ok(services::baidu_native_resolve::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn aria2_sidecar_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid aria2_sidecar input: {e}"))?;
+    Ok(services::aria2_sidecar::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn download_manager_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_manager input: {e}"))?;
+    Ok(services::download_manager::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn kazumi_source_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid kazumi_source input: {e}"))?;
+    Ok(services::kazumi_source::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn stream_cache_scope_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid stream_cache_scope input: {e}"))?;
+    Ok(services::stream_cache_scope::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn download_storage_guard_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_storage_guard input: {e}"))?;
+    Ok(services::download_storage_guard::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn update_reveal_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid update_reveal input: {e}"))?;
+    Ok(services::update_reveal::handle(&q))
+}
+
+
+#[tauri::command]
+pub fn play_diagnosis_recent_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid play_diagnosis_recent input: {e}"))?;
+    Ok(services::play_diagnosis_recent::handle(&q))
+}

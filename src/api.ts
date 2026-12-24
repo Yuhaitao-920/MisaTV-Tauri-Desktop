@@ -4295,3 +4295,35 @@ export async function followCatalogStateKeyToken(workId: string, stateKey: strin
 export async function followCatalogAutoMarkFinished(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('follow_catalog_auto_mark_finished', { inputJson: JSON.stringify(args) });
 }
+
+export async function baiduNativeResolveHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('baidu_native_resolve_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function aria2SidecarHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('aria2_sidecar_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function downloadManagerHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_manager_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function kazumiSourceHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('kazumi_source_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function streamCacheScopeHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('stream_cache_scope_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function downloadStorageGuardHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_storage_guard_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function updateRevealHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('update_reveal_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function playDiagnosisRecentHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('play_diagnosis_recent_handle', { inputJson: JSON.stringify(args) });
+}

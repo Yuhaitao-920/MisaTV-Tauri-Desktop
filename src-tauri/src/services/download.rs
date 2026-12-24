@@ -104,6 +104,22 @@ pub(crate) fn report_stage(
     let _ = app.emit("download-progress", payload);
 }
 
+/// 应用数据根目录（由 lib.rs setup 注入，供无 AppHandle 的后台服务复用）。
+static DATA_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn configure_data_dir(dir: &std::path::Path) {
+    let _ = DATA_DIR.set(dir.to_path_buf());
+}
+
+pub fn downloads_dir_str() -> String {
+    let base = DATA_DIR
+        .get()
+        .cloned()
+        .or_else(|| std::env::var("APPDATA").ok().map(|p| PathBuf::from(p).join("com.misatv.rust")))
+        .unwrap_or_else(std::env::temp_dir);
+    base.join("downloads").to_string_lossy().into_owned()
+}
+
 /// 下载根目录：app_data/downloads。始终在受控目录内，杜绝任意路径写入。
 pub fn downloads_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app

@@ -31,6 +31,7 @@ pub fn run() {
             if migration.migrated || migration.webview_migrated {
                 log::info!("旧目录迁移完成: {:?}", migration);
             }
+            services::download::configure_data_dir(&dir);
             services::playback_in_use::configure(&dir.join("playback_in_use.json"));
             services::system_notification::install(app.handle());
             services::app_log::init(&dir.join("logs"));
@@ -607,6 +608,14 @@ pub fn run() {
             commands::viewing_stats_handle,
             commands::follow_catalog_state_key_token,
             commands::follow_catalog_auto_mark_finished,
+            commands::baidu_native_resolve_handle,
+            commands::aria2_sidecar_handle,
+            commands::download_manager_handle,
+            commands::kazumi_source_handle,
+            commands::stream_cache_scope_handle,
+            commands::download_storage_guard_handle,
+            commands::update_reveal_handle,
+            commands::play_diagnosis_recent_handle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

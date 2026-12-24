@@ -876,6 +876,7 @@ pub async fn list_guest_share(provider: &str, text: &str) -> Result<Vec<super::n
             size: f.size,
             is_dir: false,
             download_url: String::new(),
+            headers: BTreeMap::new(),
         })
         .collect())
 }

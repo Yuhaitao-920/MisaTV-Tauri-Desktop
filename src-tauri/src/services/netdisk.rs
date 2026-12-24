@@ -90,6 +90,9 @@ pub struct ShareFile {
     pub is_dir: bool,
     #[serde(default)]
     pub download_url: String,
+    /// 直链防盗链请求头（如百度网盘 dlink 需带网盘客户端 UA/Referer）。
+    #[serde(default)]
+    pub headers: BTreeMap<String, String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -912,6 +915,25 @@ pub async fn resolve_share(provider: &str, share_url: &str, cookie: &str) -> Res
     if provider == "guangya" {
         return super::guangya_share::list_guangya_share(share_url).await;
     }
+    // 百度支持 CAT `++` 描述符 / 自有 fsid 形态，不依赖统一 share_id 提取。
+    if provider == "baidu" {
+        let link = super::baidu_native_resolve::resolve_baidu_direct(share_url, &cookie, "").await;
+        if !link.ok {
+            return Err(link.message);
+        }
+        let name = super::baidu_native_resolve::extract_baidu_shared_file(share_url)
+            .map(|f| f.name)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "百度网盘视频".to_string());
+        return Ok(vec![ShareFile {
+            name,
+            fid: String::new(),
+            size: 0,
+            is_dir: false,
+            download_url: link.url,
+            headers: link.headers,
+        }]);
+    }
     let (pwd_id, passcode) = share_id(share_url);
     if pwd_id.is_empty() {
         return Err("无法从链接中解析分享 ID".to_string());
@@ -1000,6 +1022,7 @@ pdir_fid=0&_page=1&_size=100&_fetch_banner=0&_fetch_share=0&_fetch_total=1&_sort
             size,
             is_dir: false,
             download_url: url,
+            headers: BTreeMap::new(),
         });
     }
     Ok(files)
@@ -1081,6 +1104,7 @@ pdir_fid=0&_page=1&_size=100&_fetch_banner=0&_fetch_share=0&_fetch_total=1&_sort
             size,
             is_dir: false,
             download_url: url,
+            headers: BTreeMap::new(),
         });
     }
     Ok(files)
