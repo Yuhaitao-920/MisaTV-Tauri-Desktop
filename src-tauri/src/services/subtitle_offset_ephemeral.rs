@@ -105,7 +105,7 @@ pub fn handle(args: &Value) -> Value {
         .get("seq")
         .and_then(Value::as_u64)
         .unwrap_or_else(|| SEQ.fetch_add(1, Ordering::Relaxed) + 1);
-    match write_ephemeral(text, offset_ms, original_name, seq) {
+    match write_ephemeral(&text, offset_ms, original_name, seq) {
         Ok(path) => json!({
             "ok": true,
             "path": path,
