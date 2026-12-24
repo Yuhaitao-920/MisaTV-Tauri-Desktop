@@ -192,6 +192,15 @@ pub fn pick_video_preview_url(body: &str) -> String {
     m3u8
 }
 
+/// 对齐上游 `_locateFile(selectedId)`：按推送目录选中的原 fid 精确补取令牌，
+/// 绝不回退到其他同名视频。
+pub fn locate_selected_by_id(all: &[GuestShareFile], selected_fid: &str) -> Option<GuestShareFile> {
+    if selected_fid.is_empty() {
+        return None;
+    }
+    all.iter().find(|f| f.fid == selected_fid).cloned()
+}
+
 /// 从整棵分享树里挑目标文件：① fid 精确命中；② 集名精确/包含唯一；③ 整树唯一才自动选。
 pub fn pick_guest_share_file(
     all: &[GuestShareFile],
@@ -581,8 +590,22 @@ pub async fn resolve_quark_guest(
     }
 
     let sel = selected_file_of(selected_file);
+    // 对齐上游 f633acfa782a：从推送目录选中的文件只按原 ID 补取令牌，
+    // 不能回退到其他同名视频；缺 token 时仍须读树按 fid 精确补取。
     let (fid, file_token, size) = if let Some(f) = sel {
-        (f.fid, f.token, f.size)
+        if !f.token.is_empty() {
+            (f.fid, f.token, f.size)
+        } else {
+            match read_cloud_tree(&c, "quark", QUARK_API, "ucpro", &r.pwd_id, &stoken, &r.dir_fid).await {
+                Ok(tree) => match locate_selected_by_id(&tree, &f.fid) {
+                    Some(located) if !located.token.is_empty() => {
+                        (located.fid, located.token, located.size)
+                    }
+                    _ => return guest_failed("分享内未定位到目标文件（可能已失效或集数不匹配）"),
+                },
+                Err(e) => return guest_failed(&format!("读取夸克分享目录失败（{}）", guest_clip(&e, 60))),
+            }
+        }
     } else if !r.file_id.is_empty() && !r.file_token.is_empty() {
         (r.file_id.clone(), r.file_token.clone(), 0)
     } else {
@@ -747,10 +770,16 @@ pub async fn resolve_uc_guest(
     } else {
         String::new()
     };
-    if url.is_empty() && sel.is_none() {
+    if url.is_empty() && (sel.is_none() || file_token.is_empty()) {
         match read_cloud_tree(&c, "uc", UC_API, "UCBrowser", &pwd_id, &stoken, "0").await {
             Ok(tree) => {
-                match pick_guest_share_file(&tree, &fid, &prefer) {
+                // 对齐上游 f633acfa782a：选中文件只按原 fid 补取令牌，不回退同名视频。
+                let located = if let Some(ref selected) = sel {
+                    locate_selected_by_id(&tree, &selected.fid)
+                } else {
+                    pick_guest_share_file(&tree, &fid, &prefer)
+                };
+                match located {
                     Some(f) => {
                         fid = f.fid;
                         file_token = f.token;
@@ -927,5 +956,17 @@ mod tests {
         assert_eq!(pick_video_preview_url(body), "https://drive.quark.cn/raw.mp4");
         let body2 = r#"{"code":0,"data":{"a":"https://dl-c-1.example.com/x.m3u8"}}"#;
         assert_eq!(pick_video_preview_url(body2), "https://dl-c-1.example.com/x.m3u8");
+    }
+
+    #[test]
+    fn located_selected_file_never_falls_back_to_same_name() {
+        let tree = vec![
+            GuestShareFile { fid: "f1".into(), token: "t1".into(), name: "第01集.mp4".into(), size: 100 },
+            GuestShareFile { fid: "f2".into(), token: "t2".into(), name: "第01集.mp4".into(), size: 200 },
+        ];
+        let found = locate_selected_by_id(&tree, "f2").unwrap();
+        assert_eq!(found.token, "t2");
+        assert!(locate_selected_by_id(&tree, "missing").is_none());
+        assert!(locate_selected_by_id(&tree, "").is_none());
     }
 }

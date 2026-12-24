@@ -474,6 +474,16 @@ pub fn run() {
             commands::media_library_member_decide,
             commands::cat_vod_script_validate,
             commands::live_key_map_decide,
+            commands::push_headers_parse,
+            commands::drive_share_push_parse,
+            commands::manifest_child_guard_decide,
+            commands::search_query_syntax_parse,
+            commands::download_path_guard_decide,
+            commands::tv_assist_push_decide,
+            commands::aria2_args_decide,
+            commands::search_health_decide,
+            commands::config_parser_rules_decide,
+            commands::discover_vocab_decide,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

@@ -9,7 +9,7 @@ import {
   syncplayConnect, syncplayDisconnect, syncplayStatus, syncplaySetFile, syncplayChat,
   syncplayRequestList, encodePartyMedia, decodePartyMedia,
   createPartyInvite, parsePartyInvite,
-  syncplayEndpointParse, baiduShareRulesHandle,
+  syncplayEndpointParse, baiduShareRulesHandle, DriveSharePushParse, PushHeadersParse,
   type NetdiskProvider, type NetdiskAccount, type ShareFile,
   type UcTvSession, type WebDavEntry, defaultSettings, type AppSettings,
   type SyncplayState, type SyncplayEvent,
@@ -39,6 +39,8 @@ export interface FeatureHandlers {
   getNowPlaying?: () => { url: string; title: string; episode: string; duration: number } | null;
   /** 一起看远端状态需要联动播放器时回调（seek/pause）。 */
   onSyncplayRemote?: (position: number, paused: boolean, doSeek: boolean) => void;
+  /** 推送直链播放：携带用户附带的请求头（对齐上游 pushedMedia）。 */
+  onOpenPush?: (url: string, title: string, headers?: Record<string, string>) => void;
 }
 
 /** 对齐上游 kBossKeyShortcuts：默认未设置，不替用户占用任何全局组合键。 */
@@ -481,7 +483,7 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
 }
 
 /** 功能页「网盘免登录直链」：只解析分享直链，不转存到用户网盘。 */
-async function netdiskShareDialog(handlers: FeatureHandlers) {
+export async function netdiskShareDialog(handlers: FeatureHandlers, prefillUrl = '') {
   const { providers, accounts } = await loadDriveAccounts();
   const direct = providers.filter((p) => p.direct);
   const el = dialog('网盘免登录直链', `
@@ -489,7 +491,7 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
     <select id="sh-provider" class="dialog-input">
       ${direct.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('') || '<option value="quark">夸克网盘</option>'}
     </select>
-    <input id="sh-url" class="dialog-input" placeholder="https://pan.quark.cn/s/…?pwd=…" style="margin-top:8px" />
+    <input id="sh-url" class="dialog-input" placeholder="https://pan.quark.cn/s/…?pwd=…" value="${esc(prefillUrl)}" style="margin-top:8px" />
     <input id="sh-cookie" class="dialog-input" placeholder="Cookie（留空则使用已保存账户）" style="margin-top:8px" />
     <div id="sh-result" style="margin-top:14px;max-height:260px;overflow:auto"></div>
     <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button><button class="btn-primary" id="sh-go">解析直链</button></div>
@@ -541,6 +543,7 @@ async function netdiskShareDialog(handlers: FeatureHandlers) {
       }
     }
   });
+  if (prefillUrl.trim()) window.setTimeout(() => el.querySelector('#sh-go')?.dispatchEvent(new Event('click')), 0);
 }
 
 /**
@@ -657,8 +660,9 @@ export function applySharePasscode(fullText: string, link: string): string {
 
 export function pushPlayDialog(handlers: FeatureHandlers) {
   const el = dialog('推送播放', `
-    <p>粘贴 HTTP(S) 视频直链（m3u8 / mp4 / mkv 等）或一段网盘分享文案，立即播放；网盘分享请用「网盘免登录直链」。</p>
-    <input id="push-url" class="dialog-input" placeholder="https://example.com/video.m3u8" />
+    <p>粘贴 HTTP(S) 视频直链或一段网盘分享文案，立即播放；支持 Kodi <code>|Referer=…</code>、TVBox <code>@User-Agent=…</code> 或在直链下方每行填写一个请求头。</p>
+    <textarea id="push-url" class="dialog-input" rows="3" placeholder="https://example.com/video.m3u8&#10;User-Agent: Demo Player&#10;Referer: https://example.com/"></textarea>
+    <div id="push-bind" style="margin-top:10px;font-size:12px;color:var(--text-faint)"></div>
     <div id="push-msg" style="margin-top:10px;min-height:18px;color:var(--text-faint);font-size:12px"></div>
     <div class="dialog__actions">
       <button class="btn-ghost" data-close>关闭</button>
@@ -667,35 +671,64 @@ export function pushPlayDialog(handlers: FeatureHandlers) {
     </div>
   `);
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
-  const input = el.querySelector<HTMLInputElement>('#push-url')!;
+  const input = el.querySelector<HTMLTextAreaElement>('#push-url')!;
   const msg = el.querySelector<HTMLElement>('#push-msg')!;
-  const play = () => {
-    const { link, error } = parsePushInput(input.value);
-    if (error || !link) {
-      msg.textContent = error ?? '请提供 HTTP(S) 视频直链，或到「网盘免登录直链」解析分享链接';
+  const bind = el.querySelector<HTMLElement>('#push-bind')!;
+
+  // 对齐上游 DriveBindStatus：粘贴之前就知道哪家已绑定、哪家要先登录。
+  void (async () => {
+    try {
+      const { accounts } = await loadDriveAccounts();
+      const tokens: Record<string, string> = {};
+      for (const a of accounts) {
+        if (a.cookie && a.cookie.trim()) tokens[a.provider] = a.cookie;
+      }
+      const res = await DriveSharePushParse({ action: 'providers', tokens });
+      const providers = Array.isArray(res?.providers) ? res.providers as Array<{ label: string; bound: boolean }> : [];
+      const status = await DriveSharePushParse({ action: 'status', tokens });
+      const chips = providers.map((p) =>
+        `<span style="display:inline-block;margin-right:8px;padding:2px 8px;border-radius:999px;background:${p.bound ? 'var(--accent-soft, rgba(0,160,120,.14))' : 'var(--danger-soft, rgba(220,60,60,.14))'}">${p.bound ? '✓' : '○'} ${esc(p.label)} ${p.bound ? '已绑定' : '未绑定'}</span>`
+      ).join('');
+      bind.innerHTML = chips + '<div style="margin-top:6px">夸克、UC 可从推送目录单文件免登录播放；百度播放需登录。' + (typeof status?.status === 'string' ? `（${esc(status.status)}）` : '') + '</div>';
+    } catch {
+      bind.textContent = '';
+    }
+  })();
+
+  const submit = async (raw: string) => {
+    const parsed = await DriveSharePushParse({ input: raw }).catch(() => null);
+    if (!parsed || parsed.ok !== true || !parsed.link) {
+      msg.textContent = !raw.trim() ? '请先输入或复制链接' : '请提供一条 HTTP(S) 视频直链或支持的网盘分享链接，并检查请求头格式';
       return;
     }
-    handlers.onOpenUrl?.(link, '直链播放');
+    const link = String(parsed.link);
+    const provider = typeof parsed.provider === 'string' ? parsed.provider : '';
+    const headers = (parsed.headers && typeof parsed.headers === 'object') ? parsed.headers as Record<string, string> : {};
     el.remove();
+    if (provider) {
+      void netdiskShareDialog(handlers, link);
+      return;
+    }
+    if (handlers.onOpenPush) handlers.onOpenPush(link, '直链播放', headers);
+    else handlers.onOpenUrl?.(link, '直链播放');
   };
-  el.querySelector('#push-go')?.addEventListener('click', play);
+  el.querySelector('#push-go')?.addEventListener('click', () => void submit(input.value));
   el.querySelector('#push-paste')?.addEventListener('click', async () => {
     try {
       const text = await navigator.clipboard.readText();
       input.value = text.trim();
-      const { link, error } = parsePushInput(text);
-      if (error || !link) {
-        msg.textContent = error ?? '剪贴板中没有可用链接';
-        return;
-      }
-      handlers.onOpenUrl?.(link, '直链播放');
-      el.remove();
+      await submit(text);
     } catch {
       msg.textContent = '读取剪贴板失败，请手动粘贴后点「播放」';
     }
   });
   input.addEventListener('input', () => { msg.textContent = ''; });
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') play(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || !input.value.includes('\n'))) {
+      e.preventDefault();
+      void submit(input.value);
+    }
+  });
   input.focus();
 }
 

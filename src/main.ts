@@ -1573,7 +1573,7 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
         openDetail(id, title, vod);
       },
       onPickSource: () => homeHandlers(host).onSiteManager(),
-      onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url) }),
+      onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url), onOpenPush: (url, title, headers) => void enterPlayer(title, url, true, headers) }),
       onCategory: (typeId) => homeHandlers(host).onCategory(typeId),
     });
     return;
@@ -2718,7 +2718,7 @@ function homeHandlers(host: HTMLElement, list?: VodList) {
     },
     openImport: () => renderImportDialog(() => { homeCategoryCache.clear(); void renderTab(); }),
     // 对齐上游 home_page.dart「推送播放」：粘贴 HTTP(S) 直链立即播放
-    onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url) }),
+    onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url), onOpenPush: (url, title, headers) => void enterPlayer(title, url, true, headers) }),
     onSiteManager: () =>
       renderSiteManager(
         activeSiteKey,

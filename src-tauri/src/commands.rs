@@ -5581,6 +5581,68 @@ pub fn live_key_map_decide(input_json: String) -> Result<serde_json::Value, Stri
     Ok(services::live_key_map::handle(&q))
 }
 
+// ---- v3.14：对齐上游 f633acfa782a 与全量缺失符号审计的 10 项纯决策模块 ----
+#[tauri::command]
+pub fn push_headers_parse(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid push_headers input: {e}"))?;
+    Ok(services::push_headers::handle(&q))
+}
+#[tauri::command]
+pub fn drive_share_push_parse(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid drive_share_push_rules input: {e}"))?;
+    Ok(services::drive_share_push_rules::handle(&q))
+}
+#[tauri::command]
+pub fn manifest_child_guard_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid manifest_child_guard input: {e}"))?;
+    Ok(services::manifest_child_guard::handle(&q))
+}
+#[tauri::command]
+pub fn search_query_syntax_parse(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid search_query_syntax input: {e}"))?;
+    Ok(services::search_query_syntax::handle(&q))
+}
+#[tauri::command]
+pub fn download_path_guard_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid download_path_guard input: {e}"))?;
+    Ok(services::download_path_guard::handle(&q))
+}
+#[tauri::command]
+pub fn tv_assist_push_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid tv_assist_push input: {e}"))?;
+    Ok(services::tv_assist_push::handle(&q))
+}
+#[tauri::command]
+pub fn aria2_args_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid aria2_args input: {e}"))?;
+    Ok(services::aria2_args::handle(&q))
+}
+#[tauri::command]
+pub fn search_health_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid search_health input: {e}"))?;
+    Ok(services::search_health::handle(&q))
+}
+#[tauri::command]
+pub fn config_parser_rules_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid config_parser_rules input: {e}"))?;
+    Ok(services::config_parser_rules::handle(&q))
+}
+#[tauri::command]
+pub fn discover_vocab_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid discover_vocab input: {e}"))?;
+    Ok(services::discover_vocab::handle(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

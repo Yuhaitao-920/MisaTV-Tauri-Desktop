@@ -305,8 +305,14 @@ pub fn start(data_dir: std::path::PathBuf) {
                     continue;
                 }
             }
+            // 对齐上游 f633acfa782a：清单跳转/子清单/分片沿用「推送直链凭据仅用于原站」。
+            let guest_origin = if ng {
+                params.get("gorigin").map(String::as_str).unwrap_or(target.as_str())
+            } else {
+                ""
+            };
             let final_body = if rewrite_m3u8 && is_m3u8 {
-                rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params)
+                rewrite_playlist(&String::from_utf8_lossy(&body), &target, no_ad, &params, guest_origin)
                     .into_bytes()
             } else if no_ad && is_m3u8 {
                 purify_text(Some(&String::from_utf8_lossy(&body)), &target, &[]).into_bytes()
@@ -375,7 +381,13 @@ pub fn start(data_dir: std::path::PathBuf) {
 }
 
 /// 把 m3u8 里的相对 URI 改为经本中继代理的绝对地址（递归保留 ua/referer/cookie）。
-fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collections::HashMap<String, String>) -> String {
+fn rewrite_playlist(
+    text: &str,
+    base: &str,
+    no_ad: bool,
+    params: &std::collections::HashMap<String, String>,
+    guest_origin: &str,
+) -> String {
     let mut lines = Vec::new();
     if no_ad {
         // 对齐上游 m3u8_purify：点播清单做五级核心清洗（广告 URI/域名、SCTE-35、
@@ -393,7 +405,7 @@ fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collectio
             // 处理 #EXT-X-KEY:METHOD=AES-128,URI="key.bin"
             if trimmed.starts_with("#EXT-X-KEY") {
                 if let Some(uri) = extract_attr(trimmed, "URI") {
-                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params);
+                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params, guest_origin);
                     out.push(trimmed.replace(&format!("URI=\"{}\"", uri), &format!("URI=\"{}\"", proxied)));
                     continue;
                 }
@@ -401,7 +413,7 @@ fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collectio
             // 处理 #EXT-X-MAP:URI="init.mp4"
             if trimmed.starts_with("#EXT-X-MAP") {
                 if let Some(uri) = extract_attr(trimmed, "URI") {
-                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params);
+                    let proxied = proxy_url(&resolve(&uri, base_url.as_ref()), params, guest_origin);
                     out.push(trimmed.replace(&format!("URI=\"{}\"", uri), &format!("URI=\"{}\"", proxied)));
                     continue;
                 }
@@ -409,7 +421,7 @@ fn rewrite_playlist(text: &str, base: &str, no_ad: bool, params: &std::collectio
             out.push(line);
             continue;
         }
-        let proxied = proxy_url(&resolve(trimmed, base_url.as_ref()), params);
+        let proxied = proxy_url(&resolve(trimmed, base_url.as_ref()), params, guest_origin);
         out.push(proxied);
     }
     out.join("\n")
@@ -433,8 +445,27 @@ fn resolve(uri: &str, base: Option<&reqwest::Url>) -> String {
     uri.to_string()
 }
 
-fn proxy_url(url: &str, params: &std::collections::HashMap<String, String>) -> String {
+fn proxy_url(
+    url: &str,
+    params: &std::collections::HashMap<String, String>,
+    guest_origin: &str,
+) -> String {
     let ng = params.get("ng").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    if ng && !guest_origin.is_empty() {
+        // 对齐上游 _manifestChild：凭据仅用于原站，跨源子清单/分片移除敏感头。
+        let mut headers = std::collections::BTreeMap::new();
+        for (param, header) in [("ua", "User-Agent"), ("referer", "Referer"), ("cookie", "Cookie")] {
+            if let Some(v) = params.get(param) {
+                headers.insert(header.to_string(), v.clone());
+            }
+        }
+        return super::manifest_child_guard::manifest_child_url(
+            url,
+            &headers,
+            Some(guest_origin),
+            super::relay_access::access_token(),
+        );
+    }
     let mut q = url::form_urlencoded::Serializer::new(String::new());
     q.append_pair("url", url);
     for key in ["ua", "referer", "cookie"] {

@@ -3839,3 +3839,34 @@ export async function liveKeyMapDecide(args: Record<string, unknown>): Promise<{
 }> {
   return invoke('live_key_map_decide', { inputJson: JSON.stringify(args) });
 }
+// ---- v3.14：对齐上游 f633acfa782a 与全量缺失符号审计的 10 项封装 ----
+export async function PushHeadersParse(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('push_headers_parse', { inputJson: JSON.stringify(args) });
+}
+export async function DriveSharePushParse(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('drive_share_push_parse', { inputJson: JSON.stringify(args) });
+}
+export async function ManifestChildGuardDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('manifest_child_guard_decide', { inputJson: JSON.stringify(args) });
+}
+export async function SearchQuerySyntaxParse(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('search_query_syntax_parse', { inputJson: JSON.stringify(args) });
+}
+export async function DownloadPathGuardDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('download_path_guard_decide', { inputJson: JSON.stringify(args) });
+}
+export async function TvAssistPushDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('tv_assist_push_decide', { inputJson: JSON.stringify(args) });
+}
+export async function Aria2ArgsDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('aria2_args_decide', { inputJson: JSON.stringify(args) });
+}
+export async function SearchHealthDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('search_health_decide', { inputJson: JSON.stringify(args) });
+}
+export async function ConfigParserRulesDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('config_parser_rules_decide', { inputJson: JSON.stringify(args) });
+}
+export async function DiscoverVocabDecide(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('discover_vocab_decide', { inputJson: JSON.stringify(args) });
+}
