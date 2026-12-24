@@ -3627,3 +3627,90 @@ export async function homeCacheStoreStatus(): Promise<{
 }> {
   return invoke('home_cache_store_status');
 }
+
+/** v3.11：夸克/UC 游客态免登录直链解析（对齐 quark_guest.dart / uc_guest.dart）。 */
+export interface DriveGuestResolveResult {
+  ok: boolean;
+  url: string;
+  headers: Record<string, string>;
+  message: string;
+}
+
+export async function driveGuestResolve(args: {
+  provider: string;
+  text: string;
+  selectedFile?: Record<string, unknown> | null;
+  episodeName?: string;
+  validate?: boolean;
+}): Promise<DriveGuestResolveResult> {
+  return invoke('drive_guest_resolve', {
+    provider: args.provider,
+    text: args.text,
+    selectedFileJson: args.selectedFile ? JSON.stringify(args.selectedFile) : null,
+    episodeName: args.episodeName ?? '',
+    validate: args.validate ?? true,
+  });
+}
+
+export async function driveExtInspect(ext: string): Promise<{
+  alistLoginOrigin: string | null;
+  hasAlistLoginBridge: boolean;
+}> {
+  return invoke('drive_ext_inspect', { ext });
+}
+
+export async function driveExtEnrich(
+  ext: string,
+  tokens: Record<string, string>,
+  relayBase: string,
+): Promise<string> {
+  return invoke('drive_ext_enrich', {
+    ext,
+    tokensJson: JSON.stringify(tokens),
+    relayBase,
+  });
+}
+
+export async function servePoolKey(
+  jarKey: string,
+  alistLoginProfile: boolean,
+  suffix?: string | null,
+): Promise<{ poolKey: string; matches: boolean; crossProfileMatches: boolean }> {
+  return invoke('serve_pool_key', { jarKey, alistLoginProfile, suffix: suffix ?? null });
+}
+
+export async function historyPlaylistLocate(args: {
+  lines: Array<{ name?: string; flag?: string; episodes: Array<{ name?: string; url?: string }> }>;
+  flag: string;
+  name: string;
+  rawUrl: string;
+  historyIndex?: number | null;
+}): Promise<{ found: boolean; flag: string; index: number; error?: string }> {
+  return invoke('history_playlist_locate', { argsJson: JSON.stringify(args) });
+}
+
+export async function fileUrlConvert(raw: string): Promise<{ url?: string; path?: string }> {
+  return invoke('file_url_convert', { raw });
+}
+
+export async function btStreamDecide(args: Record<string, unknown>): Promise<{
+  status: string;
+  found: boolean;
+  error?: string;
+}> {
+  return invoke('bt_stream_decide', { argsJson: JSON.stringify(args) });
+}
+
+export async function catConfigReadCookies(catId: string): Promise<{
+  providers: string[];
+  imported: Record<string, string>;
+}> {
+  return invoke('cat_config_read_cookies', { catId });
+}
+
+export async function catConfigImportCookies(catId: string): Promise<{
+  providers: string[];
+  imported: Record<string, string>;
+}> {
+  return invoke('cat_config_import_cookies', { catId });
+}

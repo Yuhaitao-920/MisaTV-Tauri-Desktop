@@ -12,7 +12,7 @@ import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.10';
+export const APP_VERSION = 'v3.11';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 

@@ -5324,6 +5324,100 @@ pub fn home_cache_store_status(app: tauri::AppHandle) -> serde_json::Value {
     })
 }
 
+// ---------- v3.11：夸克/UC 游客态免登录取链、ext 加固与猫源配置桥 ----------
+
+/// 夸克/UC 网盘游客态免登录直链解析（对齐上游 quark_guest.dart / uc_guest.dart）。
+#[tauri::command]
+pub async fn drive_guest_resolve(
+    provider: String,
+    text: String,
+    selected_file_json: Option<String>,
+    episode_name: Option<String>,
+    validate: Option<bool>,
+) -> serde_json::Value {
+    let selected = selected_file_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(s).ok());
+    let ep = episode_name.unwrap_or_default();
+    let do_validate = validate.unwrap_or(true);
+    if provider.eq_ignore_ascii_case("uc") {
+        services::drive_guest_resolve::resolve_uc_guest(&text, selected.as_ref(), &ep, do_validate).await
+    } else {
+        services::drive_guest_resolve::resolve_quark_guest(&text, selected.as_ref(), &ep, do_validate).await
+    }
+}
+
+#[tauri::command]
+pub fn drive_ext_inspect(ext: String) -> serde_json::Value {
+    services::drive_ext::inspect(&ext)
+}
+
+#[tauri::command]
+pub fn drive_ext_enrich(ext: String, tokens_json: String, relay_base: String) -> String {
+    let tokens: std::collections::BTreeMap<String, String> =
+        serde_json::from_str(&tokens_json).unwrap_or_default();
+    services::drive_ext::enrich_spider_ext(&ext, &tokens, &relay_base)
+}
+
+#[tauri::command]
+pub fn serve_pool_key(
+    jar_key: String,
+    alist_login_profile: bool,
+    suffix: Option<String>,
+) -> serde_json::Value {
+    services::serve_pool_key::inspect(&jar_key, alist_login_profile, suffix.as_deref())
+}
+
+#[tauri::command]
+pub fn history_playlist_locate(args_json: String) -> serde_json::Value {
+    match serde_json::from_str::<serde_json::Value>(&args_json) {
+        Ok(v) => services::history_playlist::locate_from_json(&v),
+        Err(e) => serde_json::json!({ "found": false, "flag": "", "index": -1, "error": e.to_string() }),
+    }
+}
+
+#[tauri::command]
+pub fn file_url_convert(raw: String) -> serde_json::Value {
+    services::file_url::inspect(&raw)
+}
+
+#[tauri::command]
+pub fn bt_stream_decide(args_json: String) -> serde_json::Value {
+    match serde_json::from_str::<serde_json::Value>(&args_json) {
+        Ok(v) => services::bt_stream::decide_from_json(&v),
+        Err(e) => serde_json::json!({ "status": "canceled", "found": false, "error": e.to_string() }),
+    }
+}
+
+#[tauri::command]
+pub fn cat_config_read_cookies(app: tauri::AppHandle, cat_id: String) -> serde_json::Value {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return serde_json::json!({ "providers": [], "imported": {} });
+    };
+    let cookies = services::cat_config_bridge::read_cookies(&dir, &cat_id);
+    services::cat_config_bridge::inspect(&cookies)
+}
+
+/// 把猫源 `default.db.json` 的纯 cookie 型网盘凭据导回 App，并立刻同步给蜘蛛壳。
+#[tauri::command]
+pub fn cat_config_import_cookies(
+    app: tauri::AppHandle,
+    store: State<'_, StateStore>,
+    cat_id: String,
+) -> Result<serde_json::Value, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let cookies = services::cat_config_bridge::read_cookies(&dir, &cat_id);
+    let mut next = store.snapshot();
+    let changed = services::cat_config_bridge::merge_into_netdisks(&mut next.netdisks, &cookies);
+    if changed {
+        store.patch(serde_json::to_value(next.clone()).map_err(|e| e.to_string())?)?;
+        let cache_dir = dir.join("spider_cache").to_string_lossy().to_string();
+        let seed: HashMap<String, String> = HashMap::new();
+        let _ = services::spider_runtime::sync_drive_accounts(&app, &next.netdisks, &seed, &cache_dir);
+    }
+    Ok(services::cat_config_bridge::inspect(&cookies))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

@@ -370,6 +370,8 @@ mod tests {
                 size: 10,
                 modified: String::new(),
                 is_dir: false,
+                path: String::new(),
+                url: String::new(),
             },
             crate::services::webdav::WebDavEntry {
                 name: String::new(),
@@ -377,6 +379,8 @@ mod tests {
                 size: 10,
                 modified: String::new(),
                 is_dir: false,
+                path: String::new(),
+                url: String::new(),
             },
         ];
         let tracks = webdav_sidecars(

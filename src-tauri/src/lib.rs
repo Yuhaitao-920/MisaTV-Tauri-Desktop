@@ -445,6 +445,15 @@ pub fn run() {
             commands::follow_work_ended_from_remarks,
             commands::home_cache_store_prune,
             commands::home_cache_store_status,
+            commands::drive_guest_resolve,
+            commands::drive_ext_inspect,
+            commands::drive_ext_enrich,
+            commands::serve_pool_key,
+            commands::history_playlist_locate,
+            commands::file_url_convert,
+            commands::bt_stream_decide,
+            commands::cat_config_read_cookies,
+            commands::cat_config_import_cookies,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

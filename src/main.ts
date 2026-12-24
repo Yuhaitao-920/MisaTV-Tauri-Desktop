@@ -207,7 +207,8 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, type ConfigProfile } from './api';
+import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
 import {
@@ -5349,21 +5350,44 @@ function playableEpisodes(vod: Vod | null) {
 }
 
 function openDetail(id: string, title: string, vod: Vod | null = null) {
-  // v3.00：TVBox 原生配置中心 action 与分类文件夹在进详情前分流（对齐 models/vod.dart）。
-  if (vodIsAction(vod?.action)) {
+  // v3.00 / v3.11：TVBox 原生配置中心 action 与分类文件夹在进详情前分流
+  // （对齐 models/vod.dart 与 ui/spider_action_opener.dart）。
+  if (vodIsAction(vod?.action) || /配置|网页|登录|网盘|云盘|扫码|管理|排序|线路/.test(title)) {
     const key = siteKeyOf(vod?.source ?? '') || activeSiteKey || '';
-    const act = vod!.action!.trim();
-    void spiderActionInvoke(key, act).then((res) => {
-      const kind = actionResultKind(res);
-      if (kind === 'web') {
-        void openExternal(res.web).catch(() => showToast('无法打开配置页面'));
-      } else if (kind === 'url' && res.url) {
-        void openExternal(res.url).catch(() => showToast(`操作已执行：${res.url}`));
-      } else {
-        showToast(res.text || '操作已执行');
+    const site = (store.state?.siteConfigs ?? []).find((s) => s.key === key);
+    const decision = decideSpiderAction({
+      item: { id, name: title, pic: vod?.cover, remarks: vod?.remarks, action: vod?.action },
+      site: { key, name: site?.name, api: site?.api },
+    });
+    if (decision.handled) {
+      if (decision.kind === 'catWebsite' && decision.url) {
+        // 猫源配置中心：直连 bundle 自己的 /website 页面，并把 default.db.json 的
+        // 纯 cookie 型网盘凭据导回 App + 同步给蜘蛛壳。
+        void catConfigImportCookies(decision.catId ?? '').then((r) => {
+          const n = Object.keys(r.imported ?? {}).length;
+          if (n) showToast(`已导回 ${n} 个猫源网盘凭据`);
+        }).catch(() => {});
+        void openExternal(decision.url).catch(() => showToast('无法打开猫源配置中心'));
+        return;
       }
-    }).catch((e) => showToast(`操作失败：${String(e)}`));
-    return;
+      if (decision.kind === 'web' && decision.url) {
+        void openExternal(decision.url).catch(() => showToast('无法打开配置页面'));
+        return;
+      }
+      if (decision.kind === 'action' && decision.action) {
+        void spiderActionInvoke(key, decision.action).then((res) => {
+          const kind = actionResultKind(res);
+          if (kind === 'web') {
+            void openExternal(res.web).catch(() => showToast('无法打开配置页面'));
+          } else if (kind === 'url' && res.url) {
+            void openExternal(res.url).catch(() => showToast(`操作已执行：${res.url}`));
+          } else {
+            showToast(res.text || '操作已执行');
+          }
+        }).catch((e) => showToast(`操作失败：${String(e)}`));
+        return;
+      }
+    }
   }
   if (vodIsFolder(vod?.tag)) {
     const applyCategory = () => {
@@ -5694,17 +5718,36 @@ async function doEnterPlayer(
     const credentialsMissing = /没有配置|未配置|请先(去)?(配置中心)?登录|需要登录|cookie.*(失效|过期|无效)|未登录/i.test(combined);
     const shareDead = /(404|失效|已取消|不存在|removed)/i.test(combined) && !credentialsMissing;
     const needLogin = hint && (credentialsMissing || !(await hasDriveAccount(hint.provider))) && !shareDead;
-    if (allowLogin && needLogin && shouldPromptDriveLogin(hint)) {
-      const ready = await promptDriveLogin(hint.provider, driveLoginPromptText(hint), true);
-      if (ready) {
-        // 登录成功后重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
-        // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。
-        await doEnterPlayer(title, url, false);
-        return;
-      }
+    // v3.11：夸克/UC 游客态免登录直链（对齐 quark_guest.dart / uc_guest.dart）。
+    // 账号未登录或蜘蛛报凭据缺失时，先尝试游客三步取链；成功则不弹登录窗。
+    if (allowLogin && hint && (hint.provider === 'quark' || hint.provider === 'uc')) {
+      try {
+        const guest = await driveGuestResolve({
+          provider: hint.provider,
+          text: url,
+          episodeName: title,
+        });
+        if (guest.ok && guest.url) {
+          play.url = guest.url;
+          play.headers = { ...play.headers, ...guest.headers };
+          currentPlayHeaders = { ...currentPlayHeaders, ...guest.headers };
+          showToast(`${hint.name}免登录直链已就绪`);
+        }
+      } catch { /* 游客态失败继续原登录流程 */ }
     }
-    showToast(resolveError || play.message || '没有可用的播放地址，请检查网盘登录或换一条线路');
-    return;
+    if (!play.url) {
+      if (allowLogin && needLogin && shouldPromptDriveLogin(hint)) {
+        const ready = await promptDriveLogin(hint.provider, driveLoginPromptText(hint), true);
+        if (ready) {
+          // 登录成功后重试必须绕过 enterPlayer 的并发锁（外层调用仍持有该 url 的锁），
+          // 直接走 doEnterPlayer 才能复用同一次登录态、只发起一次 resolve_play。
+          await doEnterPlayer(title, url, false);
+          return;
+        }
+      }
+      showToast(resolveError || play.message || '没有可用的播放地址，请检查网盘登录或换一条线路');
+      return;
+    }
   }
 
   // 对齐上游 EpisodeQualities：按画质偏好在同一次取链的多清晰度里选流，
