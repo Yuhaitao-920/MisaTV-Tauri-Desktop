@@ -6,12 +6,14 @@ import {
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
   timelinePreviewData, playbackInUseAdd, playbackInUseRemove,
   preloadNextEpisode, assistantWatchApply, assistantWatchMark, assistantWatchStatus,
+  subtitleOffsetEphemeral,
   type EpisodeWatchStateStore,
   type TrackInfo, type Vod, type AppSettings, defaultSettings,
   type SubtitleCandidate, type SubtitleDownloadResult,
   normalizeHoldRate, holdRateLabel, type SkipSegment,
 } from '../api';
 import { trackLanguageLabel, NetworkSpeedSmoother } from '../matching-rules';
+import { PLAYER_FIT_OPTIONS, normalizePlayerFit, playerFitLabel, playerFitMpvProps } from '../player-fit';
 import { PlayerChromeAutoHide } from '../player-chrome';
 import { isDanmakuBlocked } from '../danmaku-rules';
 import {
@@ -1496,17 +1498,13 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     catch { toast('截图失败'); }
   });
 
-  // 画面比例（对齐上游：比例选项收进「播放设置」面板，不再单独占一个底部按钮）
-  const aspects = ['适应（保持比例）', '填充', '拉伸', '16:9', '4:3', '默认'];
-  let aspect = s.aspectRatio;
+  // 画面比例（对齐上游 models/player_fit.dart 的 6 档 TVBox 菜单）
+  let aspect = normalizePlayerFit(s.aspectRatio);
   const applyAspect = () => {
-    // libmpv 的 video-aspect-override 接受 "no"/"16:9"/"4:3"/"auto"；
-    // 之前传空串会触发 ErrorPropertyFormat，"no" 才是官方「自动/默认」取值。
-    const map: Record<string, string> = {
-      '默认': 'no', '适应（保持比例）': 'no', '16:9': '16:9', '4:3': '4:3',
-      '填充': 'auto', '拉伸': 'auto', '裁剪': 'auto',
-    };
-    mpv.setProperty('video-aspect-override', map[aspect] ?? 'no').catch(() => {});
+    const props = playerFitMpvProps(aspect, root.clientWidth, root.clientHeight);
+    for (const [key, value] of Object.entries(props)) {
+      mpv.setProperty(key, value).catch(() => {});
+    }
   };
 
   // 弹幕开关
@@ -1543,8 +1541,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const audio = tracks.filter((t) => t.kind === 'audio');
     const sub = tracks.filter((t) => t.kind === 'sub');
     const sidecars = sortSidecars(ctx.sidecars ?? []);
-    const aspectRow = aspects
-      .map((a) => `<button class="setting-chip${a === aspect ? ' is-active' : ''}" data-aspect="${a}">${a}</button>`)
+    const aspectRow = PLAYER_FIT_OPTIONS
+      .map((o) => `<button class="setting-chip${o.id === aspect ? ' is-active' : ''}" data-aspect="${o.id}">${o.label}</button>`)
       .join('');
     sheet.innerHTML = `
       <div class="player-sheet__head">播放设置 <button data-sheet-close>✕</button></div>
@@ -1586,10 +1584,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       }));
     sheet.querySelectorAll<HTMLElement>('[data-aspect]').forEach((el) =>
       el.addEventListener('click', () => {
-        aspect = el.dataset.aspect ?? '默认';
+        aspect = normalizePlayerFit(el.dataset.aspect);
         applyAspect();
         sheet.style.display = 'none';
-        toast(`画面比例 ${aspect}`);
+        toast(`画面比例 ${playerFitLabel(aspect)}`);
       }));
     sheet.querySelectorAll<HTMLElement>('[data-aid]').forEach((el) =>
       el.addEventListener('click', () => {
@@ -1613,7 +1611,19 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         if (!track) return;
         sheet.style.display = 'none';
         void loadSidecar(track).then(async (res) => {
-          await mpv.addSubtitle(res.path, res.name);
+          // 无痕模式：按上游 subtitle_offset_files.dart::writeEphemeral 生成
+          // 不含原字幕名的临时偏移副本（不写应用支持目录），切轨/退出统一清理。
+          let mountPath = res.path;
+          if (ctx.incognito) {
+            const shift = await subtitleOffsetEphemeral({
+              action: 'write',
+              sourcePath: res.path,
+              offsetMs: Math.round(subShift * 1000),
+              originalName: res.name,
+            }).catch(() => null);
+            if (shift?.ok && shift.path) mountPath = shift.path;
+          }
+          await mpv.addSubtitle(mountPath, res.name);
           subtitleMuted = false;
           activeSubSid = -1;
           toast(`已挂载随片字幕：${res.name}`);
@@ -3026,6 +3036,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 否则回到首页/详情后窗口仍置顶、尺寸仍是 480×300 小窗（上游 5002-5004）。
     void windowSetAlwaysOnTop(false).catch(() => {});
     if (pipActive) void windowTogglePip().catch(() => {});
+    if (ctx.incognito) void subtitleOffsetEphemeral({ action: 'cleanup' }).catch(() => {});
     mpv.destroy().catch(() => {});
   };
 }

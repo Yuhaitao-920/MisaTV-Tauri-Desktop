@@ -10,6 +10,7 @@ import {
 } from '../search-query';
 import { SearchRound, isSearchCancelled } from '../search-round';
 import { buildPinyinIndex } from '../pinyin-match';
+import { variantsFor, variantIdentity, variantSourceLabel, variantSubtitle } from '../source-variants';
 
 /** 全局搜索轮次：新搜索、离开搜索页都会作废旧轮次，避免旧请求回填污染与 JVM 积压。 */
 export const activeSearchRound = new SearchRound();
@@ -166,6 +167,8 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     });
     try {
       let list = await searchVods(q.keyword);
+      // 去重前原始结果，供点击卡片时摊开同名跨源候选（对齐 search_page.dart::_variantsFor）。
+      const rawList = list;
       // 对齐上游 search_round.dart：过期搜索（新搜索 / 停止 / 预算到期）直接丢弃，不回填旧 DOM。
       if (!activeSearchRound.isCurrent(round)) return;
       if (hasSearchFilters(q)) {
@@ -235,15 +238,18 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
           btn.addEventListener('click', () => {
             const vod = visible.find((v) => v.id === btn.dataset.id);
             if (!vod) return;
-            const variants = visible.filter((v) => v.name === vod.name);
+            // 对齐上游 search_page.dart::_showVariants + source_variants_sheet.dart：
+            // 必须从去重前的 rawList 按「片名 + 年份」归组，且用 (source, id) 唯一定位，
+            // 否则会把代表卡的 id 带到其它源。
+            const variants = variantsFor(vod, rawList, vod.source ?? '');
             if (variants.length <= 1) { handlers.openDetail(vod); return; }
             const el = document.createElement('div');
             el.className = 'overlay';
-            el.innerHTML = `<div class="dialog"><h2>${escapeHtml(vod.name)} <small>${variants.length} 个来源</small></h2>
+            el.innerHTML = `<div class="dialog"><h2>${escapeHtml(vod.name)} <small>共 ${variants.length} 个来源，点击任一来源进入详情</small></h2>
               <div class="sub-list">${variants.map((v) => `
-                <button class="sub-list-row" data-vid="${escapeHtml(v.id)}">
-                  <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(v.source || '未知来源')}</span>
-                  <span class="sub-list-row__sub">${escapeHtml([v.year, v.area].filter(Boolean).join(' · ') || v.remarks || '')}</span></span>
+                <button class="sub-list-row" data-vid="${escapeHtml(variantIdentity(v))}">
+                  <span class="sub-list-row__body"><span class="sub-list-row__title">${escapeHtml(variantSourceLabel(v))}${v.source === vod.source ? ' · 当前' : ''}</span>
+                  <span class="sub-list-row__sub">${escapeHtml(variantSubtitle(v))}</span></span>
                 </button>`).join('')}</div>
               <div class="dialog__actions"><button class="btn-ghost" data-close>关闭</button></div>
             </div>`;
@@ -252,7 +258,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
             el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
             el.querySelectorAll<HTMLElement>('[data-vid]').forEach((row) =>
               row.addEventListener('click', () => {
-                const picked = visible.find((v) => v.id === row.dataset.vid);
+                const picked = rawList.find((v) => variantIdentity(v) === row.dataset.vid);
                 el.remove();
                 if (picked) handlers.openDetail(picked);
               }),

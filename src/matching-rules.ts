@@ -62,7 +62,7 @@ export function parseChineseNumber(value: string): number | null {
 const HTML_TAG = /<[^>]*>/g;
 const QUOTED_TITLE = /《([^》]+)》/;
 const METADATA_TAG = /[【\[（(]([^】\]）)]*)[】\]）)]/g;
-const METADATA_VALUE = /^(?:\d{4}|\d*[kp]|hd|hd中字|1080p|2160p|4k|国语|國語|粤语|粵語|日语|日語|英语|英語|中字|中英双字|简体|繁体|超清|高清|蓝光|藍光|完整版|全集|完结|完結|无删减|無刪減|独播|獨播|抢先|搶先|杜比|hdr|内嵌字幕|內嵌字幕|3d|动漫|动画|国漫|日漫|电视剧|电影|综艺|纪录片|tv|ova)(?:[\s+/·-].*)?$/i;
+const METADATA_VALUE = /^(?:\d{4}|\d*[kp]|hd|hd中字|1080p|2160p|4k|国语|國語|粤语|粵語|日语|日語|英语|英語|中字|中英双字|简体|繁体|超清|高清|蓝光|藍光|完整版|全集|完结|完結|无删减|無刪減|独播|獨播|抢先|搶先|杜比|hdr|内嵌字幕|內嵌字幕|3d|动漫|动画|国漫|日漫|电视剧|电影|综艺|纪录片|tv|ova|臻彩|真彩|原画|高码率|臻享|抢鲜|修复版|修復版|国配|台配|英字)(?:[\s+/·-].*)?$/i;
 const EPISODE_NUMBER = '[0-9零〇一二三四五六七八九十百两兩]+';
 const EPISODE_SUFFIX = new RegExp(
   `(?:第\\s*${EPISODE_NUMBER}\\s*[集话話回]|(?:剧集|劇集)?更新(?:至|到)?\\s*${EPISODE_NUMBER}|全\\s*${EPISODE_NUMBER}\\s*[集话話]|[0-9]+\\s*[-~～至]\\s*[0-9]+\\s*[集话話]?).*$`,

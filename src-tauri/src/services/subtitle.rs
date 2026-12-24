@@ -51,7 +51,7 @@ impl SubtitleQuery {
         } else {
             self.raw_name.trim()
         };
-        let cleaned = normalize_title(source);
+        let cleaned = super::subtitle_query::normalize_title(source);
         if !cleaned.is_empty() {
             return cleaned;
         }
@@ -1033,28 +1033,54 @@ async fn search_assrt(query: &SubtitleQuery, token: &str) -> Vec<SubtitleCandida
     if token.is_empty() {
         return Vec::new();
     }
-    let kw = query.effective_title();
-    if kw.chars().count() < 3 {
+    let q = super::subtitle_query::normalize_subtitle_query(
+        if !query.title.trim().is_empty() { &query.title } else { &query.raw_name },
+    );
+    let effective = query.effective_title();
+    let primary = if effective.chars().count() >= 3 {
+        effective.clone()
+    } else {
+        q.title.clone()
+    };
+    if primary.chars().count() < 3 {
         return Vec::new();
     }
+    let mut extra = Vec::new();
+    if !query.custom_keyword.trim().is_empty() {
+        extra.push(query.custom_keyword.clone());
+    }
+    let keywords = super::subtitle_query::candidate_keywords(&q, &extra);
+    let ordered = super::assrt_provider::ordered_keywords(&primary, &keywords);
     let cli = client();
-    let url = format!(
-        "{ASSRT_BASE}/sub/search?q={}&token={}",
-        url_encode(&kw),
-        url_encode(token)
-    );
-    let (status, body) = match tokio::time::timeout(Duration::from_secs(8), cli.get(&url).send())
-        .await
-        .ok()
-        .and_then(|r| r.ok())
+    let hits = match super::assrt_provider::search_assrt_full(
+        &cli,
+        token,
+        &primary,
+        &ordered,
+        &effective,
+        &query.title,
+        &query.raw_name,
+    )
+    .await
     {
-        Some(r) => {
-            let status = r.status().as_u16();
-            (status, r.text().await.unwrap_or_default())
-        }
-        None => return Vec::new(),
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
     };
-    parse_assrt_search(&body, status).unwrap_or_default()
+    hits.into_iter()
+        .map(|h| SubtitleCandidate {
+            provider_id: super::assrt_provider::ASSRT_PROVIDER_ID.into(),
+            provider_name: super::assrt_provider::ASSRT_PROVIDER_NAME.into(),
+            id: h.id,
+            title: h.title,
+            language: h.language,
+            format: h.format,
+            download_url: String::new(),
+            subname: h.subname.clone(),
+            detail: h.detail,
+            video_name: h.subname,
+            episode_hint: h.episode_hint,
+        })
+        .collect()
 }
 
 async fn search_custom(query: &SubtitleQuery, custom_apis: &str) -> Vec<SubtitleCandidate> {
@@ -1173,15 +1199,48 @@ pub fn decode_subtitle_package(name_hint: &str, bytes: &[u8]) -> Result<Vec<Subt
         });
         return Ok(out);
     }
-    // 2) gzip 单文件
+    // 2) gzip 单文件（条目名优先取头里的 FNAME，对齐上游 archive.dart::_gzName）
     if bytes.starts_with(&[0x1f, 0x8b]) {
         use std::io::Read;
         let mut dec = flate2::read::GzDecoder::new(bytes);
         let mut buf = Vec::new();
         dec.read_to_end(&mut buf).map_err(|e| format!("gzip 解压失败: {e}"))?;
-        return decode_subtitle_package(name_hint, &buf);
+        let gz_name = super::subtitle_archive::gz_name(bytes);
+        let nested = super::subtitle_archive::detect_archive_kind(&buf).is_some();
+        let hint = if nested {
+            name_hint
+        } else {
+            gz_name.as_deref().unwrap_or(name_hint)
+        };
+        return decode_subtitle_package(hint, &buf);
     }
-    // 3) 纯文本字幕
+    // 3) RAR / 7Z / BZ2：探测本机外部解压器并挑出字幕条目（对齐上游 koni_archive 路径）
+    if let Some(kind) = super::subtitle_archive::detect_archive_kind(bytes) {
+        if kind.needs_external() {
+            let entries = super::subtitle_archive::extract_external_archive(name_hint, bytes)?;
+            let mut out: Vec<SubtitleChoice> = entries
+                .into_iter()
+                .map(|(name, text)| {
+                    let fmt = subtitle_format(&name);
+                    let fmt = if fmt.is_empty() { "srt".to_string() } else { fmt.to_string() };
+                    SubtitleChoice { name, format: fmt, text }
+                })
+                .collect();
+            let opts = super::subtitle_pick_entry::PickOptions {
+                video_name: name_hint.to_string(),
+                ep: super::subtitle_pick_entry::ep_of(name_hint),
+            };
+            out.sort_by(|a, b| {
+                let sa = super::subtitle_pick_entry::score_entry(&a.name, a.text.len(), &opts);
+                let sb = super::subtitle_pick_entry::score_entry(&b.name, b.text.len(), &opts);
+                sb.partial_cmp(&sa)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| b.text.len().cmp(&a.text.len()))
+            });
+            return Ok(out);
+        }
+    }
+    // 4) 纯文本字幕
     let text = clean_subtitle_text(&String::from_utf8_lossy(bytes));
     if text.trim().is_empty() || !looks_like_subtitle(bytes, &text) {
         return Err("下载内容不是可识别的字幕文件".into());
@@ -1225,36 +1284,70 @@ pub async fn download_subtitle(
 ) -> Result<SubtitleDownloadResult, String> {
     let key = cache_key(candidate);
     let cli = client();
+    let mut name_override = String::new();
     let bytes = if candidate.provider_id == "assrt" {
-        // ASSRT 搜索不返回直链，先查 detail 再把文件地址拼成绝对 URL。
-        let url = if candidate.download_url.starts_with("http") {
-            candidate.download_url.clone()
+        // 对齐上游 assrt_provider.dart::assrtDownload：
+        // ① 包内直链（filelist.onthefly，免解压）优先，且非归档时直接采用；
+        // ② 否则下载整包（detail.url）再解压挑条目。
+        let detail = if candidate.download_url.starts_with("http") {
+            super::assrt_provider::AssrtDetailInfo {
+                url: candidate.download_url.clone(),
+                filename: candidate.subname.clone(),
+                ..Default::default()
+            }
         } else {
-            let detail_url = format!(
-                "{ASSRT_BASE}/sub/detail?id={}&token={}",
-                url_encode(&candidate.id),
-                url_encode(asrt_token.trim())
-            );
-            let resp = tokio::time::timeout(Duration::from_secs(10), cli.get(&detail_url).send())
+            super::assrt_provider::fetch_assrt_detail(&cli, asrt_token.trim(), &candidate.id)
                 .await
-                .map_err(|_| "assrt 详情请求超时".to_string())?
-                .map_err(|e| format!("assrt 详情请求失败: {e}"))?;
-            let body = resp.text().await.map_err(|e| e.to_string())?;
-            let direct = parse_assrt_direct(&body).ok_or_else(|| "assrt 详情未返回下载地址".to_string())?;
-            if direct.starts_with("http") {
-                direct
+                .map_err(|e| super::assrt_provider::assrt_error_hint(&e))?
+        };
+        let to_abs = |u: &str| -> String {
+            if u.starts_with("http") {
+                u.to_string()
             } else {
-                format!("{ASSRT_BASE}{}{}", if direct.starts_with('/') { "" } else { "/" }, direct)
+                format!("{ASSRT_BASE}{}{}", if u.starts_with('/') { "" } else { "/" }, u)
             }
         };
-        cli.get(&url)
-            .send()
-            .await
-            .map_err(|e| format!("字幕下载失败: {e}"))?
-            .bytes()
-            .await
-            .map_err(|e| format!("字幕读取失败: {e}"))?
-            .to_vec()
+        let mut picked: Option<Vec<u8>> = None;
+        if !detail.direct.is_empty() {
+            let direct_url = to_abs(&detail.direct);
+            if let Ok(resp) = cli.get(&direct_url).send().await {
+                if let Ok(b) = resp.bytes().await {
+                    let buf = b.to_vec();
+                    if super::subtitle_archive::detect_archive_kind(&buf).is_none()
+                        && looks_like_subtitle(&buf, &String::from_utf8_lossy(&buf).into_owned())
+                    {
+                        name_override = if detail.direct_name.is_empty() {
+                            detail.filename.clone()
+                        } else {
+                            detail.direct_name.clone()
+                        };
+                        picked = Some(buf);
+                    }
+                }
+            }
+        }
+        if picked.is_none() {
+            let pkg = if !detail.url.is_empty() {
+                to_abs(&detail.url)
+            } else {
+                to_abs(&detail.direct)
+            };
+            if pkg.is_empty() {
+                return Err("未取得字幕下载地址（assrt detail 为空）".into());
+            }
+            name_override = detail.filename.clone();
+            picked = Some(
+                cli.get(&pkg)
+                    .send()
+                    .await
+                    .map_err(|e| format!("字幕包下载失败: {e}"))?
+                    .bytes()
+                    .await
+                    .map_err(|e| format!("字幕包读取失败: {e}"))?
+                    .to_vec(),
+            );
+        }
+        picked.unwrap_or_default()
     } else if candidate.download_url.starts_with("http") {
         cli.get(&candidate.download_url)
             .send()
@@ -1284,7 +1377,9 @@ pub async fn download_subtitle(
             .to_vec()
     };
 
-    let name_hint = if candidate.download_url.is_empty() {
+    let name_hint = if !name_override.is_empty() {
+        name_override
+    } else if candidate.download_url.is_empty() {
         format!("{}.{}", candidate.title, candidate.format)
     } else {
         candidate.download_url.clone()

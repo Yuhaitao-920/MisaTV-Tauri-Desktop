@@ -5418,6 +5418,82 @@ pub fn cat_config_import_cookies(
     Ok(services::cat_config_bridge::inspect(&cookies))
 }
 
+// === v3.12：对齐上游字幕/渲染/离线刷新/画面比例全套决策 ===
+#[tauri::command]
+pub fn assrt_search_parse(body: String, status_code: u16) -> Result<serde_json::Value, String> {
+    let hits = services::assrt_provider::parse_assrt_search(&body, status_code)?;
+    let target = serde_json::json!(hits.iter().map(|h| serde_json::json!({
+        "id": h.id, "title": h.title, "language": h.language, "format": h.format,
+        "subname": h.subname, "detail": h.detail, "episodeHint": h.episode_hint,
+    })).collect::<Vec<_>>());
+    Ok(target)
+}
+
+#[tauri::command]
+pub fn assrt_detail_parse(body: String, status_code: u16) -> Result<serde_json::Value, String> {
+    let d = services::assrt_provider::parse_assrt_detail(&body, status_code)?;
+    Ok(serde_json::json!({
+        "url": d.url, "filename": d.filename,
+        "direct": d.direct, "directName": d.direct_name,
+    }))
+}
+
+#[tauri::command]
+pub fn subtitle_archive_detect(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid archive detect input: {e}"))?;
+    let bytes = q.get("bytes").and_then(serde_json::Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_u64().map(|n| n as u8)).collect::<Vec<u8>>())
+        .unwrap_or_default();
+    let kind = services::subtitle_archive::detect_archive_kind(&bytes);
+    Ok(serde_json::json!({
+        "kind": kind.map(|k| k.label()),
+        "needsExternal": kind.map(|k| k.needs_external()).unwrap_or(false),
+        "gzName": services::subtitle_archive::gz_name(&bytes),
+    }))
+}
+
+#[tauri::command]
+pub fn subtitle_query_normalize(name: String) -> serde_json::Value {
+    let q = services::subtitle_query::normalize_subtitle_query(&name);
+    serde_json::json!({
+        "title": q.title,
+        "ep": q.ep,
+        "variants": services::subtitle_query::title_variants(&q.title),
+        "junk": services::subtitle_query::is_junk_keyword(&name),
+        "keywords": services::subtitle_query::candidate_keywords(&q, &[]),
+        "buildQuery": services::subtitle_query::build_search_query(&name),
+    })
+}
+
+#[tauri::command]
+pub fn subtitle_offset_ephemeral(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid ephemeral subtitle input: {e}"))?;
+    Ok(services::subtitle_offset_ephemeral::handle(&q))
+}
+
+#[tauri::command]
+pub fn windows_render_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid windows render input: {e}"))?;
+    Ok(services::windows_render::decide(&q))
+}
+
+#[tauri::command]
+pub fn offline_source_refresh_plan(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid offline source refresh input: {e}"))?;
+    Ok(services::offline_source_refresh::plan_refresh(&q))
+}
+
+#[tauri::command]
+pub fn player_fit_decide(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid player fit input: {e}"))?;
+    Ok(services::player_fit::decide(&q))
+}
+
 #[cfg(test)]
 mod favorite_tests {
     use super::{favorite_signature, parse_skip_record};

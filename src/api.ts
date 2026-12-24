@@ -110,6 +110,9 @@ export interface AppSettings {
   danmakuOpacity: number;
   player: string;
   aspectRatio: string;
+  /** Windows 渲染偏好（对齐上游 models/windows_render.dart） */
+  windowsDecoder?: string;
+  textureLimit?: string;
   defaultRate: number;
   homeColumns: number;
   /** 功能页：接收其他设备流转（对齐上游 flowReceiveEnabled） */
@@ -1342,7 +1345,7 @@ export interface MpvHandle {
   destroy(): Promise<void>;
   getState(): Promise<PlaybackState>;
   getProperty(key: string): Promise<string>;
-  setProperty(key: string, value: string): Promise<void>;
+  setProperty(key: string, value: string | number | boolean): Promise<void>;
   tracks(): Promise<TrackInfo[]>;
   selectTrack(key: string, id: number): Promise<void>;
   addSubtitle(url: string, title?: string, lang?: string): Promise<void>;
@@ -3713,4 +3716,66 @@ export async function catConfigImportCookies(catId: string): Promise<{
   imported: Record<string, string>;
 }> {
   return invoke('cat_config_import_cookies', { catId });
+}
+
+// === v3.12：ASSRT / 字幕归档 / 检索词 / 无痕偏移 / Windows 渲染 / 离线刷新 / 画面比例 ===
+export async function assrtSearchParse(body: string, statusCode = 200): Promise<Array<{
+  id: string; title: string; language: string; format: string;
+  subname: string; detail: string; episodeHint: string;
+}>> {
+  return invoke('assrt_search_parse', { body, statusCode });
+}
+
+export async function assrtDetailParse(body: string, statusCode = 200): Promise<{
+  url: string; filename: string; direct: string; directName: string;
+}> {
+  return invoke('assrt_detail_parse', { body, statusCode });
+}
+
+export async function subtitleArchiveDetect(bytes: number[]): Promise<{
+  kind: string | null; needsExternal: boolean; gzName: string | null;
+}> {
+  return invoke('subtitle_archive_detect', { inputJson: JSON.stringify({ bytes }) });
+}
+
+export async function subtitleQueryNormalize(name: string): Promise<{
+  title: string; ep: string; variants: string[]; junk: boolean;
+  keywords: string[]; buildQuery: string;
+}> {
+  return invoke('subtitle_query_normalize', { name });
+}
+
+export async function subtitleOffsetEphemeral(args: {
+  action?: 'write' | 'cleanup';
+  text?: string;
+  sourcePath?: string;
+  offsetMs?: number;
+  originalName?: string;
+  seq?: number;
+}): Promise<{ ok: boolean; path?: string; displayName?: string; removed?: number; message?: string }> {
+  return invoke('subtitle_offset_ephemeral', { inputJson: JSON.stringify(args) });
+}
+
+export async function windowsRenderDecide(args: Record<string, unknown>): Promise<{
+  decoder: string; decoderLabel: string; hwdec: string;
+  hwdecOrder: string[] | null; limit: string; limitLabel: string;
+  reuse: boolean; statistics: boolean; textureWidth: number; textureHeight: number;
+  stats?: Record<string, unknown>;
+}> {
+  return invoke('windows_render_decide', { inputJson: JSON.stringify(args) });
+}
+
+export async function offlineSourceRefreshPlan(args: Record<string, unknown>): Promise<{
+  status: string; message: string; siteKey?: string; vodId?: string;
+  candidates?: Array<{ flag: string; name: string; url: string; versionTag: string }>;
+}> {
+  return invoke('offline_source_refresh_plan', { inputJson: JSON.stringify(args) });
+}
+
+export async function playerFitDecide(args: Record<string, unknown>): Promise<{
+  fit: string; label: string;
+  options: Array<{ id: string; label: string }>;
+  mpvProps: Record<string, string | number | boolean>;
+}> {
+  return invoke('player_fit_decide', { inputJson: JSON.stringify(args) });
 }

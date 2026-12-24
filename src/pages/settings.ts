@@ -10,9 +10,23 @@ import { icons } from '../components/icons';
 import avatarUrl from '../assets/avatar.png';
 import { LOUDNESS_TARGET_LABEL } from '../audio-loudness';
 import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
+import { playerFitLabel } from '../player-fit';
+
+export const WINDOWS_DECODER_LABELS: Record<string, string> = {
+  automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
+};
+export const TEXTURE_LIMIT_LABELS: Record<string, string> = {
+  original: '原始尺寸', window: '匹配开播窗口', fullHd: '最高 1080p', hd: '最高 720p',
+};
+export function decoderLabelOf(raw?: string | null): string {
+  return WINDOWS_DECODER_LABELS[raw ?? 'automatic'] ?? '自动';
+}
+export function textureLimitLabelOf(raw?: string | null): string {
+  return TEXTURE_LIMIT_LABELS[raw ?? 'original'] ?? '原始尺寸';
+}
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.11';
+export const APP_VERSION = 'v3.12';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -443,11 +457,12 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('clear-cache', '清空播放缓存', '›', '只清理封面图缓存与边播缓存已知条目，不影响收藏 / 历史 / 订阅与下载目录')}
         ${actionRow('play-diagnosis', '播放诊断报告', '匿名阶段耗时、卡顿统计与固定建议码（不含片名 / 地址）')}
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
-      ${section('画面与播放器', 'tune', s.aspectRatio ?? '适应（保持比例）', `
-        ${actionRow('aspect', '画面比例', '›', s.aspectRatio ?? '适应（保持比例）')}
+      ${section('画面与播放器', 'tune', playerFitLabel(s.aspectRatio), `
+        ${actionRow('aspect', '画面比例', '›', playerFitLabel(s.aspectRatio))}
+        ${actionRow('windows-render', 'Windows 渲染偏好', '›', `${decoderLabelOf(s.windowsDecoder)} · ${textureLimitLabelOf(s.textureLimit)}`)}
         ${actionRow('default-player', '默认播放器', '›', s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器')}
         ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? externalPlayerDisplayName(s.thirdPartyPlayer) : '未添加；可直接选择播放器 exe，无需安装识别')}
-      `, false, `${s.aspectRatio ?? '适应（保持比例）'} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
+      `, false, `${playerFitLabel(s.aspectRatio)} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
       ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载', `
         ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
         ${navRow('feature:xunlei-login', '迅雷云盘', '登录 / 管理令牌：账号密码（含短信验证）或 refresh_token，不保存密码')}

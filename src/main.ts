@@ -207,7 +207,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, type ConfigProfile } from './api';
 import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { buildViewingEvent, appendViewingEvents } from './viewing-event-bridge';
@@ -222,7 +222,8 @@ import {
   sortKazumiIndex, toggleKazumiSelection, kazumiToggleAllLabel, mergeKazumiSelection, kazumiRuleName,
 } from './kazumi-picker';
 import { bindFeatures, renderFeatures, openFeatureDialog, pushPlayDialog } from './pages/features';
-import { bindSettings, renderSettings, APP_VERSION, type SettingsPageKey } from './pages/settings';
+import { bindSettings, renderSettings, APP_VERSION, WINDOWS_DECODER_LABELS, TEXTURE_LIMIT_LABELS, type SettingsPageKey } from './pages/settings';
+import { PLAYER_FIT_OPTIONS, playerFitLabel } from './player-fit';
 import { bindDetail, lineBlockKey, parseLines, renderDetail, applyTmdbBackdrop } from './pages/detail';
 import { bindPlayer, renderPlayer, setSyncplayActive, type LivePlayerInfo, type LiveLine } from './pages/player';
 import {
@@ -4261,9 +4262,34 @@ function openFeatureFromSettings(feature: string) {
         String(store.state?.settings?.cacheLimitMb ?? 1024), (v) => { void patchSetting('cacheLimitMb', Number(v)).then(() => void renderTab()); });
       return;
     case 'aspect':
-      renderChoiceDialog('画面比例', '选择视频画面填充方式。', ['适应（保持比例）', '填充', '拉伸', '16:9', '4:3', '默认'],
-        store.state?.settings?.aspectRatio ?? '适应（保持比例）', (v) => { void patchSetting('aspectRatio', v).then(() => void renderTab()); });
+      renderChoiceDialog('画面比例', '选择视频画面填充方式（对齐上游 PlayerFit 六档）。',
+        PLAYER_FIT_OPTIONS.map((o) => o.label),
+        playerFitLabel(store.state?.settings?.aspectRatio), (v) => {
+          const fit = PLAYER_FIT_OPTIONS.find((o) => o.label === v)?.id ?? 'contain';
+          void patchSetting('aspectRatio', fit).then(() => void renderTab());
+        });
       return;
+    case 'windows-render': {
+      const s = store.state?.settings ?? ({} as AppSettings);
+      const decoderLabels = Object.values(WINDOWS_DECODER_LABELS);
+      const limitLabels = Object.values(TEXTURE_LIMIT_LABELS);
+      renderChoiceDialog('Windows 解码器偏好', '映射到 mpv --hwdec；自动模式按硬件能力安全回退。',
+        decoderLabels, WINDOWS_DECODER_LABELS[s.windowsDecoder ?? 'automatic'] ?? '自动', (dl) => {
+          const decoder = Object.entries(WINDOWS_DECODER_LABELS).find(([, v]) => v === dl)?.[0] ?? 'automatic';
+          void patchSetting('windowsDecoder', decoder).then(() => {
+            renderChoiceDialog('纹理高度限幅', '保持原媒体比例，不放大小视频；匹配开播窗口随窗口等比缩放。',
+              limitLabels, TEXTURE_LIMIT_LABELS[s.textureLimit ?? 'original'] ?? '原始尺寸', (ll) => {
+                const limit = Object.entries(TEXTURE_LIMIT_LABELS).find(([, v]) => v === ll)?.[0] ?? 'original';
+                void patchSetting('textureLimit', limit).then(async () => {
+                  const info = await windowsRenderDecide({ render: { decoder, limit } }).catch(() => null);
+                  showToast(info ? `渲染偏好已保存：${info.hwdec} · ${info.limitLabel}` : '渲染偏好已保存');
+                  void renderTab();
+                });
+              });
+          });
+        });
+      return;
+    }
     case 'default-player':
       renderChoiceDialog('默认播放器', '内置播放器：应用内 mpv；外部播放器：用下方指定的 exe（未填则用系统默认程序）打开。', ['内置播放器', '外部播放器'],
         store.state?.settings?.player === 'libmpv' ? '内置播放器' : '外部播放器', (v) => {
