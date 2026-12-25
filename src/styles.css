@@ -2590,3 +2590,32 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .dm-search__row.is-selected { color: var(--accent, #6c8cff); font-weight: 600; }
 .dm-search__row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dm-search__row small { flex: 0 0 auto; font-size: 12px; opacity: .72; }
+
+/* ===== v3.35：上游完整站点/直播源编辑弹窗表单（对齐 source_widgets.dart） ===== */
+.v335-form { display: flex; flex-direction: column; gap: 10px; }
+.v335-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
+.v335-field > span { font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.v335-field--sm { flex: 0 0 92px; }
+.v335-field .dialog-input { width: 100%; font-size: 13px; }
+.v335-row { display: flex; gap: 12px; align-items: flex-end; }
+.v335-row--between { align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; color: var(--text-dim); }
+.v335-tpl { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.v335-tpl .btn-ghost { padding: 4px 10px; font-size: 11px; border-radius: 8px; }
+.v335-hint { font-size: 11px; color: var(--text-faint); line-height: 1.5; }
+.v335-hint.is-error { color: var(--danger); }
+
+/* ===== v3.35：追片中心多选分组 / 日历统计 / 下载批量条 ===== */
+.follow-head-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.follow-group__ops { display: inline-flex; gap: 4px; margin-left: 12px; font-weight: 500; vertical-align: middle; }
+.follow-group__ops .follow-btn { padding: 2px 8px; font-size: 11px; }
+.cal-metrics { display: flex; gap: 10px; flex-wrap: wrap; margin: 8px 0 12px; }
+.cal-metric { background: var(--card); border: 1px solid var(--divider); border-radius: 8px; padding: 6px 12px; font-size: 12px; color: var(--text-dim); }
+.cal-metric b { color: var(--accent); font-size: 15px; margin-right: 4px; }
+.dl-bulk-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.dl-bulk-bar .btn-ghost { padding: 6px 12px; font-size: 12px; border-radius: 8px; }
+.dl-speed { margin-left: auto; font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* ===== v3.35：收藏/历史与搜索页入口 ===== */
+.lib-head-ops { display: inline-flex; gap: 8px; align-items: center; }
+.lib-head-ops .btn-ghost { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
+.search-head .link-btn { margin-left: auto; font-size: 12px; }

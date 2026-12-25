@@ -134,6 +134,7 @@ mod tests {
                 origin: String::new(),
                 catchup_source: String::new(),
                 catchup_type: String::new(),
+                epg_time_zone: String::new(),
             },
             LiveChannel {
                 name: "湖南卫视".into(),
@@ -148,6 +149,7 @@ mod tests {
                 origin: String::new(),
                 catchup_source: "https://a.example/catchup?start={start}".into(),
                 catchup_type: "append".into(),
+                epg_time_zone: String::new(),
             },
             LiveChannel {
                 name: "空链接".into(),
@@ -162,6 +164,7 @@ mod tests {
                 origin: String::new(),
                 catchup_source: String::new(),
                 catchup_type: String::new(),
+                epg_time_zone: String::new(),
             },
         ]
     }

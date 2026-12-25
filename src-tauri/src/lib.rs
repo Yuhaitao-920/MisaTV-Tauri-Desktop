@@ -687,6 +687,7 @@ pub fn run() {
             commands::v332_subtitle_discover_ops_handle,
             commands::v332_follow_ops_handle,
             commands::v332_playback_ops_handle,
+            commands::v335_ui_parity_ops_handle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running MisaTV-Rust");

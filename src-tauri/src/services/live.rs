@@ -215,6 +215,7 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
             origin: pending_origin.take().unwrap_or_default(),
             catchup_source: pending_catchup_source.take().unwrap_or_default(),
             catchup_type: pending_catchup_type.take().unwrap_or_default(),
+            epg_time_zone: String::new(),
         });
     }
     channels

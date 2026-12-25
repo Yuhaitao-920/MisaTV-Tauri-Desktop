@@ -1,6 +1,6 @@
 [package]
 name = "misatv-rust"
-version = "3.34.0"
+version = "3.35.0"
 description = "Rust + Tauri 2 + libmpv client, ported from yagami-hue/MisaTV"
 authors = ["Yuhaitao-920"]
 edition = "2021"

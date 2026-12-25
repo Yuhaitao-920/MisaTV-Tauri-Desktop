@@ -32,6 +32,7 @@ export function renderSearch(
       <div class="search-head">
         <div class="search-head__title">搜索</div>
         <div class="search-head__hint">${siteCount > 0 ? `同时搜索 ${siteCount} 个站点` : '导入订阅后开始搜索'}</div>
+        <button class="link-btn" data-search-help title="查看搜索语法">查看搜索语法</button>
       </div>
       <div class="search-field">
         ${icons.search}
@@ -89,6 +90,18 @@ function resultCard(v: Vod, variantsCount = 1, clarity: ClarityFilter = 'all'): 
 export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
   const input = root.querySelector<HTMLInputElement>('#search-input');
   const results = root.querySelector<HTMLElement>('#search-results')!;
+  root.querySelector<HTMLElement>('[data-search-help]')?.addEventListener('click', () => {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <h2>查看搜索语法</h2>
+      <p>支持按站点、年份、类型、地区过滤与排除词，多条件以空格分隔：</p>
+      <div class="set-mini-hint">@站点名　只在指定站点搜索<br>year:2024　按年份过滤<br>type:电影 / 剧集 / 动漫　按类型过滤<br>area:中国大陆 / 美国 / 日本　按地区过滤<br>-词　排除包含该词的条目</div>
+      <div class="dialog__actions"><button class="btn-primary" data-close>知道了</button></div>
+    </div>`;
+    document.body.appendChild(el);
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  });
   const clearBtn = root.querySelector<HTMLElement>('#search-clear');
   const suggestBox = root.querySelector<HTMLElement>('#search-suggest');
   let localSources: SearchSuggestionSource[] = [];
@@ -211,11 +224,11 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
           .map(([name, items]) => `<button class="chip" data-search-source="${escapeHtml(name)}">${escapeHtml(name)} ${items.length}</button>`)
           .join('');
         results.innerHTML = `<div class="section-title">找到 ${visible.length} 个结果${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}${summary ? `<span class="sub-hint" style="margin-left:10px;font-weight:400">条件：${escapeHtml(summary)}</span>` : ''}</div>
-          <div class="search-source-filters">
-            <button class="chip ${clarity === 'all' ? 'is-active' : ''}" data-search-clarity="all">全部 ${visible.length}</button>${clarityChips}
+          <div class="search-source-filters" title="显示全部清晰度">
+            <button class="chip ${clarity === 'all' ? 'is-active' : ''}" data-search-clarity="all">显示全部清晰度 · 全部 ${visible.length}</button>${clarityChips}
           </div>
-          <div class="search-source-filters">
-            <button class="chip is-active" data-search-source="">全部来源 ${visible.length}</button>${sourceChips}
+          <div class="search-source-filters" title="选择搜索源">
+            <button class="chip is-active" data-search-source="">全部源 ${visible.length}</button>${sourceChips}
           </div>
           <div class="poster-grid" id="search-grid">${visible.map((v) => resultCard(v, nameCount.get(v.name) ?? 1, clarityOfItem(v))).join('')}</div>`;
 

@@ -6,6 +6,8 @@ import {
   applySafeArea,
   clearSearchHistory,
   exportBackup,
+  defaultSettings,
+  exportSkipSegments,
   exportLogs,
   openLogDir,
   openDownloadDir,
@@ -135,7 +137,7 @@ import {
   offlinePlaybackCheck, cacheDownloadIdentity, offlineSourceRefresh,
   type EpisodeWatchStateStore, type ProgressMergeState,
 } from './api';
-import { fetchText, localImportRewrite } from './api';
+import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -265,6 +267,8 @@ type SecondaryState =
 let secondary: SecondaryState | null = null;
 /** 追剧日历当前周偏移（0=本周，负数=过去，正数=未来；对齐上游 weekOffset）。 */
 let followCalWeek = 0;
+/** 追剧中心「全选当前」选中的作品 ID（对齐上游 follow_center 多选分组）。 */
+let followSelectedWorks: string[] = [];
 /** 观看统计当前年份（0=自动取有数据的最新年份；对齐上游 ViewingStats.years 选择）。 */
 let statsYear = 0;
 
@@ -600,6 +604,121 @@ function renderPromptDialog(title: string, description: string, value: string, p
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
   el.querySelector('[data-save]')?.addEventListener('click', () => {
     onSave(el.querySelector<HTMLInputElement>('#prompt-input')?.value.trim() ?? ''); el.remove();
+  });
+}
+
+/** 上游 source_widgets.dart::_SiteEditDialog：完整站点编辑（类型/超时/JAR/playUrl/click/style/ext 模板与实时校验）。 */
+function renderSiteEditDialog(
+  site: { key: string; name: string; api: string; searchable?: boolean; siteType?: number; ext?: string; click?: string; playUrl?: string; jar?: string; timeout?: number; style?: string },
+  onSave: (next: Record<string, unknown>) => void,
+) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog dialog--wide" style="max-height:90vh;overflow:auto">
+      <h2>编辑站点 <small>key：${escapeHtml(site.key)}</small></h2>
+      <div class="v335-form">
+        <label class="v335-field"><span>名称</span><input id="se-name" class="dialog-input" value="${escapeHtml(site.name)}" /></label>
+        <label class="v335-field"><span>地址</span><input id="se-api" class="dialog-input" value="${escapeHtml(site.api)}" placeholder="CMS 接口地址，或 csp_ 蜘蛛类名" /></label>
+        <div class="v335-row">
+          <label class="v335-field"><span>类型</span><input id="se-type" class="dialog-input" type="number" value="${site.siteType ?? 1}" placeholder="0 XML / 1 JSON / 3 蜘蛛 / -1 推送" /></label>
+          <label class="v335-field v335-field--sm"><span>超时(秒)</span><input id="se-timeout" class="dialog-input" type="number" value="${site.timeout ?? 15}" /></label>
+        </div>
+        <div class="v335-hint">参与搜索：在站点列表点搜索图标切换，改完立即生效</div>
+        <label class="v335-field"><span>JAR 地址（可选）</span><input id="se-jar" class="dialog-input" value="${escapeHtml(site.jar ?? '')}" placeholder="留空则用订阅顶层的 spider" /></label>
+        <label class="v335-field"><span>playUrl（可选）</span><input id="se-playurl" class="dialog-input" value="${escapeHtml(site.playUrl ?? '')}" placeholder="站内解析地址，含 {playUrl} 时会替换剧集地址；一般留空" /></label>
+        <div class="v335-row">
+          <label class="v335-field"><span>click（可选）</span><input id="se-click" class="dialog-input" value="${escapeHtml(site.click ?? '')}" placeholder="host;selector" /></label>
+          <label class="v335-field"><span>style（可选）</span><input id="se-style" class="dialog-input" value="${escapeHtml(site.style ?? '')}" placeholder="源展示风格" /></label>
+        </div>
+        <div class="v335-row v335-row--between">
+          <span>ext（蜘蛛参数）</span>
+          <span class="v335-tpl">
+            <button class="btn-ghost" data-tpl="site" title="插入 ext 模板">插入模板 · 通用站点 {siteUrl}</button>
+            <button class="btn-ghost" data-tpl="hiker">海阔规则 {list/name/pic}</button>
+          </span>
+        </div>
+        <textarea id="se-ext" class="dialog-input" rows="4" placeholder="多数 csp_ / JS 蜘蛛需要 {&quot;siteUrl&quot;: &quot;https://资源站根地址&quot;}">${escapeHtml(site.ext ?? '')}</textarea>
+        <div class="v335-hint" id="se-ext-hint"></div>
+        <div class="dialog__actions">
+          <button class="btn-ghost" data-close>取消</button>
+          <button class="btn-primary" data-save>保存</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  const extEl = el.querySelector<HTMLTextAreaElement>('#se-ext')!;
+  const hintEl = el.querySelector<HTMLElement>('#se-ext-hint')!;
+  const validate = async () => {
+    const r = await V335UiParityOpsHandle({ action: 'validateExt', ext: extEl.value });
+    hintEl.textContent = String(r.error ?? r.hint ?? '');
+    hintEl.classList.toggle('is-error', Boolean(r.error));
+  };
+  void validate();
+  extEl.addEventListener('input', () => void validate());
+  el.querySelectorAll<HTMLButtonElement>('[data-tpl]').forEach((btn) => btn.addEventListener('click', () => {
+    void V335UiParityOpsHandle({ action: 'extTemplate', template: btn.dataset.tpl }).then((r) => {
+      extEl.value = String(r.template ?? '');
+      void validate();
+    });
+  }));
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    const q = {
+      name: el.querySelector<HTMLInputElement>('#se-name')?.value ?? '',
+      api: el.querySelector<HTMLInputElement>('#se-api')?.value ?? '',
+      type: el.querySelector<HTMLInputElement>('#se-type')?.value ?? '',
+      timeout: el.querySelector<HTMLInputElement>('#se-timeout')?.value ?? '',
+      jar: el.querySelector<HTMLInputElement>('#se-jar')?.value ?? '',
+      playUrl: el.querySelector<HTMLInputElement>('#se-playurl')?.value ?? '',
+      click: el.querySelector<HTMLInputElement>('#se-click')?.value ?? '',
+      style: el.querySelector<HTMLInputElement>('#se-style')?.value ?? '',
+      ext: extEl.value,
+    };
+    void V335UiParityOpsHandle({ action: 'normalizeSiteEdit', ...q }).then((r) => {
+      if (r.ok !== true) {
+        hintEl.textContent = (r.errors as string[]).join('；');
+        hintEl.classList.add('is-error');
+        return;
+      }
+      onSave(r.site as Record<string, unknown>);
+      el.remove();
+    });
+  });
+}
+
+/** 上游直播源编辑：EPG（可选）、EPG 时区（可选）、自定义 UA 与回看模板。 */
+function renderLiveEditDialog(ch: { name: string; url: string; epg?: string; epgTimeZone?: string; ua?: string; catchupSource?: string }, onSave: (next: Record<string, unknown>) => void) {
+  const el = document.createElement('div');
+  el.className = 'overlay';
+  el.innerHTML = `
+    <div class="dialog dialog--wide" style="max-height:90vh;overflow:auto">
+      <h2>编辑直播源</h2>
+      <div class="v335-form">
+        <label class="v335-field"><span>名称</span><input id="le-name" class="dialog-input" value="${escapeHtml(ch.name)}" /></label>
+        <label class="v335-field"><span>地址</span><input id="le-url" class="dialog-input" value="${escapeHtml(ch.url)}" placeholder="http(s):// 或 m3u" /></label>
+        <label class="v335-field"><span>EPG（可选）</span><input id="le-epg" class="dialog-input" value="${escapeHtml(ch.epg ?? '')}" placeholder="节目单地址" /></label>
+        <label class="v335-field"><span>EPG 时区（可选）</span><input id="le-tz" class="dialog-input" value="${escapeHtml(ch.epgTimeZone ?? '')}" placeholder="Asia/Shanghai；留空 = 本机时区" /></label>
+        <label class="v335-field"><span>自定义 UA（可选）</span><input id="le-ua" class="dialog-input" value="${escapeHtml(ch.ua ?? '')}" placeholder="留空 = 自动（已知服务用其指定 UA，其余用 okhttp/3.12.0）" /></label>
+        <label class="v335-field"><span>回看模板（可选）</span><input id="le-catchup" class="dialog-input" value="${escapeHtml(ch.catchupSource ?? '')}" placeholder="https://…/timeshift?start={start}&end={end}" /></label>
+        <div class="dialog__actions">
+          <button class="btn-ghost" data-close>取消</button>
+          <button class="btn-primary" data-save>保存</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(el);
+  el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  el.querySelector('[data-save]')?.addEventListener('click', () => {
+    onSave({
+      name: el.querySelector<HTMLInputElement>('#le-name')?.value.trim() ?? '',
+      url: el.querySelector<HTMLInputElement>('#le-url')?.value.trim() ?? '',
+      epg: el.querySelector<HTMLInputElement>('#le-epg')?.value.trim() ?? '',
+      epgTimeZone: el.querySelector<HTMLInputElement>('#le-tz')?.value.trim() ?? '',
+      ua: el.querySelector<HTMLInputElement>('#le-ua')?.value.trim() ?? '',
+      catchupSource: el.querySelector<HTMLInputElement>('#le-catchup')?.value.trim() ?? '',
+    });
+    el.remove();
   });
 }
 
@@ -1168,13 +1287,13 @@ function showToast(message: string) {
   setTimeout(() => el.remove(), 2600);
 }
 
-function renderBackupDialog(json: string) {
+function renderBackupDialog(json: string, title = '导出设置备份') {
   const el = document.createElement('div');
   el.className = 'overlay';
   el.innerHTML = `
     <div class="dialog">
-      <h2>备份导出</h2>
-      <p>复制下方 JSON 并妥善保存。它包含站点、收藏、历史与设置，不含任何影视内容。</p>
+      <h2>${title}</h2>
+      <p>复制下方 JSON 并妥善保存。它包含站点、收藏、历史与设置，不含任何影视内容；合并 JSON 记录；同键以导入文件为准。</p>
       <textarea id="backup-text" readonly style="width:100%;height:220px;background:var(--card-2);color:var(--text);border:1px solid var(--divider);border-radius:14px;padding:12px;font-size:11px;font-family:monospace">${escapeHtml(json)}</textarea>
       <div class="dialog__actions">
         <button class="btn-ghost" data-close>关闭</button>
@@ -1481,11 +1600,11 @@ async function paintCircuit(host: HTMLElement) {
 
 /** 主题色五档（对齐上游 accentPalette），覆盖 CSS 的 --accent 系列变量。 */
 const ACCENT_PALETTE = [
-  { main: '#6b9b6b', soft: 'rgba(107,155,107,0.16)', strong: 'rgba(107,155,107,0.26)' },
-  { main: '#5b8ec8', soft: 'rgba(91,142,200,0.16)', strong: 'rgba(91,142,200,0.26)' },
-  { main: '#d9915f', soft: 'rgba(217,145,95,0.16)', strong: 'rgba(217,145,95,0.26)' },
-  { main: '#a984c9', soft: 'rgba(169,132,201,0.16)', strong: 'rgba(169,132,201,0.26)' },
-  { main: '#d06f7a', soft: 'rgba(208,111,122,0.16)', strong: 'rgba(208,111,122,0.26)' },
+  { main: '#8fbf8f', soft: 'rgba(143,191,143,0.16)', strong: 'rgba(143,191,143,0.26)' }, // 抹茶绿
+  { main: '#79a8d6', soft: 'rgba(121,168,214,0.16)', strong: 'rgba(121,168,214,0.26)' }, // 雾蓝
+  { main: '#df9a62', soft: 'rgba(223,154,98,0.16)', strong: 'rgba(223,154,98,0.26)' },   // 暖橙
+  { main: '#b396d8', soft: 'rgba(179,150,216,0.16)', strong: 'rgba(179,150,216,0.26)' }, // 薰衣草
+  { main: '#d97b8b', soft: 'rgba(217,123,139,0.16)', strong: 'rgba(217,123,139,0.26)' }, // 莓红
 ];
 function applyAccent() {
   const idx = store.state?.settings?.accentIndex ?? 0;
@@ -2651,16 +2770,38 @@ function openSiteMultiDialog(): void {
         ${sites.map((s) => `<label class="choice-item is-static"><input type="checkbox" data-key="${escapeHtml(s.key)}" ${s.enabled === false ? '' : 'checked'} /> ${escapeHtml(s.name)}</label>`).join('')}
       </div>
       <div class="dialog__actions">
+        <button class="btn-ghost" data-select-all>全选当前</button>
+        <button class="btn-ghost" data-select-none>清空选择</button>
+        <button class="btn-ghost" data-move-site>移动站点 / 目标订阅</button>
         <button class="btn-ghost" data-close>取消</button>
         <button class="btn-primary" data-save>保存</button>
       </div>
     </div>`;
   document.body.appendChild(el);
+  const checkedKeys = () => new Set(
+    [...el.querySelectorAll<HTMLInputElement>('input[data-key]:checked')].map((i) => i.dataset.key ?? ''),
+  );
+  el.querySelector('[data-select-all]')?.addEventListener('click', () =>
+    el.querySelectorAll<HTMLInputElement>('input[data-key]').forEach((i) => { i.checked = true; }));
+  el.querySelector('[data-select-none]')?.addEventListener('click', () =>
+    el.querySelectorAll<HTMLInputElement>('input[data-key]').forEach((i) => { i.checked = false; }));
+  el.querySelector('[data-move-site]')?.addEventListener('click', () => {
+    const picked = checkedKeys();
+    const moving = sites.filter((s) => picked.has(s.key));
+    if (!moving.length) { showToast('请先勾选要移动的站点'); return; }
+    renderPromptDialog('移动站点 / 目标订阅', '输入目标订阅名称，把勾选的站点配置导出为 JSON 复制，再从当前配置移除；到目标订阅导入即可。', '', '目标订阅名称', (target) => {
+      const payload = JSON.stringify({ target, sites: moving }, null, 2);
+      void navigator.clipboard.writeText(payload).catch(() => {});
+      void store.patch({ siteConfigs: sites.filter((s) => !picked.has(s.key)) }).then(() => {
+        el.remove();
+        void renderTab();
+        showToast(`已导出 ${moving.length} 个站点配置到「${target || '目标订阅'}」，请到目标订阅粘贴导入`);
+      });
+    });
+  });
   el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
   el.querySelector('[data-save]')?.addEventListener('click', () => {
-    const checked = new Set(
-      [...el.querySelectorAll<HTMLInputElement>('input[data-key]:checked')].map((i) => i.dataset.key ?? ''),
-    );
+    const checked = checkedKeys();
     const next = sites.map((s) => ({ ...s, enabled: checked.has(s.key) }));
     void store.patch({ siteConfigs: next }).then(() => { el.remove(); void renderTab(); });
     showToast(`已保存：${checked.size} 个站点启用`);
@@ -2939,6 +3080,74 @@ function renderFollowPage(host: HTMLElement, state: Extract<SecondaryState, { ki
       const cur = store.state?.followGroups ?? {};
       void store.patch({ followGroups: { ...cur, [workId]: check.name } })
         .then(() => renderFollowPage(host, state));
+    },
+    onSearchWorks: () => { currentTab = 'search'; void renderTab(); },
+    onOpenWatchlist: () => { currentTab = 'library'; void renderTab(); },
+    onSelectAll: () => {
+      const ids = buildFollowWorks(store.state).map((w) => w.id);
+      followSelectedWorks = ids;
+      showToast(`已全选当前 ${ids.length} 部作品；点「新建分组」即可批量归类`);
+    },
+    onNewGroup: () => {
+      renderPromptDialog('新建分组', '例如：周末追；创建后把所选作品移入该分组', '', '分组名称', (raw) => {
+        const check = validateFollowGroupName(raw, []);
+        if (!check.ok) { showToast(check.reason); return; }
+        const targets = followSelectedWorks.length ? followSelectedWorks : buildFollowWorks(store.state).map((w) => w.id);
+        if (!targets.length) { showToast('还没有可归类的作品'); return; }
+        const cur = store.state?.followGroups ?? {};
+        const next = { ...cur };
+        for (const id of targets) next[id] = check.name;
+        followSelectedWorks = [];
+        void store.patch({ followGroups: next }).then(() => {
+          showToast(`已新建分组「${check.name}」，移入 ${targets.length} 部`);
+          renderFollowPage(host, state);
+        });
+      });
+    },
+    onRenameGroup: (group) => {
+      renderPromptDialog('重命名', '修改分组名称，组内作品保持不变', group, '新分组名称', (raw) => {
+        const check = validateFollowGroupName(raw, []);
+        if (!check.ok) { showToast(check.reason); return; }
+        const cur = store.state?.followGroups ?? {};
+        const next: Record<string, string> = {};
+        let n = 0;
+        for (const [id, g] of Object.entries(cur)) {
+          if (g === group) { next[id] = check.name; n++; } else next[id] = g;
+        }
+        void store.patch({ followGroups: next }).then(() => {
+          showToast(`已重命名分组：${n} 部作品`);
+          renderFollowPage(host, state);
+        });
+      });
+    },
+    onMoveGroup: (group) => {
+      renderPromptDialog('移动到…', '把本组作品移入目标分组（只移出自定义分组，追剧状态不变）', '', '目标分组名称', (raw) => {
+        const check = validateFollowGroupName(raw, []);
+        if (!check.ok) { showToast(check.reason); return; }
+        const cur = store.state?.followGroups ?? {};
+        const next = { ...cur };
+        let n = 0;
+        for (const [id, g] of Object.entries(cur)) {
+          if (g === group) { next[id] = check.name; n++; }
+        }
+        void store.patch({ followGroups: next }).then(() => {
+          showToast(`已移动 ${n} 部作品到「${check.name}」`);
+          renderFollowPage(host, state);
+        });
+      });
+    },
+    onMarkAllWatched: (workId, watched) => {
+      const cur = store.state?.followWatched ?? {};
+      const next = { ...cur };
+      const works = buildFollowWorks(store.state).find((w) => w.id === workId);
+      for (const ep of works?.episodes ?? []) {
+        next[`${workId}|${ep.id}`] = watched;
+        next[ep.id] = watched;
+      }
+      void store.patch({ followWatched: next }).then(() => {
+        showToast(watched ? '标为已看' : '标为未看');
+        renderFollowPage(host, state);
+      });
     },
     onSwitchMember: (id) => {
       void store.patch({ activeViewerId: id }).then(() => {
@@ -3784,7 +3993,7 @@ function renderTmdbDialog() {
   el.className = 'overlay';
   el.innerHTML = `<div class="dialog dialog--wide">
     <h2>TMDB 封面</h2>
-    <p>填入 TMDB 后台的 v3 API Key 或 v4 Read Access Token，用于详情页横图封面。v4 Token 走请求头、不进 URL，二者同时填写时优先使用 v4。</p>
+    <p>TMDB 凭据（填一个即可）：API 密钥（v3）32 位十六进制，请求时作为 api_key 参数；API 读访问令牌（v4）eyJ 开头的长串，请求时放在 Authorization 头。两个值在 TMDB 后台都能拿到，都填时优先用读访问令牌。测试片名：流浪地球（2019）</p>
     <div class="setting-item"><span class="setting-item__label">v3 API Key（32 位十六进制）</span>
       <input id="tmdb-key" type="text" value="${escapeHtml(s.tmdbApiKey ?? '')}" placeholder="0123456789abcdef0123456789abcdef" /></div>
     <div class="setting-item"><span class="setting-item__label">v4 Read Access Token（eyJ 开头）</span>
@@ -4280,6 +4489,58 @@ function openFeatureFromSettings(feature: string) {
       });
       return;
     }
+    case 'ai-credits':
+      showSpecialThanksSheet((url) => { void openExternal(url).catch(() => {}); });
+      return;
+    case 'jvm-jar-limit': {
+      const n = Number(feature.slice('jvm-jar-limit:'.length));
+      if (![1, 2, 3, 4].includes(n)) return;
+      void patchSetting('jvmJarLimit', n).then(() => void renderTab());
+      return;
+    }
+    case 'delete-depot':
+      renderConfirmDialog('删除多仓', '将删除本机保存的订阅档案，不影响源站；已导入的站点与直播源会保留。确定吗？', () => {
+        void store.patch({ spiderUrl: '' }).then(() => { void renderTab(); showToast('订阅档案已删除'); });
+      });
+      return;
+    case 'export-skip-segments':
+      void exportSkipSegments().then((json) => renderBackupDialog(json, '导出片头片尾')).catch((e) => showToast(`导出片头片尾失败：${String(e)}`));
+      return;
+    case 'restore-all':
+      renderConfirmDialog('全部恢复', '将把设置恢复为默认值（订阅、收藏、历史与追剧数据保留），确定吗？', () => {
+        void store.patch({ settings: { ...defaultSettings } }).then(() => {
+          applyAccent();
+          applyTheme();
+          showToast('全部恢复已完成');
+          void renderTab();
+        });
+      });
+      return;
+    case 'clear-history':
+      renderConfirmDialog('清空观看历史', '清空后不可恢复，确定吗？', () => {
+        void store.patch({ history: [], historyClearVersion: String(Date.now()) }).then(() => {
+          showToast('观看历史已清空');
+          void renderTab();
+        });
+      });
+      return;
+    case 'clear-favorites':
+      renderConfirmDialog('清空收藏', '清空后不可恢复，确定吗？', () => {
+        void store.patch({ favorites: [] }).then(() => {
+          showToast('收藏已清空');
+          void renderTab();
+        });
+      });
+      return;
+    case 'clear-search-history':
+      renderConfirmDialog('清空搜索历史', '清空后不可恢复，确定吗？', () => {
+        void clearSearchHistory().catch(() => {});
+        void store.patch({ searchHistory: [] }).then(() => {
+          showToast('搜索历史已清空');
+          void renderTab();
+        });
+      });
+      return;
     case 'migrate-legacy':
       openLegacyMigrationDialog();
       return;
@@ -4762,6 +5023,10 @@ async function renderTab() {
           .then((items) => void store.patch({ bookmarks: items }))
           .catch(() => void store.patch({ bookmarks: [...(store.state?.bookmarks ?? []), bm] }));
       },
+      onRenameBookmark: (id: string, label: string) => {
+        const next = (store.state?.bookmarks ?? []).map((b) => b.id === id ? { ...b, label } : b);
+        void store.patch({ bookmarks: next });
+      },
       onSaveRate: (rate: number) => {
         void assistantSeriesSpeed(rate).then((safe) => {
           void store.patch({ perTitleRates: { ...(store.state?.perTitleRates ?? {}), [workKey]: safe } });
@@ -4872,6 +5137,7 @@ async function renderTab() {
           .then(() => showToast('影片信息已复制到剪贴板'))
           .catch(() => showToast('复制失败，请检查剪贴板权限'));
       },
+      (title) => requestSearch(title),
     );
     host.querySelectorAll<HTMLButtonElement>('[data-actor]').forEach((btn) => {
       btn.addEventListener('click', () => requestSearch(btn.dataset.actor ?? ''));
@@ -5062,6 +5328,14 @@ async function renderTab() {
         onOpen: (id, title) => openLibraryEntry(id, title, libraryTab === 'history'),
         onCleared: () => void renderTab(),
         onOpenFollow: () => openSecondary({ kind: 'follow', view: 'works' }),
+        onClearAll: () => {
+          renderConfirmDialog('清空收藏', '清空后不可恢复，确定吗？', () => {
+            void store.patch({ favorites: [] }).then(() => {
+              showToast('收藏已清空');
+              void renderTab();
+            });
+          });
+        },
         // 单条删除修复：历史走 removeHistory（带墓碑防复活），收藏走取消收藏；
         // 此前「✕」错误地调用 clearHistory() 把整张历史表清空。
         onDelete: async (id) => {
@@ -5333,8 +5607,19 @@ async function renderTab() {
         onEditSite: (key) => {
           const site = (store.state?.siteConfigs ?? []).find((s) => s.key === key);
           if (!site) return;
-          renderPromptDialog('编辑站点', '修改站点名称，保存后立即生效。', site.name, '站点名称', (v) => {
-            const sites = (store.state?.siteConfigs ?? []).map((s) => s.key === key ? { ...s, name: v } : s);
+          renderSiteEditDialog(site, (next) => {
+            const sites = (store.state?.siteConfigs ?? []).map((s) => s.key === key ? {
+              ...s,
+              name: String(next.name ?? s.name),
+              api: String(next.api ?? s.api),
+              siteType: typeof next.type === 'number' ? next.type : s.siteType,
+              timeout: typeof next.timeout === 'number' ? next.timeout : s.timeout,
+              jar: String(next.jar ?? ''),
+              playUrl: String(next.playUrl ?? ''),
+              click: String(next.click ?? ''),
+              style: String(next.style ?? ''),
+              ext: String(next.ext ?? ''),
+            } : s);
             void store.patch({ siteConfigs: sites }).then(() => void renderTab());
           });
         },
@@ -5349,8 +5634,16 @@ async function renderTab() {
           const i = Number(idx);
           const ch = (store.state?.liveChannels ?? [])[i];
           if (!ch) return;
-          renderPromptDialog('编辑直播源', '修改直播源地址，保存后立即生效。', ch.url, 'http(s):// 或 m3u', (v) => {
-            const lives = (store.state?.liveChannels ?? []).map((c, n) => n === i ? { ...c, url: v } : c);
+          renderLiveEditDialog(ch, (next) => {
+            const lives = (store.state?.liveChannels ?? []).map((c, n) => n === i ? {
+              ...c,
+              name: String(next.name ?? c.name),
+              url: String(next.url ?? c.url),
+              epg: String(next.epg ?? ''),
+              epgTimeZone: String(next.epgTimeZone ?? ''),
+              ua: String(next.ua ?? ''),
+              catchupSource: String(next.catchupSource ?? ''),
+            } : c);
             void store.patch({ liveChannels: lives }).then(() => void renderTab());
           });
         },

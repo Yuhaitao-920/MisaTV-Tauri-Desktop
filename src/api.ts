@@ -22,6 +22,9 @@ export interface SiteConfig {
   indexs?: boolean;
   click?: string;
   playUrl?: string;
+  jar?: string;
+  timeout?: number;
+  style?: string;
 }
 
 export interface Vod {
@@ -69,6 +72,7 @@ export interface LiveChannel {
   tvgName?: string;
   /** #EXTINF 频道专属 EPG 地址 */
   epg?: string;
+  epgTimeZone?: string;
 }
 
 export interface VodCategory {
@@ -252,6 +256,12 @@ export interface AppSettings {
   tmdbApiKey?: string;
   /** TMDB v4 Read Access Token（对齐上游 PlayerSettings.tmdbReadToken，优先于 v3 Key）。 */
   tmdbReadToken?: string;
+  /** 常驻 JVM 保温（实验）：搜索/浏览结束后保留取数进程 2 分钟 */
+  jvmWarmKeepalive?: boolean;
+  /** JS 蜘蛛并行（实验）：多 JS 源同时搜索，最多 3 个 QuickJS 执行器 */
+  jsSpiderParallel?: boolean;
+  /** 每个 JAR 源的常驻 JVM 上限 */
+  jvmJarLimit?: number;
   /** 播放器音量 0–100（对齐上游 PlayerSettings.volume，起播时恢复）。 */
   volume?: number;
 }
@@ -585,6 +595,9 @@ export const defaultSettings: AppSettings = {
   dohEnabled: false,
   tmdbApiKey: '',
   tmdbReadToken: '',
+  jvmWarmKeepalive: false,
+  jsSpiderParallel: false,
+  jvmJarLimit: 2,
   volume: 100,
 };
 
@@ -4609,4 +4622,8 @@ export async function V332FollowOpsHandle(args: Record<string, unknown>): Promis
 
 export async function V332PlaybackOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v332_playback_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V335UiParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v335_ui_parity_ops_handle', { inputJson: JSON.stringify(args) });
 }

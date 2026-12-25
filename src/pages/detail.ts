@@ -121,6 +121,7 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
   const gridClass = fileNames ? 'episode-grid--files' : 'episode-grid--names';
   const cover = relayImageUrl(vod?.cover);
   const tags = [vod?.year, vod?.area, vod?.typeName].filter(Boolean) as string[];
+  const magnetUrl = lines.flatMap((l) => l.episodes).find((e) => /^magnet:/i.test(e.url))?.url ?? '';
   return `
     <div class="page" id="page-detail">
       <div class="detail-hero">
@@ -150,6 +151,8 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
             <button class="detail-expand" data-detail-expand>展开</button>
             <div class="detail-actions">
               <button class="btn-primary btn-play" data-play>${icons.play} 播放</button>
+              ${magnetUrl ? `<button class="btn-ghost" data-bt-play title="BT 播放">BT 播放</button><button class="btn-ghost" data-copy-magnet title="复制磁力">复制磁力</button>` : ''}
+              <button class="btn-ghost" data-related title="进入聚合搜索 / 相关推荐">相关推荐</button>
             </div>
           </div>
         </div>
@@ -230,6 +233,7 @@ export function bindDetail(
   blockedLines: string[] = [],
   onBlockLine: (key: string) => void = () => {},
   onShare?: (text: string) => void,
+  onRelated?: (title: string) => void,
 ) {
   let lines = parseLines(vod);
   let lineIndex = firstUsableLine(lines, vod, blockedLines);
@@ -282,6 +286,17 @@ export function bindDetail(
 
   // 顶部「继续播放」：播放当前选中集（默认第 1 集）。
   root.querySelector<HTMLButtonElement>('[data-play]')?.addEventListener('click', () => onPlay(selectedUrl));
+  const magnet = lines.flatMap((l) => l.episodes).find((e) => /^magnet:/i.test(e.url))?.url ?? '';
+  root.querySelector<HTMLButtonElement>('[data-bt-play]')?.addEventListener('click', () => { if (magnet) onPlay(magnet); });
+  root.querySelector<HTMLButtonElement>('[data-copy-magnet]')?.addEventListener('click', (ev) => {
+    if (!magnet) return;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    void navigator.clipboard.writeText(magnet).then(() => {
+      btn.textContent = '已复制磁力';
+      window.setTimeout(() => { btn.textContent = '复制磁力'; }, 1500);
+    }, () => { /* 剪贴板不可用时静默 */ });
+  });
+  root.querySelector<HTMLButtonElement>('[data-related]')?.addEventListener('click', () => onRelated?.(vod?.name || ''));
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   // 对齐上游详情页「复制名称」：复制纯片名，成功时按钮短暂反馈。
   root.querySelector<HTMLButtonElement>('[data-copy-title]')?.addEventListener('click', (ev) => {

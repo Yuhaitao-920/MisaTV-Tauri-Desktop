@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.34';
+export const APP_VERSION = 'v3.35';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -212,9 +212,10 @@ function themeModeTabs(mode: string): string {
 
 /** 主题色圆点（对齐截图：5 个彩色圆点，选中带勾）。 */
 function colorRow(current: number): string {
+  // 对齐上游 ui/immersive/settings/group_appearance.dart：抹茶绿 / 雾蓝 / 暖橙 / 薰衣草 / 莓红
   const palette = [
-    { c: '#6b9b6b', n: '松绿' }, { c: '#5b8ec8', n: '湖蓝' }, { c: '#d9915f', n: '暖橙' },
-    { c: '#a984c9', n: '藕紫' }, { c: '#d06f7a', n: '绯红' },
+    { c: '#8fbf8f', n: '抹茶绿' }, { c: '#79a8d6', n: '雾蓝' }, { c: '#df9a62', n: '暖橙' },
+    { c: '#b396d8', n: '薰衣草' }, { c: '#d97b8b', n: '莓红' },
   ];
   return `
     <div class="setting-item setting-item--stack" data-setting="accentIndex" data-type="color">
@@ -355,6 +356,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="sub-action" data-action="import-live-file">${icons.live} 导入本地直播源</button>
           <button class="sub-action" data-action="repo-picker">${icons.library} 切换仓库 / 订阅</button>
           <button class="sub-action" data-action="merge-export">${icons.merge} 合并导出</button>
+          <button class="sub-action" data-action="delete-depot">${icons.delete ?? icons.filter} 删除多仓</button>
         </div>
         ${subBody}
       `, true, profileSummary)}
@@ -458,7 +460,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${valueRow('prefetchNext', '连播预取', (PREFETCH_MODE_LABELS[parsePrefetchSettings(s.downloadSettings).mode] ?? '关闭'), '默认关闭；高流量预取需主动开启，受仅 Wi-Fi / 空间 / 流量预算限制（对齐上游 PrefetchSettings）')}
         ${toggleRow('preloadNext', '预加载下一集首片', s.preloadNext ?? false, '需开启自动连播和边播缓存；播到 70% 后仅预热本机 /chunk 下一集首片 1024B（对齐上游 NextEpisodePreload.due）')}
         ${toggleRow('followReminderEnabled', '追剧更新提醒', s.followReminderEnabled ?? true, '追剧中心里开启提醒的作品，更新时通知你')}
-        ${loudnessCanOffer ? toggleRow('loudnessNormalize', '音量标准化', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_capability，需 mpv 支持 loudnorm）`) : ''}
+        ${loudnessCanOffer ? toggleRow('loudnessNormalize', '音量标准化与峰值保护', s.loudnessNormalize ?? false, `不同片源响度一致，目标 ${LOUDNESS_TARGET_LABEL}（对齐上游 audio_loudness_capability，需 mpv 支持 loudnorm）`) : ''}
         ${toggleRow('timelinePreview', '时间轴预览', s.timelinePreview ?? false, '拖动进度条时显示时间轴缩略图/章节标记（对齐上游 timeline_preview）')}
         ${toggleRow('embeddedSubtitle', '内嵌字幕优先', s.embeddedSubtitle ?? false, '有内嵌字幕时优先选用，再考虑外挂字幕')}
         ${toggleRow('adSkip', 'm3u8 去广告', s.adSkip ?? false, '点播清单播放前清洗广告分段（启发式，默认关）')}
@@ -475,7 +477,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
       ${section('画面与播放器', 'tune', playerFitLabel(s.aspectRatio), `
         ${actionRow('aspect', '画面比例', '›', playerFitLabel(s.aspectRatio))}
-        ${actionRow('windows-render', 'Windows 渲染偏好', '›', `${decoderLabelOf(s.windowsDecoder)} · ${textureLimitLabelOf(s.textureLimit)}`)}
+        ${actionRow('windows-render', 'FFmpeg 解码内核', '›', `${decoderLabelOf(s.windowsDecoder)} · ${textureLimitLabelOf(s.textureLimit)}（点播渲染分辨率上限；重启应用后生效）`)}
         ${actionRow('default-player', '默认播放器', '›', s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器')}
         ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? externalPlayerDisplayName(s.thirdPartyPlayer) : '未添加；可直接选择播放器 exe，无需安装识别')}
       `, false, `${playerFitLabel(s.aspectRatio)} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
@@ -519,6 +521,15 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${runtimeRow('加固壳支持', 'installed', '加固壳（Guard / DexNative）源可解包（unidbg 0.9.9 - dynamic）（直连安装目录 runtime，无 userdata 副本）')}
         ${navRow('feature:font', '沉浸标题字体', '按地区与类型下载/导入 OFL 字体 · 自动匹配沉浸标题')}
         ${navRow('feature:netdisk-lib', '网盘下载支持库', '在浏览器中打开 123 云盘分享页（提取码 Misa）')}
+        <div class="set-divider"></div>
+        ${toggleRow('jvmWarmKeepalive', '常驻 JVM 保温（实验）', s.jvmWarmKeepalive ?? false, '搜索 / 浏览结束后保留 JVM 取数进程 2 分钟，减少再次冷启动')}
+        ${toggleRow('jsSpiderParallel', 'JS 蜘蛛并行（实验）', s.jsSpiderParallel ?? false, '多 JS 源同时搜索；浏览时最多使用 3 个 QuickJS 执行器')}
+        <div class="setting-item">
+          <span class="setting-item__label">每个 JAR 源的常驻 JVM 上限<small>控制同时保温的加固壳 JVM 进程数量</small></span>
+          <span class="setting-item__value set-actions" style="margin-top:0">
+            ${[1, 2, 3, 4].map((n) => `<button class="btn-ghost btn-ghost--sm ${(s.jvmJarLimit ?? 2) === n ? 'is-on' : ''}" data-action="jvm-jar-limit:${n}">${n} 个</button>`).join('')}
+          </span>
+        </div>
       `, true, 'MPV / 字体可选 · Python / JVM / 加固壳已内置')}
     `;
   } else if (page === 'drive') {
@@ -535,8 +546,13 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('play-perf', '播放性能统计', 'create / loadFile / 首帧耗时（本次运行样本）')}
         ${actionRow('member-backup-export', '当前成员备份导出', '只导出当前成员的历史、收藏与追剧状态')}
         ${actionRow('member-backup-import', '当前成员备份导入', '按成员合并，保留其他成员数据')}
-        ${actionRow('backup-export', '备份导出')}
-        ${actionRow('backup-import', '备份导入')}
+        ${actionRow('backup-export', '导出设置备份')}
+        ${actionRow('backup-import', '导入设置备份', '合并 JSON 记录；同键以导入文件为准')}
+        ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
+        ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
+        ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}
+        ${actionRow('clear-favorites', '清空收藏', `当前 ${handlers.favoriteCount ?? 0} 条`)}
+        ${actionRow('clear-search-history', '清空搜索历史', `当前 ${handlers.searchCount ?? 0} 条`)}
         ${actionRow('log-view', '运行日志查看', '自动脱敏 · 最近日志')}
         ${actionRow('log-export', '导出运行日志', '按天保存 · 保留 14 天 · 8 MB 续号')}
         ${actionRow('log-dir', '打开日志目录', '在系统文件管理器中查看')}
@@ -563,6 +579,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
           <button class="btn-tonal" data-action="official-site">${icons.link} 官方网站</button>
           <button class="btn-tonal" data-action="official-group">${icons.group} 官方群组</button>
           <button class="btn-tonal" data-action="special-thanks">${icons.heart} 特别鸣谢</button>
+          <button class="btn-tonal" data-action="ai-credits">${icons.info} 鸣谢 AI</button>
         </div>
       `, true)}
     `;

@@ -66,6 +66,14 @@ export interface FollowHandlers {
   onCalWeek?: (delta: number) => void;
   /** 观看统计年份选择（对齐上游 ViewingStats.years）。 */
   onStatsYear?: (year: number) => void;
+  /** 追片中心：搜索作品 / 片单 / 新建分组 / 重命名分组 / 全选当前 / 批量标为已看未看。 */
+  onSearchWorks?: () => void;
+  onOpenWatchlist?: () => void;
+  onNewGroup?: () => void;
+  onRenameGroup?: (group: string) => void;
+  onMoveGroup?: (group: string) => void;
+  onSelectAll?: () => void;
+  onMarkAllWatched?: (workId: string, watched: boolean) => void;
 }
 
 function esc(s: string): string {
@@ -177,7 +185,13 @@ function renderWorks(state: AppState | null, checking: boolean): string {
   const updateCount = works.filter((w) => w.hasUpdate).length;
   const head = `<div class="follow-works-head">
     <div class="follow-works-summary">${works.length} 部${updateCount > 0 ? ` · <b>${updateCount} 部有更新</b>` : ''}</div>
-    <button class="follow-btn" data-fav-check ${checking ? 'disabled' : ''}>${icons.refresh} ${checking ? '检查中…' : '检查更新'}</button>
+    <span class="follow-head-actions">
+      <button class="follow-btn" data-follow-search>${icons.search} 搜索作品</button>
+      <button class="follow-btn" data-follow-watchlist>${icons.favorite} 片单</button>
+      <button class="follow-btn" data-follow-new-group>${icons.addCircle} 新建分组</button>
+      <button class="follow-btn" data-follow-select-all>${icons.list} 全选当前</button>
+      <button class="follow-btn" data-fav-check ${checking ? 'disabled' : ''}>${icons.refresh} ${checking ? '检查中…' : '检查更新'}</button>
+    </span>
   </div>`;
   if (!works.length) {
     return head + `<div class="sub-empty"><div class="sub-empty__icon">${icons.library}</div>
@@ -193,7 +207,12 @@ function renderWorks(state: AppState | null, checking: boolean): string {
   }
   return head + `<div class="follow-works">${[...groups.entries()].map(([g, list]) => `
     <div class="follow-group">
-      <div class="follow-group__title">${esc(g)}<small>${list.length} 部</small></div>
+      <div class="follow-group__title">${esc(g)}<small>${list.length} 部</small>
+        <span class="follow-group__ops">
+          <button class="follow-btn" data-rename-group="${esc(g)}" title="重命名分组">重命名</button>
+          <button class="follow-btn" data-move-group="${esc(g)}" title="把本组作品移动到其他分组">移动到…</button>
+        </span>
+      </div>
       <div class="follow-grid">${list.map((w) => {
         const done = w.episodes.filter((e) => e.watched).length;
         const all = w.episodes.length;
@@ -212,7 +231,7 @@ function renderWorks(state: AppState | null, checking: boolean): string {
           <div class="follow-card__cover">${w.cover ? `<img src="${esc(w.cover)}" alt="" loading="lazy">` : `<span>${icons.favorite}</span>`}${badge}<span class="follow-card__status follow-card__status--${st}">${stLabel}</span></div>
           <div class="follow-card__body">
             <div class="follow-card__title">${esc(w.title)}</div>
-            <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}${note ? ` · ${esc(note)}` : ''}</div>
+            <div class="follow-card__meta">${all ? `已看 ${done}/${all} 集` : '暂无观看记录'}${note ? ` · ${esc(note)}` : ''}${t.canOpen && t.episodeName ? ` · 可看至 ${esc(t.episodeName)}` : ''}</div>
             <div class="follow-card__continue">${icons.play} ${esc(t.message)}</div>
             <div class="follow-card__eps">${followEpisodeOrder(w.episodes.map((e) => ({
               id: e.id, label: e.label, watched: e.watched,
@@ -227,6 +246,8 @@ function renderWorks(state: AppState | null, checking: boolean): string {
               <button class="follow-btn" data-toggle-ended="${esc(w.id)}" title="标记作品已完结/未完结">${w.ended ? '✓已完结' : '完结?'}</button>
               <button class="follow-btn ${w.reminder ? 'is-on' : ''}" data-toggle-reminder="${esc(w.id)}">${icons.timer} ${w.reminder ? '已提醒' : '提醒'}</button>
               <button class="follow-btn" data-set-group="${esc(w.id)}">${icons.folder} 分组</button>
+              <button class="follow-btn" data-mark-all-watched="${esc(w.id)}" data-watched="${done >= all && all > 0 ? '0' : '1'}" title="批量把本作品剧集标为已看/未看">${done >= all && all > 0 ? '标为未看' : '标为已看'}</button>
+              ${g !== '未分组' ? `<button class="follow-btn" data-remove-group="${esc(w.id)}" title="只移出自定义分组，追剧状态不变">移出分组</button>` : ''}
               <button class="follow-btn" data-edit-fav="${esc(w.id)}" data-edit-title="${esc(w.title)}" data-edit-note="${esc(w.note ?? '')}" title="编辑标题/备注">${icons.tune} 编辑</button>
               <button class="follow-btn follow-btn--play" ${playData}>${icons.play} ${t.canOpen ? '续播' : '播放'}</button>
             </div>
@@ -247,11 +268,16 @@ function renderCalendar(state: AppState | null, weekOffset: number): string {
   return `<div class="follow-calendar">
     <div class="follow-section-title">观看日历<small>${weekLabel} · 真实观看记录</small>
       <span class="cal-nav">
-        <button class="follow-btn" data-cal-week="-1" title="上一周">‹</button>
-        <button class="follow-btn" data-cal-week="0" title="本周">今天</button>
-        <button class="follow-btn" data-cal-week="1" title="下一周">›</button>
+        <button class="follow-btn" data-cal-week="-1" title="上周">‹</button>
+        <button class="follow-btn" data-cal-week="0" title="今日更新">今天</button>
+        <button class="follow-btn" data-cal-week="1" title="下周">›</button>
       </span>
       <button class="follow-btn" data-reminder-settings style="float:right">${icons.timer} 提醒设置</button>
+    </div>
+    <div class="cal-metrics">
+      <span class="cal-metric"><b>${works.filter((w) => w.hasUpdate).length}</b> 今日更新</span>
+      <span class="cal-metric"><b>${works.filter((w) => w.hasUpdate && !state?.followWatched?.[w.id]).length}</b> 更新未看</span>
+      <span class="cal-metric"><b>${works.filter((w) => w.reminder).length}</b> 今日预计</span>
     </div>
     <div class="cal-grid">${cal.days.map((d) => `
       <div class="cal-day ${d.isToday ? 'is-today' : ''}">
@@ -454,6 +480,18 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
   root.querySelectorAll<HTMLElement>('[data-stats-year]').forEach((el) =>
     el.addEventListener('click', () => h.onStatsYear?.(Number(el.dataset.statsYear ?? 0))));
   root.querySelector<HTMLElement>('[data-fav-check]')?.addEventListener('click', () => h.onCheckUpdates?.());
+  root.querySelector<HTMLElement>('[data-follow-search]')?.addEventListener('click', () => h.onSearchWorks?.());
+  root.querySelector<HTMLElement>('[data-follow-watchlist]')?.addEventListener('click', () => h.onOpenWatchlist?.());
+  root.querySelector<HTMLElement>('[data-follow-new-group]')?.addEventListener('click', () => h.onNewGroup?.());
+  root.querySelector<HTMLElement>('[data-follow-select-all]')?.addEventListener('click', () => h.onSelectAll?.());
+  root.querySelectorAll<HTMLElement>('[data-rename-group]').forEach((el) =>
+    el.addEventListener('click', () => h.onRenameGroup?.(el.dataset.renameGroup ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-move-group]').forEach((el) =>
+    el.addEventListener('click', () => h.onMoveGroup?.(el.dataset.moveGroup ?? '')));
+  root.querySelectorAll<HTMLElement>('[data-mark-all-watched]').forEach((el) =>
+    el.addEventListener('click', () => h.onMarkAllWatched?.(el.dataset.markAllWatched ?? '', el.dataset.watched === '1')));
+  root.querySelectorAll<HTMLElement>('[data-remove-group]').forEach((el) =>
+    el.addEventListener('click', () => h.onSetGroup?.(el.dataset.removeGroup ?? '', '')));
   root.querySelectorAll<HTMLElement>('[data-edit-fav]').forEach((el) =>
     el.addEventListener('click', () => {
       const id = el.dataset.editFav ?? '';

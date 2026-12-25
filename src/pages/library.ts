@@ -58,7 +58,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
   return `
     <div class="page" id="page-library">
       <div class="lib-head">
-        <div class="lib-title">追片</div>
+        <div class="lib-title">${isHistory ? '观看历史' : '我的片单'}</div>
         <div class="lib-tabs lib-tabs--segmented">
           <button class="lib-seg ${isHistory ? 'is-active' : ''}" data-lib="history">
             ${icons.history}<span>历史</span>${historyCount ? `<small>${historyCount}</small>` : ''}
@@ -68,7 +68,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
           </button>
         </div>
       </div>
-      <button class="lib-follow-entry" data-open-follow>${icons.analytics}<span>追剧中心</span><small>逐集标记 · 日历 · 成员 · 年度报告</small></button>
+      <div class="lib-head-ops"><button class="btn-ghost" data-open-follow>${icons.analytics} 管理收藏</button>${!isHistory && count ? '<button class="btn-ghost" data-clear-fav>清空收藏</button>' : ''}</div>
 
       <div class="lib-sub" id="lib-sub">${
         count ? `共 ${count} 条记录 · 进度保存在本机` : isHistory ? '播放记录只保存在本机' : '收藏记录只保存在本机'
@@ -82,7 +82,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
           <input id="lib-query" placeholder="搜索剧名 / 集名 / 备注 / 来源" autocomplete="off" />
           <button class="search-field__clear" id="lib-clear" title="清除" aria-label="清除">✕</button>
         </div>
-        <button class="lib-source-btn" data-lib-source>${icons.filter}<span>全部来源</span></button>
+        <button class="lib-source-btn" data-lib-source title="重置筛选">${icons.filter}<span>重置筛选 · 全部来源</span></button>
       </div>`
           : ''
       }
@@ -121,7 +121,7 @@ function renderRows(items: Row[]): string {
               ${item.progress > 0 ? renderProgress(item.progress) : ''}
             </span>
           </button>
-          <button class="lib-row__del" data-del="${escapeHtml(item.id)}" title="移除" aria-label="移除">✕</button>
+          <button class="lib-row__del" data-del="${escapeHtml(item.id)}" title="移除此记录" aria-label="移除此记录">✕</button>
         </div>`,
     )
     .join('');
@@ -152,6 +152,7 @@ export function bindLibrary(
     onOpen: (id: string, title: string) => void;
     onCleared: () => void;
     onOpenFollow?: () => void;
+    onClearAll?: () => void;
     /** 删除单条（历史=removeHistory，收藏=取消收藏）；返回 Promise。 */
     onDelete?: (id: string) => Promise<void>;
   },
@@ -160,6 +161,7 @@ export function bindLibrary(
     btn.addEventListener('click', () => handlers.onTab(btn.dataset.lib as LibraryTab));
   });
   root.querySelector<HTMLElement>('[data-open-follow]')?.addEventListener('click', () => handlers.onOpenFollow?.());
+  root.querySelector<HTMLElement>('[data-clear-fav]')?.addEventListener('click', () => handlers.onClearAll?.());
   root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onOpen(btn.dataset.open ?? '', btn.dataset.title ?? ''));
   });

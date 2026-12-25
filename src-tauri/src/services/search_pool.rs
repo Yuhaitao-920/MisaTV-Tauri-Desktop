@@ -99,7 +99,8 @@ mod tests {
         SiteConfig {
             key: key.into(), name: key.into(), api: api.into(), searchable: true,
             enabled: true, filterable: false, site_type, ext: String::new(), indexs: false,
-            click: String::new(), play_url: String::new(), name_updated_at: None,
+            click: String::new(), play_url: String::new(), jar: String::new(), timeout: 0,
+            style: String::new(), name_updated_at: None,
         }
     }
 

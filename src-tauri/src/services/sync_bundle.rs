@@ -643,6 +643,9 @@ mod tests {
             indexs: false,
             click: String::new(),
             play_url: String::new(),
+            jar: String::new(),
+            timeout: 0,
+            style: String::new(),
             name_updated_at: Some(2000),
         });
         let mut incoming = std::collections::HashMap::new();

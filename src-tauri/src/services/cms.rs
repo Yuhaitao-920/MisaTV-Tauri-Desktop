@@ -118,6 +118,9 @@ pub fn parse_subscription_with_base(text: &str, base_url: &str) -> Result<Vec<Si
             indexs,
             click: as_string(item.get("click")).unwrap_or_default(),
             play_url: as_string(item.get("playUrl")).unwrap_or_default(),
+            jar: as_string(item.get("jar")).unwrap_or_default(),
+            timeout: item.get("timeout").and_then(Value::as_i64).unwrap_or(0),
+            style: as_string(item.get("style")).unwrap_or_default(),
             name_updated_at: None,
         });
     }
@@ -265,6 +268,7 @@ pub fn parse_lives(text: &str) -> Vec<crate::models::LiveChannel> {
                 origin: as_string(item.get("origin")).unwrap_or_default(),
                 catchup_source: as_string(item.get("catchupSource").or_else(|| item.get("catchup_source"))).unwrap_or_default(),
                 catchup_type: as_string(item.get("catchupType").or_else(|| item.get("catchup_type"))).unwrap_or_default(),
+                epg_time_zone: as_string(item.get("epgTimeZone").or_else(|| item.get("epg_time_zone"))).unwrap_or_default(),
             })
         })
         .collect()

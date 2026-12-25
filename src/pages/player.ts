@@ -1,6 +1,6 @@
 import { icons } from '../components/icons';
 import {
-  mpv, openExternal, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
+  mpv, openExternal, launchExternalPlayer, setState, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, networkKind, fetchText,
   syncplayPublish, subtitleSearch, subtitleDownload, subtitleSelectCached, relaySpeedStatus,
   sleepInhibitorAcquire, sleepInhibitorRelease, sleepInhibitorReleaseAll,
@@ -165,8 +165,10 @@ export interface PlayerContext {
   incognito?: boolean;
   /** 保存书签（对齐上游 playback bookmark）。 */
   onSaveBookmark?: (positionMs: number, label: string, episodeName: string) => void;
+  /** 书签改名（对齐上游 assistant_part.dart「书签改名」）。 */
+  onRenameBookmark?: (id: string, label: string) => void;
   /** 查询本作品已保存的书签（跳转用）。 */
-  bookmarks?: Array<{ id: string; episodeName: string; positionMs: number; label: string }>;
+  bookmarks?: Array<{ id: string; episodeName: string; positionMs: number; label: string; durationMs?: number }>;
   /** 观看事件上报（对齐上游 ViewingEvent，用于年度报告）。 */
   onViewingEvent?: (activeMs: number) => void;
   /** 读取按剧记住的倍速（对齐上游 per-title speed）。 */
@@ -335,6 +337,7 @@ export function renderPlayer(ctx: PlayerContext): string {
         </div>
         <span class="player-top__actions">
           <button class="icon-btn" id="btn-live-on-top" title="窗口置顶">${icons.pin}</button>
+          <button class="icon-btn" id="btn-key-help" title="按键提示（H / F1）">${icons.details}</button>
           <button class="icon-btn" id="btn-live-pip" title="画中画/小窗">${icons.pip}</button>
           ${live.lines.length > 1 ? `<button class="icon-btn player-text-btn" id="btn-live-lines" title="切换线路">${icons.list}<span class="player-text-btn__label">${live.lines.length} 条线路</span></button>` : ''}
           <button class="icon-btn" id="btn-win-close" title="退出软件">${icons.power}</button>
@@ -361,13 +364,13 @@ export function renderPlayer(ctx: PlayerContext): string {
           <div class="player-row__left">
             <button class="icon-btn" id="btn-play">${icons.play}</button>
             <button class="icon-btn" id="btn-volume-toggle" title="音量：点按静音，上下拖动调节">${icons.volume}</button>
-            <button class="icon-btn player-text-btn" id="btn-live-channels" title="换台">${icons.grid}<span class="player-text-btn__label">换台</span></button>
+            <button class="icon-btn player-text-btn" id="btn-live-channels" title="切换频道">${icons.grid}<span class="player-text-btn__label">换台</span></button>
           </div>
           <div class="player-row__right">
-            <button class="icon-btn player-text-btn" id="btn-live-detail" title="播放详情">${icons.analytics}<span class="player-text-btn__label">详情</span></button>
+            <button class="icon-btn player-text-btn" id="btn-live-detail" title="播放详情 / 选择线路">${icons.analytics}<span class="player-text-btn__label">详情</span></button>
             <button class="icon-btn player-text-btn" id="btn-live-diagnose" title="本次播放诊断">${icons.monitorHeart}<span class="player-text-btn__label">诊断</span></button>
-            <button class="icon-btn" id="btn-live-refresh" title="刷新">${icons.refresh}</button>
-            <button class="icon-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}</button>
+            <button class="icon-btn" id="btn-live-refresh" title="刷新（重新取流）">${icons.refresh}</button>
+            <button class="icon-btn" id="btn-fullscreen" title="全屏（Enter）">${icons.fullscreen}</button>
           </div>
         </div>
       </div>` : `
@@ -404,7 +407,7 @@ export function renderPlayer(ctx: PlayerContext): string {
             <button class="icon-btn player-text-btn" id="btn-detail" title="播放详情/均衡器">${icons.tune}<span class="player-text-btn__label">均衡</span></button>
             <button class="icon-btn player-text-btn" id="btn-settings" title="播放设置">${icons.details}<span class="player-text-btn__label">设置</span></button>
             <button class="icon-btn player-text-btn" id="btn-cast2" title="画中画">${icons.cast}<span class="player-text-btn__label">画中画</span></button>
-            <button class="icon-btn player-text-btn" id="btn-fullscreen" title="全屏">${icons.fullscreen}<span class="player-text-btn__label">全屏</span></button>
+            <button class="icon-btn player-text-btn" id="btn-fullscreen" title="全屏（Enter）">${icons.fullscreen}<span class="player-text-btn__label">全屏</span></button>
           </div>
         </div>
       </div>`;
@@ -1615,11 +1618,21 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       </div>
       ${watchStateKey ? `<div class="setting-item" data-watch-mark><span class="setting-item__label">单集观看状态<small>对齐上游 episode_watch_state · 按成员/版本隔离，抵抗旧窗口重放</small></span><span class="setting-item__value">${watchStateLabelOf(watchStatus)} · 标记未看 ›</span></div>` : ''}
       ${(sortedBookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${sortedBookmarks!.length} 个</small></div>
-      ${sortedBookmarks!.map((b) => `<div class="setting-item" data-jump-bm="${b.positionMs}"><span class="setting-item__label">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}</span><span class="setting-item__value">${b.label ? esc(b.label) : '跳转 ›'}</span></div>`).join('')}` : ''}
+      ${sortedBookmarks!.map((b) => `<div class="setting-item"><span class="setting-item__label" data-jump-bm="${b.positionMs}">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}${b.label ? ` · ${esc(b.label)}` : ''}</span><span class="setting-item__value v335-tpl"><button class="btn-ghost btn-ghost--sm" data-jump-bm="${b.positionMs}" data-bm-duration="${b.durationMs ?? 0}">跳转 ›</button><button class="btn-ghost btn-ghost--sm" data-rename-bm="${esc(b.id)}" data-bm-label="${esc(b.label ?? '')}">书签改名</button></span></div>`).join('')}` : ''}
       <div class="panel__title">播放方向</div>
       <div class="setting-chips">
         <button class="setting-chip" data-orient="landscape">横屏</button>
         <button class="setting-chip" data-orient="portrait">竖屏看剧</button>
+      </div>
+      <div class="panel__title">上游快捷操作</div>
+      <div class="setting-chips">
+        <button class="setting-chip" data-upstream-act="seekBack10">减少 10 秒</button>
+        <button class="setting-chip" data-upstream-act="seekForward10">增加 10 秒</button>
+        <button class="setting-chip" data-upstream-act="refreshStream">刷新（重新取流）</button>
+        <button class="setting-chip" data-upstream-act="lockGesture" id="btn-lock-gesture">锁定手势</button>
+        <button class="setting-chip" data-upstream-act="incognito" id="btn-incognito">无痕播放</button>
+        <button class="setting-chip" data-upstream-act="playWithMpv">用 MPV 播放</button>
+        <button class="setting-chip" data-upstream-act="openEpisodeWeb">打开本集网页</button>
       </div>
     `;
     sheet.style.display = 'block';
@@ -1687,6 +1700,47 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         if (mid) mid.textContent = `${subShift.toFixed(1)}s`;
         toast(`字幕偏移 ${subShift > 0 ? '+' : ''}${subShift.toFixed(1)}s`);
       }));
+    sheet.querySelectorAll<HTMLElement>('[data-rename-bm]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const id = el.dataset.renameBm ?? '';
+        const next = window.prompt('书签改名', el.dataset.bmLabel ?? '');
+        if (next === null) return;
+        ctx.onRenameBookmark?.(id, next.trim());
+        void openPlaybackSettings();
+      }));
+    sheet.querySelectorAll<HTMLElement>('[data-upstream-act]').forEach((el) =>
+      el.addEventListener('click', () => {
+        const act = el.dataset.upstreamAct;
+        if (act === 'seekBack10' || act === 'seekForward10') {
+          const delta = act === 'seekForward10' ? 10 : -10;
+          void mpv.seek(delta)
+            .then(() => toast(act === 'seekForward10' ? '增加 10 秒' : '减少 10 秒'))
+            .catch(() => toast('定位失败'));
+          sheet.style.display = 'none';
+        } else if (act === 'refreshStream') {
+          sheet.style.display = 'none';
+          ctx.onReload?.(lastPos);
+          toast('刷新（重新取流）');
+        } else if (act === 'lockGesture') {
+          const locked = el.textContent !== '已锁定';
+          el.textContent = locked ? '已锁定' : '锁定手势';
+          el.classList.toggle('is-active', locked);
+          toast(locked ? '已锁定' : '已解锁手势');
+        } else if (act === 'incognito') {
+          const next = el.classList.contains('is-active') ? false : true;
+          el.classList.toggle('is-active', next);
+          void setState({ settings: { ...s, incognito: next } } as never).catch(() => {});
+          toast(next ? '无痕播放：不写入观看历史与断点' : '已退出无痕播放');
+        } else if (act === 'playWithMpv') {
+          void launchExternalPlayer('', ctx.url, lastPos).then(() => toast('已用 MPV 播放'))
+            .catch(() => toast('外部播放器不可用'));
+          sheet.style.display = 'none';
+        } else if (act === 'openEpisodeWeb') {
+          if (/^https?:/i.test(ctx.url)) void openExternal(ctx.url).catch(() => {});
+          else toast('当前地址不是网页链接');
+          sheet.style.display = 'none';
+        }
+      }));
     sheet.querySelector<HTMLElement>('[data-watch-mark]')?.addEventListener('click', () => {
       if (!watchStateKey) return;
       const st = loadWatchState();
@@ -1702,8 +1756,23 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     sheet.querySelectorAll<HTMLElement>('[data-jump-bm]').forEach((el) =>
       el.addEventListener('click', () => {
         const pos = Number(el.dataset.jumpBm) / 1000;
-        mpv.setProperty('time-pos', String(pos)).catch(() => {});
-        sheet.style.display = 'none'; toast(`已跳转到 ${fmt(pos)}`);
+        const bmDur = Number(el.dataset.bmDuration ?? 0) / 1000;
+        const doJump = () => {
+          mpv.setProperty('time-pos', String(pos)).catch(() => {});
+          sheet.style.display = 'none'; toast(`已跳转到 ${fmt(pos)}`);
+        };
+        if (bmDur <= 0) { doJump(); return; }
+        void mpv.getProperty('duration').then((d) => {
+          const cur = Number(d) || 0;
+          if (cur > 0 && Math.abs(cur - bmDur) / bmDur > 0.2) {
+            const box = document.createElement('div');
+            box.className = 'overlay';
+            box.innerHTML = `<div class="dialog"><h2>时间轴可能不同</h2><p>书签记录的片长与当前版本差异明显，跳转位置可能不准确，是否仍要跳转？</p><div class="dialog__actions"><button class="btn-ghost" data-no>取消</button><button class="btn-primary" data-yes>仍要跳转</button></div></div>`;
+            document.body.appendChild(box);
+            box.querySelector('[data-no]')?.addEventListener('click', () => box.remove());
+            box.querySelector('[data-yes]')?.addEventListener('click', () => { box.remove(); doJump(); });
+          } else doJump();
+        }).catch(doJump);
       }));
     // 对齐上游「更多 → 复制播放直链」：只复制当前播放 URL，不携带请求头/Cookie。
     sheet.querySelector<HTMLElement>('[data-copy-link]')?.addEventListener('click', () => {
@@ -2761,6 +2830,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
     showControls();
   };
+  page.querySelector<HTMLElement>('#btn-key-help')?.addEventListener('click', showKeyHelp);
 
   // 桌面键盘快捷键：对齐上游 playerKeyActionOf（普通版语义）。
   // 空格=播放/暂停，↑/↓=音量±5%，←/→=快退/快进10s，F=全屏，M=静音，Esc=返回，H/F1=按键帮助。

@@ -675,6 +675,15 @@ pub struct AppSettings {
     /// 播放器音量（对齐上游 PlayerSettings.volume），0–100，起播时恢复。
     #[serde(default = "default_volume", deserialize_with = "deserialize_volume")]
     pub volume: f64,
+    /// 常驻 JVM 保温（实验）：浏览/搜索结束后保留 JVM 取数进程 2 分钟，减少冷启动。
+    #[serde(default)]
+    pub jvm_warm_keepalive: bool,
+    /// JS 蜘蛛并行（实验）：多 JS 源同时搜索，最多 3 个 QuickJS 执行器。
+    #[serde(default)]
+    pub js_spider_parallel: bool,
+    /// 每个 JAR 源的常驻 JVM 上限（对齐上游 features_page.dart）。
+    #[serde(default = "default_jvm_jar_limit")]
+    pub jvm_jar_limit: i32,
 }
 
 /// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
@@ -910,11 +919,15 @@ impl Default for AppSettings {
             tmdb_api_key: String::new(),
             tmdb_read_token: String::new(),
             volume: 100.0,
+            jvm_warm_keepalive: false,
+            js_spider_parallel: false,
+            jvm_jar_limit: 2,
         }
     }
 }
 
 fn default_volume() -> f64 { 100.0 }
+fn default_jvm_jar_limit() -> i32 { 2 }
 
 fn deserialize_volume<'de, D>(deserializer: D) -> Result<f64, D::Error>
 where
@@ -1009,6 +1022,15 @@ pub struct SiteConfig {
     /// CMS 播放地址模板，含 `{playUrl}` 时用剧集 id 替换。
     #[serde(default, rename = "playUrl")]
     pub play_url: String,
+    /// 站点专属 JAR 地址（留空则用订阅顶层 spider，对齐上游 SourceBean.jar）。
+    #[serde(default)]
+    pub jar: String,
+    /// 请求超时秒数（上游编辑弹窗限制 5..60）。
+    #[serde(default)]
+    pub timeout: i64,
+    /// 源展示风格（对齐上游 SourceBean.style）。
+    #[serde(default)]
+    pub style: String,
     /// 用户显式命名订阅的时间戳（毫秒），用于跨端同步 last-write-wins。
     #[serde(default)]
     pub name_updated_at: Option<i64>,
@@ -1126,6 +1148,9 @@ pub struct LiveChannel {
     /// 回看类型（来自 #EXTINF catchup / catchup-type，对齐上游 LiveChannel.catchupType）。
     #[serde(default)]
     pub catchup_type: String,
+    /// EPG 时区（对齐上游「EPG 时区（可选）」，留空 = 本机时区）。
+    #[serde(default)]
+    pub epg_time_zone: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

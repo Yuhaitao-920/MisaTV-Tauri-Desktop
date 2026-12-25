@@ -9,6 +9,7 @@
  * 每个页面导出 renderXxx(state) -> html 与 bindXxx(root, handlers)。
  * 二级页面由 main.ts 以 overlay='secondary' 承载，返回时回到原 Tab。
  */
+import { listen } from '@tauri-apps/api/event';
 import { icons } from '../components/icons';
 import {
   webdavList, webdavSync, webdavUploadSubscriptions, webdavReadSubscriptions, importSubscription, openExternal,
@@ -18,8 +19,8 @@ import {
   type MediaServer, type MediaLibrary, type MediaItem,
   type AppState, type Programme,
   syncList, syncCreate, syncJoin, syncCommand, epgFetch,
-  downloadPause, downloadResume, downloadCancel, downloadRemove, downloadLocalIp, downloadOpenDir,
-  downloadScopePreview,
+  downloadStart, downloadPause, downloadResume, downloadCancel, downloadRemove, downloadLocalIp, downloadOpenDir,
+  downloadScopePreview, V335UiParityOpsHandle,
   type SyncRoom,
   tvAssistStart, tvAssistStop, tvAssistRefresh, tvAssistState, tvAssistPending,
   tvAssistApprove, tvAssistReject, type TvAssistState, type TvAssistPairRequest,
@@ -633,12 +634,19 @@ export function renderDownloads(state: AppState | null): string {
   const active = records.filter((r) => r.status === 'downloading' || r.status === 'queued').length;
   return `
     <div class="page sub-page" id="page-downloads">
-      ${subHeader('下载管理', '', `<button class="icon-btn" data-dl-open-dir title="打开下载目录">${icons.folder ?? icons.download}</button><button class="icon-btn" data-dl-clear title="批量操作">${icons.list}</button>`)}
+      ${subHeader('下载管理', '', `<button class="btn-primary" data-dl-add title="添加任务">${icons.plus} 添加任务</button><button class="icon-btn" data-dl-open-dir title="打开下载目录">${icons.folder ?? icons.download}</button><button class="icon-btn" data-dl-clear title="批量操作">${icons.list}</button>`)}
       <div class="sub-body" id="download-body">
+        <div class="dl-bulk-bar">
+          <button class="btn-ghost" data-dl-pause-all>全部暂停</button>
+          <button class="btn-ghost" data-dl-resume-all>全部继续</button>
+          <button class="btn-ghost" data-dl-clear-finished>清空已结束</button>
+          <span class="dl-speed" id="dl-speed">下载速度 0 B/s · 上传速度 0 B/s</span>
+        </div>
         <div class="dl-summary">
           <div class="dl-metric"><strong>${records.length}</strong><span>任务</span></div>
           <div class="dl-metric"><strong>${active}</strong><span>下载中</span></div>
           <div class="dl-metric"><strong>${done}</strong><span>已完成</span></div>
+          <div class="dl-metric"><strong>↓ / ↑</strong><span>下载速度 / 上传速度</span></div>
         </div>
         <div class="sub-section-head">手动下载 ${records.length ? `<span class="dl-badge">${records.length} 个</span>` : ''}</div>
         ${
@@ -692,11 +700,77 @@ function findDownload(id: string) {
   return (store.state?.downloadRecords ?? []).find((r) => r.id === id);
 }
 
+/** 下载/上传速度显示（对齐上游 downloads_page：按 download-progress 字节差实时计算）。 */
+let dlSpeedLastAt = 0;
+let dlSpeedLastBytes = 0;
+let dlSpeedBound = false;
+function bindDownloadSpeedMeter() {
+  if (dlSpeedBound) return;
+  dlSpeedBound = true;
+  void listen<{ id: string; receivedBytes: number; status: string }>('download-progress', () => {
+    const now = Date.now();
+    const bytes = (store.state?.downloadRecords ?? []).reduce((a, r) => a + (r.status === 'downloading' ? (r.size ?? 0) : 0), 0);
+    const dt = (now - dlSpeedLastAt) / 1000;
+    const bps = dt > 0.15 && bytes >= dlSpeedLastBytes ? Math.max(0, (bytes - dlSpeedLastBytes) / dt) : 0;
+    dlSpeedLastAt = now;
+    dlSpeedLastBytes = bytes;
+    const el = document.querySelector<HTMLElement>('#dl-speed');
+    if (el) el.textContent = `下载速度 ${formatBytes(bps)}/s · 上传速度 0 B/s`;
+  }).catch(() => {});
+}
+
 export function bindDownloads(root: HTMLElement, onBack: () => void) {
   bindSubBack(root, onBack);
+  bindDownloadSpeedMeter();
 
   root.querySelector('[data-dl-open-dir]')?.addEventListener('click', () => {
     void downloadOpenDir();
+  });
+
+  root.querySelector('[data-dl-add]')?.addEventListener('click', () => {
+    const el = document.createElement('div');
+    el.className = 'overlay';
+    el.innerHTML = `<div class="dialog">
+      <h2>添加任务</h2>
+      <p>https://… 或 magnet:?xt=urn:btih:…</p>
+      <div class="search-bar"><input id="dl-add-input" placeholder="https://… 或 magnet:?xt=urn:btih:…" /></div>
+      <div class="set-mini-hint" id="dl-add-hint"></div>
+      <div class="dialog__actions"><button class="btn-ghost" data-close>取消</button><button class="btn-primary" data-save>添加</button></div>
+    </div>`;
+    document.body.appendChild(el);
+    const input = el.querySelector<HTMLInputElement>('#dl-add-input')!;
+    const hint = el.querySelector<HTMLElement>('#dl-add-hint')!;
+    el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+    el.querySelector('[data-save]')?.addEventListener('click', async () => {
+      const url = input.value.trim();
+      const r = await V335UiParityOpsHandle({ action: 'parseDownloadInput', input: url }).catch(() => ({ ok: false, error: '校验失败' }));
+      if (r.ok !== true) { hint.textContent = String(r.error ?? ''); hint.classList.add('is-error'); return; }
+      const id = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const title = url.length > 72 ? `${url.slice(0, 72)}…` : url;
+      await downloadStart(id, url, title);
+      await store.patch({ downloadRecords: [...(store.state?.downloadRecords ?? []), { id, title, url, status: 'downloading', size: 0, progress: 0 }] });
+      el.remove();
+      refreshDownloads(root, onBack);
+    });
+  });
+
+  root.querySelector('[data-dl-pause-all]')?.addEventListener('click', async () => {
+    const list = (store.state?.downloadRecords ?? []).filter((r) => r.status === 'downloading' || r.status === 'queued');
+    for (const r of list) await downloadPause(r.id).catch(() => {});
+    if (list.length) await store.patch({ downloadRecords: (store.state?.downloadRecords ?? []).map((r) => list.some((x) => x.id === r.id) ? { ...r, status: 'paused' } : r) });
+    refreshDownloads(root, onBack);
+  });
+  root.querySelector('[data-dl-resume-all]')?.addEventListener('click', async () => {
+    const list = (store.state?.downloadRecords ?? []).filter((r) => r.status === 'paused' || r.status === 'cancelled' || r.status === 'failed');
+    for (const r of list) await downloadResume(r.id, r.url, r.title, r.headers ?? {}).catch(() => {});
+    if (list.length) await store.patch({ downloadRecords: (store.state?.downloadRecords ?? []).map((r) => list.some((x) => x.id === r.id) ? { ...r, status: 'downloading' } : r) });
+    refreshDownloads(root, onBack);
+  });
+  root.querySelector('[data-dl-clear-finished]')?.addEventListener('click', async () => {
+    const list = (store.state?.downloadRecords ?? []).filter((r) => ['completed', 'cancelled', 'failed'].includes(r.status));
+    if (!list.length) return;
+    await store.patch({ downloadRecords: (store.state?.downloadRecords ?? []).filter((r) => !list.some((x) => x.id === r.id)) });
+    refreshDownloads(root, onBack);
   });
 
   // 暂停：保留 .part，可继续。
