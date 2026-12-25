@@ -180,9 +180,12 @@ import {
   type ContentFilterConfig,
 } from './content-filter';
 import {
-  bindImmersive, renderImmersiveHome,
+  bindImmersive, renderImmersiveHome, applyImmersiveMetrics,
   wrapImmersive, renderImmersiveSearch, renderImmersiveLive, renderImmersiveLibrary,
 } from './pages/immersive';
+import {
+  renderImmersiveRail, bindImmersiveRail, updateImmersiveRailActive,
+} from './immersive-rail';
 import { shouldRestoreFocus, pickRestoreTarget } from './immersive-focus';
 import { isDragHeaderTarget } from './drag-header';
 import { sortSidecars, type SubtitleSidecar } from './subtitle-sidecar';
@@ -442,6 +445,9 @@ function setViewMode(mode: ViewMode) {
     // 忽略
   }
   document.documentElement.dataset.view = mode;
+  // 视图模式切换时重建导航 DOM（rail ⇄ 底部 Tab 栏）。
+  const navSlot = app.querySelector<HTMLElement>('#nav-slot');
+  if (navSlot) navSlot.innerHTML = '';
   void renderTab();
 }
 
@@ -1592,7 +1598,15 @@ function paintHome(host: HTMLElement, list: VodList, loading = false, activeSite
       },
       onPickSource: () => homeHandlers(host).onSiteManager(),
       onPushPlay: () => pushPlayDialog({ onOpenUrl: (url, title) => openPlayer(title, url), onOpenPush: (url, title, headers) => void enterPlayer(title, url, true, headers) }),
-      onCategory: (typeId) => homeHandlers(host).onCategory(typeId),
+      onCategory: (typeId) => {
+        if (typeId === '__search__') {
+          let q = '';
+          try { q = localStorage.getItem('misatv.pendingSearch') ?? ''; localStorage.removeItem('misatv.pendingSearch'); } catch { /* ignore */ }
+          requestSearch(q);
+          return;
+        }
+        homeHandlers(host).onCategory(typeId);
+      },
     });
     return;
   }
@@ -4403,8 +4417,33 @@ function openFeatureFromSettings(feature: string) {
  * 旧实现每次 renderTab 都 innerHTML 重建，且要等首页网络数据返回才执行到
  * navSlot.innerHTML=...，所以切 Tab 时导航栏会短暂消失、看起来"加载慢"。
  */
+let unbindRail: (() => void) | null = null;
+
 function syncNav(visible: boolean) {
   const navSlot = app.querySelector<HTMLElement>('#nav-slot')!;
+  if (viewMode === 'immersive') {
+    // 上游 useRail 大屏布局：左侧 76/232 导航栏，鼠标悬停展开、静止收起。
+    // 切 Tab 只更新选中态，不重建 DOM，保留展开/收起状态与时钟。
+    if (!navSlot.querySelector('#im-rail')) {
+      unbindRail?.();
+      navSlot.innerHTML = renderImmersiveRail(currentTab);
+      unbindRail = bindImmersiveRail(
+        navSlot,
+        (key) => { currentTab = key; void renderTab(); },
+        () => setViewMode('phone'),
+      );
+    } else {
+      updateImmersiveRailActive(navSlot, currentTab);
+    }
+    navSlot.style.display = visible ? '' : 'none';
+    void applyImmersiveMetrics(app);
+    return;
+  }
+  if (navSlot.querySelector('#im-rail')) {
+    unbindRail?.();
+    unbindRail = null;
+    navSlot.innerHTML = '';
+  }
   if (!navSlot.firstElementChild) {
     navSlot.innerHTML = renderNav(currentTab, () => {});
     bindNav(navSlot, (key) => { currentTab = key; void renderTab(); });

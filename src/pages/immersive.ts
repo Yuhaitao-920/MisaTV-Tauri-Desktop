@@ -1,6 +1,11 @@
 /**
- * TV 沉浸界面：对齐上游 lib/ui/immersive/immersive_home_page.dart
- * 的「大屏海报轮播 + 横图卡片横向货架」布局，带遥控器焦点高亮。
+ * TV 沉浸界面：1:1 对齐上游 lib/ui/immersive/ 系列页面视觉契约。
+ * - ImmersiveMetrics / ImmersiveTokens：由后端 immersive_metrics_handle 提供数值，
+ *   这里同步为 CSS 变量，宽屏启用左侧 rail（76/232）、gutter 56、圆角 8/10/8/16。
+ * - ImmersiveHero：单张全宽背景 + 左侧/上下遮罩 + 底部左对齐 DesignedTitle +
+ *   简介（720 宽、3 行）+ 主操作按钮 + 左右箭头 + 8 秒自动轮播。
+ * - ImmersiveCard / ImmersiveWideCard / ImmersiveShelf：168 竖卡、296 横卡、
+ *   3px 焦点环、封面 1.06 内缩放、左上 badge、底部进度条、左右翻页箭头。
  * 本项目不内置任何影视源，数据全部来自使用者订阅。
  */
 import { icons } from '../components/icons';
@@ -17,48 +22,95 @@ export interface ImmersiveHandlers {
   onCategory: (typeId: string) => void;
 }
 
-/** 顶部大屏轮播（hero）：取前几部有封面的影片做横向焦点卡片。 */
+/** 简介：上游 ImmersiveHeroItem.description 取 vod.content，清洗 HTML 与换行。 */
+function heroDescription(v: Vod): string {
+  const raw = v.content ?? '';
+  return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/** 元信息行：year · tagline（上游 heroTagline：题材 · 地区）。 */
+function heroMetadata(v: Vod): string {
+  const tagline = [v.typeName, v.area].filter(Boolean).join(' · ') || (v.remarks ?? '');
+  return [v.year, tagline].filter(Boolean).join('  ·  ');
+}
+
+/** 单张全宽 Hero 轮播（对齐上游 ImmersiveHero + DesignedTitle + _HeroInfoColumn）。 */
 function renderHero(items: Vod[]): string {
-  const heroes = items.filter((v) => v.cover).slice(0, 5);
+  const heroes = items.filter((v) => v.cover || v.name).slice(0, 5);
   if (!heroes.length) return '';
   return `
-    <section class="im-hero">
-      <div class="im-hero__track">
-        ${heroes
-          .map(
-            (v, i) => `
-            <button class="im-hero__card ${i === 0 ? 'is-focused' : ''}" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
-              <img src="${escapeHtml(relayImageUrl(v.cover))}" alt="" onerror="this.style.visibility='hidden'">
-              <div class="im-hero__shade"></div>
-              <div class="im-hero__meta">
-                <div class="im-hero__title">${escapeHtml(v.name)}</div>
-                <div class="im-hero__sub">${escapeHtml(v.year ?? '')} ${escapeHtml(v.source ?? '')}</div>
+    <section class="im-hero" id="im-hero" data-index="0" aria-label="主推轮播">
+      <div class="im-hero__viewport">
+        <div class="im-hero__pages">
+          ${heroes
+            .map((v, i) => {
+              const cover = relayImageUrl(v.cover);
+              const desc = heroDescription(v);
+              const meta = heroMetadata(v);
+              return `
+            <div class="im-hero__page ${i === 0 ? 'is-active' : ''}" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
+              <div class="im-hero__backdrop">
+                ${cover ? `<img src="${escapeHtml(cover)}" alt="" onerror="this.style.visibility='hidden'">` : ''}
               </div>
-            </button>`,
-          )
-          .join('')}
+              <div class="im-hero__scrim-left"></div>
+              <div class="im-hero__scrim-vertical"></div>
+              <div class="im-hero__info" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
+                <div class="im-hero__overline">${escapeHtml(meta)}</div>
+                <h1 class="im-hero__title">${escapeHtml(v.name)}</h1>
+                ${desc ? `<p class="im-hero__desc">${escapeHtml(desc)}</p>` : ''}
+                <div class="im-hero__actions">
+                  <button class="im-action im-action--primary" data-hero-open="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
+                    ${icons.play}<span>查看详情</span>
+                  </button>
+                  <button class="im-action" data-hero-search="${escapeHtml(v.name)}">
+                    ${icons.search}<span>搜索片源</span>
+                  </button>
+                </div>
+              </div>
+            </div>`;
+            })
+            .join('')}
+        </div>
+      </div>
+      <div class="im-hero__controls">
+        <div class="im-hero__dots">
+          ${heroes.map((_, i) => `<button class="im-hero__dot ${i === 0 ? 'is-active' : ''}" data-hero-go="${i}" aria-label="第 ${i + 1} 部"></button>`).join('')}
+        </div>
+        <button class="im-hero__arrow" data-hero-step="-1" title="上一部" aria-label="上一部">${icons.back}</button>
+        <button class="im-hero__arrow" data-hero-step="1" title="下一部" aria-label="下一部">${icons.chevron}</button>
       </div>
     </section>`;
 }
 
-/** 横向货架：每个分类一行，卡片可横向滚动，遥控器方向键可达。 */
-function renderShelf(title: string, items: Vod[], shelfIndex: number): string {
+/** 横向货架：对齐上游 ImmersiveShelf（标题 22 w700 + 12 间距 + 16 卡片间距 + 左右翻页箭头）。 */
+function renderShelf(title: string, items: Vod[], shelfIndex: number, wide = false): string {
   if (!items.length) return '';
+  const cls = wide ? 'im-card im-card--wide' : 'im-card';
   return `
-    <section class="im-shelf">
-      <h2 class="im-shelf__title">${escapeHtml(title)}</h2>
+    <section class="im-shelf" data-shelf="${shelfIndex}">
+      <div class="im-shelf__head">
+        <h2 class="im-shelf__title">${escapeHtml(title)}</h2>
+        <div class="im-shelf__arrows">
+          <button class="im-shelf__arrow" data-shelf-step="-1" title="向左翻页" aria-label="向左翻页">${icons.back}</button>
+          <button class="im-shelf__arrow" data-shelf-step="1" title="向右翻页" aria-label="向右翻页">${icons.chevron}</button>
+        </div>
+      </div>
       <div class="im-shelf__track">
         ${items
-          .slice(0, 20)
+          .slice(0, 24)
           .map(
             (v, i) => `
-            <button class="im-card ${shelfIndex === 0 && i === 0 ? 'is-focused' : ''}" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
-              <div class="im-card__cover">
-                ${relayImageUrl(v.cover) ? `<img loading="lazy" src="${escapeHtml(relayImageUrl(v.cover))}" alt="" onerror="this.style.visibility='hidden'">` : ''}
+            <button class="${cls} ${shelfIndex === 0 && i === 0 ? 'is-focused' : ''}" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
+              <div class="im-card__frame">
+                <div class="im-card__cover">
+                  ${relayImageUrl(v.cover) ? `<img loading="lazy" src="${escapeHtml(relayImageUrl(v.cover))}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="im-card__ph">${escapeHtml((v.name || '?').slice(0, 1))}</span>`}
+                  <span class="im-card__focus-mark">${icons.play}</span>
+                </div>
                 ${v.remarks ? `<span class="im-card__badge">${escapeHtml(v.remarks)}</span>` : ''}
+                ${wide ? `<div class="im-card__wide-meta"><span class="im-card__wide-title">${escapeHtml(v.name)}</span><span class="im-card__wide-sub">${escapeHtml(v.source ?? '')} ${escapeHtml(v.year ?? '')}</span></div>` : ''}
               </div>
-              <div class="im-card__title">${escapeHtml(v.name)}</div>
-              <div class="im-card__sub">${escapeHtml(v.source ?? '')} ${escapeHtml(v.year ?? '')}</div>
+              ${wide ? '' : `<div class="im-card__title">${escapeHtml(v.name)}</div>
+              <div class="im-card__sub">${escapeHtml(v.source ?? '')} ${escapeHtml(v.year ?? '')}</div>`}
             </button>`,
           )
           .join('')}
@@ -90,6 +142,7 @@ export function renderImmersiveHome(
     if (!shelves.length) shelves.push({ title: catName, items: list.list });
   }
 
+  // 上游分类胶囊：radiusButton 8、padding 18×11、宽屏可单行滚动。
   const chipsHtml = categories.length
     ? categories
         .map(
@@ -101,61 +154,53 @@ export function renderImmersiveHome(
 
   return `
     <div class="page im-page" id="page-home">
-      <div class="im-topbar">
-        <button class="im-source" data-action="pick-source">
+      ${
+        loading && !list.list.length
+          ? renderImSkeleton()
+          : `${renderHero(list.list.slice(0, 8))}
+      <div class="im-toolbar">
+        <button class="im-chip im-chip--site" data-action="pick-source">
           <span class="im-source__dot"></span>${escapeHtml(siteName || '选择站点')}
         </button>
-        <div class="im-topbar__spacer"></div>
-        <button class="im-source" data-action="push-play" title="推送播放：粘贴视频直链">${icons.share}<span>推送</span></button>
-        <div class="im-clock" id="im-clock"></div>
+        <button class="im-chip im-chip--push" data-action="push-play" title="推送播放：粘贴视频直链">${icons.share}<span>推送</span></button>
       </div>
-
-      ${loading && !list.list.length ? renderImSkeleton() : ''}
-
-      ${renderHero(list.list.slice(0, 8))}
-
       ${
         chipsHtml
           ? `<div class="im-chips">
-              <button class="im-chip ${activeCategoryId === null ? 'is-active' : ''}" data-category="">全部</button>
+              <button class="im-chip ${activeCategoryId === null || activeCategoryId === '' ? 'is-active' : ''}" data-category="">全部</button>
               ${chipsHtml}
             </div>`
           : ''
       }
-
-      ${shelves.map((s, i) => renderShelf(s.title, s.items, i)).join('')}
+      ${shelves.map((s, i) => renderShelf(s.title, s.items, i)).join('')}`
+      }
 
       ${
         !loading && !list.list.length
-          ? '<div class="im-empty">尚无数据。请在「设置 → 订阅」导入你自己的 TVBox JSON，或在顶部选择站点。</div>'
+          ? '<div class="im-empty">尚无数据。请在「设置 → 订阅」导入你自己的 TVBox JSON，或在导航中选择站点。</div>'
           : ''
       }
     </div>`;
 }
 
 /**
- * 沉浸式外壳包裹：上游 ImmersiveShell 给功能/设置外的页面统一的大屏顶栏与聚光背景。
- * 内容页复用常规渲染函数（表单/列表在 TV 上仍是同一套），只换外壳与字号。
+ * 沉浸式子页外壳：上游 useRail 时没有顶栏，内容区顶部只留 contentTop（28）呼吸空间。
+ * 保留拖拽条 im-drag 以沿用桌面窗口拖拽；窄屏（useRail=0）显示紧凑顶栏。
  */
 export function wrapImmersive(content: string, label: string): string {
   return `
     <div class="im-page im-page--sub" id="page-${label}">
-      <div class="im-topbar">
-        <span class="im-source__dot"></span>
-        <span class="im-topbar__label">${escapeHtml(label)}</span>
-        <div class="im-topbar__spacer"></div>
-        <div class="im-clock" id="im-clock"></div>
-      </div>
+      <div class="im-drag" aria-hidden="true"></div>
       <div class="im-sub-body">${content}</div>
     </div>`;
 }
 
-/** 沉浸式追片页：上游 ImmersiveLibraryPage 用大标题 + 历史/收藏胶囊，窄屏改为两行避免溢出。 */
+/** 沉浸式追片页：上游 ImmersiveLibraryPage 用大标题 + 历史/收藏胶囊。 */
 export function renderImmersiveLibrary(inner: string): string {
   return wrapImmersive(inner, '追片');
 }
 
-/** 沉浸式搜索页：上游 ImmersiveSearchPage 显示 32px 大标题与提示。 */
+/** 沉浸式搜索页：上游 ImmersiveSearchPage 显示大标题与提示。 */
 export function renderImmersiveSearch(inner: string): string {
   return wrapImmersive(inner, '搜索');
 }
@@ -175,10 +220,85 @@ function renderImSkeleton(): string {
     </div>`;
 }
 
-/** 绑定沉浸首页交互：卡片/详情、分类、站点选择。焦点用事件委托，卡片可键盘/遥控器聚焦。 */
+/** Hero 8 秒自动轮播（上游 _startTimer），悬停或交互时暂停；箭头/圆点切换。 */
+function bindHero(root: HTMLElement): () => void {
+  const hero = root.querySelector<HTMLElement>('#im-hero');
+  if (!hero) return () => {};
+  const pages = Array.from(hero.querySelectorAll<HTMLElement>('.im-hero__page'));
+  const track = hero.querySelector<HTMLElement>('.im-hero__pages');
+  const dots = Array.from(hero.querySelectorAll<HTMLElement>('.im-hero__dot'));
+  if (!pages.length || !track) return () => {};
+
+  let index = 0;
+  let hover = false;
+  let interacting = false;
+  const show = (next: number, animateMs: number) => {
+    index = Math.max(0, Math.min(pages.length - 1, next));
+    track.style.transitionDuration = `${animateMs}ms`;
+    track.style.transform = `translate3d(-${index * 100}%, 0, 0)`;
+    pages.forEach((p, i) => p.classList.toggle('is-active', i === index));
+    dots.forEach((d, i) => d.classList.toggle('is-active', i === index));
+  };
+  const step = (dir: number) => show(index + dir, 450);
+  const timer = window.setInterval(() => {
+    if (hover || interacting || pages.length < 2) return;
+    show((index + 1) % pages.length, 650);
+  }, 8000);
+
+  const onEnter = () => { hover = true; };
+  const onLeave = () => { hover = false; };
+  const onFocusIn = () => { interacting = true; };
+  const onFocusOut = (e: FocusEvent) => {
+    if (!hero.contains(e.relatedTarget as Node | null)) interacting = false;
+  };
+  const onClick = (e: MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-hero-step],[data-hero-go]');
+    if (el) {
+      if (el.dataset.heroStep) step(Number(el.dataset.heroStep));
+      else if (el.dataset.heroGo !== undefined) show(Number(el.dataset.heroGo), 450);
+      return;
+    }
+    // 点击主/次操作按钮由外层委托处理；这里只同步焦点状态。
+  };
+
+  hero.addEventListener('mouseenter', onEnter);
+  hero.addEventListener('mouseleave', onLeave);
+  hero.addEventListener('focusin', onFocusIn);
+  hero.addEventListener('focusout', onFocusOut);
+  hero.addEventListener('click', onClick);
+
+  return () => {
+    window.clearInterval(timer);
+    hero.removeEventListener('mouseenter', onEnter);
+    hero.removeEventListener('mouseleave', onLeave);
+    hero.removeEventListener('focusin', onFocusIn);
+    hero.removeEventListener('focusout', onFocusOut);
+    hero.removeEventListener('click', onClick);
+  };
+}
+
+/** 绑定沉浸首页交互：卡片/详情、Hero 操作、分类、货架翻页、焦点高亮。 */
 export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
+  const unbindHero = bindHero(root);
+
   root.querySelectorAll<HTMLButtonElement>('[data-id]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.openDetail(btn.dataset.id ?? '', btn.dataset.title ?? ''));
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-hero-open]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      handlers.openDetail(btn.dataset.heroOpen ?? '', btn.dataset.title ?? '');
+    });
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-hero-search]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const q = btn.dataset.heroSearch ?? '';
+      if (q) {
+        try { localStorage.setItem('misatv.pendingSearch', q); } catch { /* ignore */ }
+        handlers.onCategory('__search__');
+      }
+    });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-category]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onCategory(btn.dataset.category ?? ''));
@@ -186,10 +306,22 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
   root.querySelector('[data-action="pick-source"]')?.addEventListener('click', handlers.onPickSource);
   root.querySelector('[data-action="push-play"]')?.addEventListener('click', () => handlers.onPushPlay?.());
 
+  // 货架箭头：每次翻 82% 视口，420ms easeOutCubic（对齐上游 ImmersiveShelf._page）。
+  root.querySelectorAll<HTMLElement>('.im-shelf').forEach((shelf) => {
+    const track = shelf.querySelector<HTMLElement>('.im-shelf__track');
+    if (!track) return;
+    shelf.querySelectorAll<HTMLButtonElement>('[data-shelf-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const dir = Number(btn.dataset.shelfStep ?? '1');
+        track.scrollBy({ left: dir * track.clientWidth * 0.82, behavior: 'smooth' });
+      });
+    });
+  });
+
   // 焦点高亮：聚焦某卡片时移除兄弟卡片的 focused 类（遥控器/方向键体验）。
-  root.querySelectorAll<HTMLButtonElement>('.im-card, .im-hero__card').forEach((card) => {
+  root.querySelectorAll<HTMLButtonElement>('.im-card').forEach((card) => {
     card.addEventListener('focus', () => {
-      root.querySelectorAll('.is-focused').forEach((el) => el.classList.remove('is-focused'));
+      root.querySelectorAll('.im-card.is-focused').forEach((el) => el.classList.remove('is-focused'));
       card.classList.add('is-focused');
     });
   });
@@ -204,17 +336,10 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
       resizeTimer = window.setTimeout(() => void applyImmersiveMetrics(root), 160);
     });
   }
-
-  // 更新时间显示
-  const clock = root.querySelector<HTMLElement>('#im-clock');
-  if (clock) {
-    const tick = () => {
-      const d = new Date();
-      clock.textContent = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    };
-    tick();
-    setInterval(tick, 30_000);
-  }
+  // 重绘时释放旧 Hero 轮播定时器。
+  const prev = (root as HTMLElement & { __imUnbindHero?: () => void }).__imUnbindHero;
+  prev?.();
+  (root as HTMLElement & { __imUnbindHero?: () => void }).__imUnbindHero = unbindHero;
 }
 
 /**
@@ -230,25 +355,49 @@ export async function applyImmersiveMetrics(root: HTMLElement): Promise<void> {
     immersiveMetricsHandle({ action: 'tokens' }),
   ]);
   const colors = (t.colors ?? {}) as Record<string, string>;
+  const font = (t.font ?? {}) as Record<string, number>;
+  const radius = (t.radius ?? {}) as Record<string, number>;
   const focus = (t.focus ?? {}) as Record<string, number>;
   const vars: Record<string, string> = {
     '--im-gutter': `${m.gutter ?? 56}px`,
     '--im-chrome-gutter': `${m.chromeGutter ?? 28}px`,
     '--im-wide-gutter': `${m.wideGutter ?? 64}px`,
-    '--im-content-top': `${m.contentTop ?? 98}px`,
+    '--im-content-left': `${m.contentLeft ?? 76}px`,
+    '--im-content-top': `${m.contentTop ?? 28}px`,
+    '--im-hero-inset': `${m.heroInset ?? 56}px`,
+    '--im-hero-bottom': `${m.heroBottom ?? 40}px`,
     '--im-hero-height': `${m.heroHeight ?? 420}px`,
-    '--im-hero-title-size': `${m.heroTitleSize ?? 58}px`,
+    '--im-hero-title-size': `${Number(m.heroTitleSize ?? 58) * Number(m.heroTitleScale ?? 1)}px`,
     '--im-rail-width': `${m.railCollapsedWidth ?? 76}px`,
     '--im-rail-expanded-width': `${m.railExpandedWidth ?? 232}px`,
     '--im-shelf-card-width': `${m.shelfCardWidth ?? 168}px`,
+    '--im-landscape-card-width': `${m.landscapeCardWidth ?? 296}px`,
     '--im-live-tile-width': `${m.liveTileWidth ?? 232}px`,
+    '--im-poster-max-extent': `${m.posterMaxExtent ?? 210}px`,
+    '--im-card-extent': `${m.cardExtent ?? 400}px`,
     '--im-canvas': colors.canvas ?? '#101216',
     '--im-surface1': colors.surface1 ?? '#191C22',
     '--im-surface2': colors.surface2 ?? '#252932',
+    '--im-stroke': colors.stroke ?? 'rgba(255,255,255,0.10)',
+    '--im-stroke-strong': colors.strokeStrong ?? 'rgba(255,255,255,0.22)',
+    '--im-scrim-bottom': colors.scrimBottom ?? 'rgba(0,0,0,0.92)',
+    '--im-hero-scrim-left': colors.heroScrimLeft ?? 'rgba(16,18,22,0.95)',
+    '--im-font-h1': `${font.h1 ?? 40}px`,
+    '--im-font-h2': `${font.h2 ?? 28}px`,
+    '--im-font-h3': `${font.h3 ?? 22}px`,
+    '--im-font-body': `${font.body ?? 16}px`,
+    '--im-font-label': `${font.label ?? 15}px`,
+    '--im-font-caption': `${font.caption ?? 13}px`,
+    '--im-r-card': `${radius.card ?? 8}px`,
+    '--im-r-wide-card': `${radius.wideCard ?? 10}px`,
+    '--im-r-button': `${radius.button ?? 8}px`,
+    '--im-r-sheet': `${radius.sheet ?? 16}px`,
     '--im-focus-ring-width': `${focus.ringWidth ?? 3}px`,
     '--im-focus-scale-card': String(focus.scaleCard ?? 1.08),
+    '--im-focus-duration': `${focus.focusDurationMs ?? 145}ms`,
   };
-  for (const [k, v] of Object.entries(vars)) root.style.setProperty(k, v);
-  root.dataset.imCompact = m.compact ? '1' : '0';
-  root.dataset.imUseRail = m.useRail ? '1' : '0';
+  const target = document.documentElement;
+  for (const [k, v] of Object.entries(vars)) target.style.setProperty(k, v);
+  target.dataset.imCompact = m.compact ? '1' : '0';
+  target.dataset.imUseRail = m.useRail ? '1' : '0';
 }

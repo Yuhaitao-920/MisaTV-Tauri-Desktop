@@ -10,7 +10,7 @@ export const DRAG_HEADER_SELECTORS = [
   '.titlebar', '.home-header', '.search-head', '.live-head', '.lib-head',
   '.feat-head', '.follow-head', '.set-head', '.detail-topbar', '.player-top',
   '.sub-head', '.sub-section-head', '.immersive-top', '.immersive-header',
-  '.im-topbar', '.panel__head', '.panel__title', '.dialog__head',
+  '.im-topbar', '.im-rail__brand', '.im-drag', '.panel__head', '.panel__title', '.dialog__head',
 ] as const;
 
 export const NO_DRAG_SELECTORS = [
