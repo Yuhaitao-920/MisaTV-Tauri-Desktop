@@ -21,6 +21,7 @@ import {
   hashFilterPassword, verifyFilterPassword,
 } from '../content-filter';
 import { sidecarMatches, sortSidecars } from '../subtitle-sidecar';
+import { openV336Panel } from '../v336-panels';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -202,6 +203,26 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
             <button class="btn-ghost feat-row__action" data-feature="boss-key">设置 ›</button>
           </div>
           <div class="feat-note">默认不注册任何全局热键。若所选组合被其它软件占用，会提示换一个。</div>
+        </div>
+      </section>
+
+      <section class="feat-card">
+        <div class="feat-card__head">
+          <span class="feat-card__icon">${icons.info}</span>
+          <span class="feat-card__title">上游功能面板</span>
+          <span class="feat-card__trail">导入 / 许可 / 审计 / 诊断</span>
+        </div>
+        <div class="feat-card__divider"></div>
+        <div class="feat-card__body">
+          <div class="feat-row"><span class="setting-item__label">导入配置（预览变更）<small>支持 TVBox JSON / 多仓订阅，以及 M3U、TXT 直播源地址</small></span><button class="btn-ghost feat-row__action" data-feature="v336-import-sheet">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">成员与儿童明确许可<small>家长许可只对指定儿童档案、当前订阅和稳定作品标识生效</small></span><button class="btn-ghost feat-row__action" data-feature="v336-family-allowance">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">订阅源审计与快照<small>导出源审计报告 / 恢复订阅快照 / 清空订阅历史</small></span><button class="btn-ghost feat-row__action" data-feature="v336-subscription-audit">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">离线下载分类<small>离线副本 / 流式临时缓存 / 未归属的旧任务 / 本档案按配额压缩</small></span><button class="btn-ghost feat-row__action" data-feature="v336-offline-categories">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">播放诊断面板<small>复制脱敏报告 / 分段耗时 / 样本线路（可解除屏蔽）</small></span><button class="btn-ghost feat-row__action" data-feature="v336-play-diagnosis-panel">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">播放器助手 · 界面与快捷键<small>按钮显隐 / 顺序 / 快捷键 / 恢复默认 / 记住本剧</small></span><button class="btn-ghost feat-row__action" data-feature="v336-player-assistant">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">字幕与弹幕面板<small>重新检索 / 还原自动推断的名字 / 弹幕设置</small></span><button class="btn-ghost feat-row__action" data-feature="v336-subtitle-search">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">手机协助 / 多端同步<small>用手机相机扫码 / 备用短码 / 从其他设备同步</small></span><button class="btn-ghost feat-row__action" data-feature="v336-tv-assist">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">私人媒体库与稳定索引<small>允许儿童档案查看私人媒体库 / 稳定索引与纠错</small></span><button class="btn-ghost feat-row__action" data-feature="v336-media-library-privacy">进入 ›</button></div>
         </div>
       </section>
 
@@ -1109,6 +1130,11 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
         case 'filter-words': void filterWordsDialog(handlers); break;
         case 'skip-segments': void skipSegmentsDialog(); break;
         case 'boss-key': void bossKeyDialog(handlers); break;
+        default: {
+          const feat = el.dataset.feature || '';
+          if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
+          break;
+        }
       }
     });
   });
@@ -1166,7 +1192,9 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     case 'device-name': deviceNameDialog(); break;
     case 'filter-words': void filterWordsDialog(handlers); break;
     case 'boss-key': void bossKeyDialog(handlers); break;
-    default: break;
+    default:
+      if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
+      break;
   }
 }
 

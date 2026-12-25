@@ -6,6 +6,7 @@ import { icons } from '../components/icons';
 import { clearHistory, relayImageUrl, memberHistory, memberFavorites, type AppState } from '../api';
 import { escapeHtml } from './home';
 import { store } from '../store';
+import { openAssociationHistoryDialog } from '../v336-panels';
 
 export type LibraryTab = 'history' | 'favorites';
 
@@ -68,7 +69,7 @@ export function renderLibrary(state: AppState | null, tab: LibraryTab = 'history
           </button>
         </div>
       </div>
-      <div class="lib-head-ops"><button class="btn-ghost" data-open-follow>${icons.analytics} 管理收藏</button>${!isHistory && count ? '<button class="btn-ghost" data-clear-fav>清空收藏</button>' : ''}</div>
+      <div class="lib-head-ops"><button class="btn-ghost" data-open-follow>${icons.analytics} 管理收藏</button><button class="btn-ghost" data-assoc-history>来源关联</button>${!isHistory && count ? '<button class="btn-ghost" data-clear-fav>清空收藏</button>' : ''}</div>
 
       <div class="lib-sub" id="lib-sub">${
         count ? `共 ${count} 条记录 · 进度保存在本机` : isHistory ? '播放记录只保存在本机' : '收藏记录只保存在本机'
@@ -162,6 +163,7 @@ export function bindLibrary(
   });
   root.querySelector<HTMLElement>('[data-open-follow]')?.addEventListener('click', () => handlers.onOpenFollow?.());
   root.querySelector<HTMLElement>('[data-clear-fav]')?.addEventListener('click', () => handlers.onClearAll?.());
+  root.querySelector<HTMLElement>('[data-assoc-history]')?.addEventListener('click', () => openAssociationHistoryDialog());
   root.querySelectorAll<HTMLButtonElement>('[data-open]').forEach((btn) => {
     btn.addEventListener('click', () => handlers.onOpen(btn.dataset.open ?? '', btn.dataset.title ?? ''));
   });

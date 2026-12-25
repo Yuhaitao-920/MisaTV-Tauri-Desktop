@@ -7186,3 +7186,10 @@ pub fn v335_ui_parity_ops_handle(input_json: String) -> Result<serde_json::Value
         .map_err(|e| format!("invalid v335_ui_parity_ops input: {e}"))?;
     Ok(services::v335_ui_parity_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v336_upstream_parity_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v336_upstream_parity_ops input: {e}"))?;
+    Ok(services::v336_upstream_parity_ops::handle(&q))
+}

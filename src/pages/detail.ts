@@ -5,6 +5,7 @@ import { relayImageUrl, type Vod } from '../api';
 import { canonicalEpisodeTokenForName } from '../matching-rules';
 import { compareEpisodeNames } from '../drive-rules';
 import { copyableText } from '../shortcuts';
+import { openAssociationHistoryDialog } from '../v336-panels';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -150,10 +151,12 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
             <div class="detail-desc detail-desc--clamp">${escapeHtml(vod?.content ?? '详情信息由站源与豆瓣元数据补全后显示。')}</div>
             <button class="detail-expand" data-detail-expand>展开</button>
             <div class="detail-actions">
-              <button class="btn-primary btn-play" data-play>${icons.play} 播放</button>
-              ${magnetUrl ? `<button class="btn-ghost" data-bt-play title="BT 播放">BT 播放</button><button class="btn-ghost" data-copy-magnet title="复制磁力">复制磁力</button>` : ''}
+              <button class="btn-primary btn-play" data-play title="确认续播线路 / 确认续播来源">${icons.play} 播放</button>
+              ${magnetUrl ? `<button class="btn-ghost" data-bt-play title="BT 播放（磁力暂时无法播放时改用直链）">BT 播放</button><button class="btn-ghost" data-copy-magnet title="复制磁力">复制磁力</button>` : ''}
               <button class="btn-ghost" data-related title="进入聚合搜索 / 相关推荐">相关推荐</button>
+              <button class="btn-ghost" data-assoc-decisions title="来源关联：屏蔽该来源 / 拒绝此关联">来源关联</button>
             </div>
+            <div class="detail-load-note">正在努力加载 · 详情加载失败或暂时无法播放时，可切换播放线路或点击搜索相关作品</div>
           </div>
         </div>
       </div>
@@ -297,6 +300,7 @@ export function bindDetail(
     }, () => { /* 剪贴板不可用时静默 */ });
   });
   root.querySelector<HTMLButtonElement>('[data-related]')?.addEventListener('click', () => onRelated?.(vod?.name || ''));
+  root.querySelector<HTMLElement>('[data-assoc-decisions]')?.addEventListener('click', () => openAssociationHistoryDialog());
   root.querySelector<HTMLButtonElement>('[data-detail-back]')?.addEventListener('click', onBack);
   // 对齐上游详情页「复制名称」：复制纯片名，成功时按钮短暂反馈。
   root.querySelector<HTMLButtonElement>('[data-copy-title]')?.addEventListener('click', (ev) => {

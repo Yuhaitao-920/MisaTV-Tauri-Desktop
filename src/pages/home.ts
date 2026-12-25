@@ -4,6 +4,7 @@ import avatarUrl from '../assets/avatar.png';
 import type { Vod, VodCategory } from '../api';
 import { getQuotes, subscribeQuotes } from '../quote-store';
 import { applyCoverFallback } from '../cover-resolver';
+import { openHomeSourceOpsDialog } from '../v336-panels';
 
 declare global {
   interface Window { __misatvCoverFallback?: typeof applyCoverFallback; }
@@ -110,11 +111,12 @@ export function renderHome(
       }
 
       <div class="site-row">
-        <button class="site-pill" data-action="site-manager" title="切换站点 / 管理订阅">
+        <button class="site-pill" data-action="site-manager" title="切换源 / 打开站点目录">
           ${icons.dns}<span>${escapeHtml(siteName)}</span>${icons.unfold}
         </button>
         ${hidden ? `<span class="site-filtered">${icons.shield}<span>已过滤 ${hidden} 条</span></span>` : ''}
-        <span class="site-count">${siteCount} 个可用站点</span>
+        <span class="site-count">当前源 · 热门 · 豆瓣推荐 · 全源搜索 · ${siteCount} 个可用站点</span>
+        <button class="icon-btn" data-action="home-source-ops" title="打开站点目录 / 切换源 / 50 条 / 100 条 / 300 条">${icons.list}</button>
         <button class="home-search" data-action="home-search" title="搜索">
           ${icons.search}<span>搜索「${escapeHtml(siteName)}」</span>
         </button>
@@ -295,6 +297,7 @@ export function bindHome(root: HTMLElement, handlers: HomeHandlers) {
     btn.addEventListener('click', () => (handlers.onSiteManager ?? handlers.openImport)());
   });
   root.querySelector('[data-action="home-search"]')?.addEventListener('click', () => handlers.onHomeSearch?.());
+  root.querySelector('[data-action="home-source-ops"]')?.addEventListener('click', () => openHomeSourceOpsDialog());
   root.querySelector('[data-action="filter"]')?.addEventListener('click', () => handlers.onFilter?.());
   root.querySelector('[data-action="retry"]')?.addEventListener('click', () => handlers.onRetry?.());
   root.querySelector('[data-action="folder-back"]')?.addEventListener('click', () => handlers.onFolderBack?.());

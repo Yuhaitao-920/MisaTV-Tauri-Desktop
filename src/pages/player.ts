@@ -53,6 +53,7 @@ import { createTimelineSource, createCancel, type CompositeTimelineSource, type 
 import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../timeline-budget';
 import { paintTimelineMarks, clearTimelineMarks, type TimelineMark } from '../timeline-preview-painter';
 import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
+import { openV336Panel } from '../v336-panels';
 import { loudnessFilterForMpv } from '../audio-loudness';
 import { frameCaptureHandle } from '../api';
 import { VolumeHud } from '../volume-hud';
@@ -1633,10 +1634,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <button class="setting-chip" data-upstream-act="incognito" id="btn-incognito">无痕播放</button>
         <button class="setting-chip" data-upstream-act="playWithMpv">用 MPV 播放</button>
         <button class="setting-chip" data-upstream-act="openEpisodeWeb">打开本集网页</button>
+        <button class="setting-chip" data-v336-act="player-assistant">界面与快捷键</button>
+        <button class="setting-chip" data-v336-act="subtitle-search">字幕与弹幕面板</button>
       </div>
     `;
     sheet.style.display = 'block';
     sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => { sheet.style.display = 'none'; });
+    sheet.querySelectorAll<HTMLElement>('[data-v336-act]').forEach((el) =>
+      el.addEventListener('click', () => openV336Panel(el.dataset.v336Act || '')));
     sheet.querySelectorAll<HTMLElement>('[data-orient]').forEach((el) =>
       el.addEventListener('click', () => {
         sheet.style.display = 'none';

@@ -11,6 +11,7 @@ import {
 import { SearchRound, isSearchCancelled } from '../search-round';
 import { buildPinyinIndex } from '../pinyin-match';
 import { variantsFor, variantIdentity, variantSourceLabel, variantSubtitle } from '../source-variants';
+import { openSearchSitePickerDialog } from '../v336-panels';
 
 /** 全局搜索轮次：新搜索、离开搜索页都会作废旧轮次，避免旧请求回填污染与 JVM 积压。 */
 export const activeSearchRound = new SearchRound();
@@ -33,6 +34,7 @@ export function renderSearch(
         <div class="search-head__title">搜索</div>
         <div class="search-head__hint">${siteCount > 0 ? `同时搜索 ${siteCount} 个站点` : '导入订阅后开始搜索'}</div>
         <button class="link-btn" data-search-help title="查看搜索语法">查看搜索语法</button>
+        <button class="link-btn" data-search-sites title="选择搜索站点">选择搜索站点</button>
       </div>
       <div class="search-field">
         ${icons.search}
@@ -101,6 +103,12 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     </div>`;
     document.body.appendChild(el);
     el.querySelector('[data-close]')?.addEventListener('click', () => el.remove());
+  });
+  root.querySelector<HTMLElement>('[data-search-sites]')?.addEventListener('click', () => {
+    openSearchSitePickerDialog([], {
+      keyword: input?.value.trim() || '',
+      onSearch: (kw) => { if (kw) handlers.onSearch(kw); },
+    });
   });
   const clearBtn = root.querySelector<HTMLElement>('#search-clear');
   const suggestBox = root.querySelector<HTMLElement>('#search-suggest');

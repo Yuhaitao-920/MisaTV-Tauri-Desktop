@@ -138,6 +138,7 @@ import {
   type EpisodeWatchStateStore, type ProgressMergeState,
 } from './api';
 import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
+import { openV336Panel } from './v336-panels';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4346,7 +4347,7 @@ function openFeatureFromSettings(feature: string) {
       return;
     }
     case 'asrt':
-      renderPromptDialog('asrt 字幕 token', '填入 asrt 字幕接口的 token；SubtitleCat 免 token，仍可在线搜字幕。',
+      renderPromptDialog('assrt 字幕 token', '填入 assrt 字幕接口的 token；SubtitleCat 免 token，仍可在线搜字幕。',
         store.state?.settings?.asrtToken ?? '', '留空 = 未配置', (v) => { void patchSetting('asrtToken', v).then(() => void renderTab()); });
       return;
     case 'sub-api':
@@ -4464,6 +4465,23 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'play-diagnosis':
       openPlayDiagnosisDialog();
+      return;
+    case 'v336-import-sheet':
+    case 'v336-family-allowance':
+    case 'v336-offline-categories':
+    case 'v336-subscription-audit':
+    case 'v336-player-assistant':
+    case 'v336-subtitle-search':
+    case 'v336-search-sites':
+    case 'v336-association-history':
+    case 'v336-tv-assist':
+    case 'v336-media-library-privacy':
+    case 'v336-home-source-ops':
+    case 'v336-play-diagnosis-panel':
+      openV336Panel(feature.replace(/^v336-/, ''), {
+        onChanged: () => { void renderTab(); },
+        onSearch: (keyword) => { void requestSearch(keyword); },
+      });
       return;
     case 'player-chrome':
       openPlayerChromeDialog();

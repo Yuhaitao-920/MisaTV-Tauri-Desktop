@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.35';
+export const APP_VERSION = 'v3.36';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -474,12 +474,15 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('stream-cache-info', '边播缓存详情', '›', '查看已落盘分片、配额占用，压缩或固定条目')}
         ${actionRow('clear-cache', '清空播放缓存', '›', '只清理封面图缓存与边播缓存已知条目，不影响收藏 / 历史 / 订阅与下载目录')}
         ${actionRow('play-diagnosis', '播放诊断报告', '匿名阶段耗时、卡顿统计与固定建议码（不含片名 / 地址）')}
+        ${actionRow('v336-play-diagnosis-panel', '播放诊断面板', '复制脱敏报告 / 分段耗时 / 样本线路（可解除屏蔽）')}
       `, false, `预缓冲 ${s.bufferMinSec ?? 1}s · 最大 ${s.bufferMaxSec ?? 15}s · 缓存${s.edgeCache ? '开' : '关'}`)}
       ${section('画面与播放器', 'tune', playerFitLabel(s.aspectRatio), `
         ${actionRow('aspect', '画面比例', '›', playerFitLabel(s.aspectRatio))}
         ${actionRow('windows-render', 'FFmpeg 解码内核', '›', `${decoderLabelOf(s.windowsDecoder)} · ${textureLimitLabelOf(s.textureLimit)}（点播渲染分辨率上限；重启应用后生效）`)}
         ${actionRow('default-player', '默认播放器', '›', s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器')}
         ${actionRow('third-party-player', '自定义第三方播放器', '›', s.thirdPartyPlayer ? externalPlayerDisplayName(s.thirdPartyPlayer) : '未添加；可直接选择播放器 exe，无需安装识别')}
+        ${actionRow('v336-player-assistant', '播放器助手 · 界面与快捷键', '按钮显隐 / 顺序 / 快捷键 / 恢复默认 / 记住本剧 / 重置本剧')}
+        ${actionRow('v336-subtitle-search', '字幕与弹幕面板', '重新检索 / 还原自动推断的名字 / 弹幕设置')}
       `, false, `${playerFitLabel(s.aspectRatio)} · ${s.player && s.player !== 'libmpv' ? '外部播放器' : '内置播放器'}`)}
       ${section('下载与网盘', 'cloud', s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载', `
         ${navRow('page:downloads', '下载管理', '播放器下载的视频与边播缓存；支持暂停 / 继续 / 删除，也可只清记录、保留文件')}
@@ -488,12 +491,17 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${toggleRow('magnetPreferThunder', '磁力优先使用迅雷云盘', s.magnetPreferThunder ?? false, '先提交到迅雷云盘离线下载，云端完成后播放；未登录、关闭或失败时回退系统播放器')}
         ${actionRow('magnet-dir', '磁力下载位置', '›', s.magnetDir ? s.magnetDir : '默认：应用数据目录/bt（点击自定义）')}
         ${actionRow('open-download-dir', '打开下载目录', '›', '在系统文件管理器中打开受控下载目录（对齐上游 openDownloadFolder）')}
+        ${actionRow('v336-offline-categories', '离线下载分类', '离线副本 / 流式临时缓存 / 未归属的旧任务 / 本档案按配额压缩')}
       `, false, `下载后端：${s.downloadBackend === 'thunder' ? '优先迅雷云盘' : '本机下载'} · 磁力目录：${s.magnetDir ? s.magnetDir : '默认'}`)}
       ${section('协同与媒体', 'group', '', `
         ${navRow('page:follow', '追剧中心', '逐集标记 / 追剧日历 / 更新提醒 / 家庭成员 / 年度报告 / 线路管理')}
         ${navRow('page:sync', '多端同步', '未同步')}
         ${navRow('page:media', '媒体服务器', '0 个')}
         ${navRow('page:local-media', '本地目录', '0 个')}
+        ${actionRow('v336-family-allowance', '成员与儿童明确许可', '选择儿童档案 / 已允许的作品 / 可添加的作品')}
+        ${actionRow('v336-tv-assist', '手机协助 / 多端同步', '用手机相机扫码 / 备用短码 / 从其他设备同步')}
+        ${actionRow('v336-media-library-privacy', '私人媒体库与稳定索引', '允许儿童档案查看私人媒体库 / 稳定索引与纠错')}
+        ${actionRow('v336-home-source-ops', '站点目录与源切换', '当前源 · 热门 / 豆瓣推荐 · 全源搜索 / 50 条 / 100 条 / 300 条')}
       `, false, '追剧中心 · 多端同步 · 媒体服务器 · 本地目录')}
       ${section('网络', 'dns', proxySummary, `
         ${navRow('feature:proxy', '网络代理', proxySummary)}
@@ -506,7 +514,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('migrate-legacy', '旧数据目录迁移', '从旧版 Kniephos 目录搬迁订阅 / 登录态 / WebView2 会话')}
       `, false)}
       ${section('字幕与弹幕', 'subtitle', s.danmakuEnabled ? '弹幕默认开' : '弹幕默认关', `
-        ${navRow('feature:asrt', 'asrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
+        ${navRow('feature:asrt', 'assrt 字幕 token', '未配置（SubtitleCat 免 token，仍可在线搜字幕）')}
         ${navRow('feature:sub-api', '自定义字幕 API', '未配置；支持返回 JSON 列表或字幕文件的 URL 模板')}
         ${toggleRow('danmakuEnabled', '默认开启弹幕', s.danmakuEnabled ?? false, '优先使用已启用接口；未命中后自动扩大搜索')}
         ${navRow('feature:danmaku-style', '弹幕样式', `字号 ${s.danmakuFontSize ?? 24} · ${s.danmakuArea ?? 100}% 屏 · 透明度 ${Math.round((s.danmakuOpacity ?? 0.85) * 100)}% · 速度 ${s.danmakuSpeed ?? 110} · 偏移 ${(s.danmakuOffset ?? 0).toFixed(1)}s`)}
@@ -548,6 +556,10 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('member-backup-import', '当前成员备份导入', '按成员合并，保留其他成员数据')}
         ${actionRow('backup-export', '导出设置备份')}
         ${actionRow('backup-import', '导入设置备份', '合并 JSON 记录；同键以导入文件为准')}
+        ${actionRow('v336-import-sheet', '导入配置（预览变更）', '支持 TVBox JSON / 多仓订阅，以及 M3U、TXT 直播源地址')}
+        ${actionRow('v336-subscription-audit', '订阅源审计与快照', '导出源审计报告 / 恢复订阅快照 / 清空订阅历史')}
+        ${actionRow('v336-search-sites', '选择搜索站点', '搜索所有可用站点 / 取消指定站点 / 返回搜索首页')}
+        ${actionRow('v336-association-history', '来源关联与跨源历史', '关联决定（按成员与订阅隔离）')}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}

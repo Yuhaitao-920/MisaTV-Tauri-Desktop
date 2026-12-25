@@ -4627,3 +4627,7 @@ export async function V332PlaybackOpsHandle(args: Record<string, unknown>): Prom
 export async function V335UiParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v335_ui_parity_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function V336UpstreamParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v336_upstream_parity_ops_handle', { inputJson: JSON.stringify(args) });
+}

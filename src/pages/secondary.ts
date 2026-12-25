@@ -28,6 +28,7 @@ import {
   type LocalMediaFile, type LanDevice,
 } from '../api';
 import { escapeHtml } from './home';
+import { openOfflineCategoriesDialog, openMediaLibraryDialog } from '../v336-panels';
 import { describeAppError } from '../app-error';
 import { fetchMediaServerTimeline } from '../media-server-timeline';
 import { buildSyncDecision, startSecFromPlan, requestResumePlan } from '../media-server-playback';
@@ -182,7 +183,7 @@ export function renderMediaLibrary(state: AppState | null, tab: MediaTab = 'serv
   const servers = state?.mediaServers ?? [];
   return `
     <div class="page sub-page" id="page-media">
-      ${subHeader('媒体库', '', `<button class="icon-btn" data-media-add title="添加服务器">${icons.plus}</button>`)}
+      ${subHeader('媒体库', '', `<button class="icon-btn" data-media-add title="添加服务器">${icons.plus}</button><button class="icon-btn" data-media-privacy title="允许儿童档案查看私人媒体库 / 稳定索引与纠错">${icons.shield}</button>`)}
       <div class="sub-seg">
         <button class="sub-seg__btn ${tab === 'server' ? 'is-active' : ''}" data-media-tab="server">${icons.dns} 媒体服务器</button>
         <button class="sub-seg__btn ${tab === 'local' ? 'is-active' : ''}" data-media-tab="local">${icons.folder} 本地视频</button>
@@ -333,6 +334,7 @@ export function bindMediaLibrary(
     });
   };
 
+  root.querySelector<HTMLElement>('[data-media-privacy]')?.addEventListener('click', () => openMediaLibraryDialog());
   root.querySelectorAll<HTMLElement>('[data-media-add]').forEach((b) =>
     b.addEventListener('click', () => addServer()),
   );
@@ -640,6 +642,7 @@ export function renderDownloads(state: AppState | null): string {
           <button class="btn-ghost" data-dl-pause-all>全部暂停</button>
           <button class="btn-ghost" data-dl-resume-all>全部继续</button>
           <button class="btn-ghost" data-dl-clear-finished>清空已结束</button>
+          <button class="btn-ghost" data-dl-categories>离线下载分类</button>
           <span class="dl-speed" id="dl-speed">下载速度 0 B/s · 上传速度 0 B/s</span>
         </div>
         <div class="dl-summary">
@@ -766,6 +769,7 @@ export function bindDownloads(root: HTMLElement, onBack: () => void) {
     if (list.length) await store.patch({ downloadRecords: (store.state?.downloadRecords ?? []).map((r) => list.some((x) => x.id === r.id) ? { ...r, status: 'downloading' } : r) });
     refreshDownloads(root, onBack);
   });
+  root.querySelector('[data-dl-categories]')?.addEventListener('click', () => openOfflineCategoriesDialog({ onChanged: () => refreshDownloads(root, onBack) }));
   root.querySelector('[data-dl-clear-finished]')?.addEventListener('click', async () => {
     const list = (store.state?.downloadRecords ?? []).filter((r) => ['completed', 'cancelled', 'failed'].includes(r.status));
     if (!list.length) return;

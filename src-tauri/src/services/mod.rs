@@ -351,3 +351,4 @@ pub mod v332_subtitle_discover_ops;
 pub mod v332_follow_ops;
 pub mod v332_playback_ops;
 pub mod v335_ui_parity_ops;
+pub mod v336_upstream_parity_ops;

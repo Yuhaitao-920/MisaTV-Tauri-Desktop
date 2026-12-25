@@ -2619,3 +2619,25 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .lib-head-ops { display: inline-flex; gap: 8px; align-items: center; }
 .lib-head-ops .btn-ghost { padding: 7px 12px; font-size: 12px; border-radius: 8px; }
 .search-head .link-btn { margin-left: auto; font-size: 12px; }
+
+/* ===== v3.36：上游功能面板最后一块（导入 / 儿童许可 / 离线分类 / 订阅审计 / 播放器助手） ===== */
+.v336-dialog { max-height: 86vh; overflow: auto; }
+.v336-body { font-size: 13px; color: var(--text); }
+.v336-body p { color: var(--text-dim); line-height: 1.6; margin: 0 0 12px; }
+.v336-body .dialog-input { width: 100%; box-sizing: border-box; }
+.v336-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 12px 0 8px; }
+.v336-tabs .btn-ghost { padding: 6px 10px; font-size: 11px; border-radius: 8px; }
+.v336-tabs .btn-ghost.is-on { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); }
+.v336-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-height: 36vh; overflow: auto; }
+.v336-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border: 1px solid var(--divider); border-radius: 10px; background: var(--card); }
+.v336-row > div:first-child { min-width: 0; }
+.v336-row b { display: block; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v336-row small, .v336-row .v335-hint { display: block; font-size: 11px; color: var(--text-faint); margin-top: 2px; }
+.v336-row__ops { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+.v336-row__ops .btn-ghost, .v336-row__order .btn-ghost, .v336-row .v336-shortcut { padding: 3px 8px; font-size: 11px; }
+.v336-row__order { display: inline-flex; gap: 2px; flex-shrink: 0; }
+.v336-row .v336-shortcut { width: 100px; flex: 0 0 100px; }
+.v336-split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+.v335-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
+.v336-row.v335-check { justify-content: flex-start; }
+.detail-load-note { font-size: 11px; color: var(--text-faint); margin-top: 8px; line-height: 1.5; }
