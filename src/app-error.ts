@@ -9,6 +9,7 @@
  */
 import { upstreamZhCopy } from './v342-upstream-full';
 import { upstreamAtomThrowCopy } from './v343-upstream-atoms';
+import { upstreamExceptionType } from './v344-upstream-structure';
 
 export type AppErrorKind =
   | 'network'
@@ -34,6 +35,8 @@ export interface AppErrorInfo {
   upstreamCopy?: string;
   /** 与上游 throw 异常文案目录逐字核对的条目（若存在）。 */
   upstreamAtom?: string;
+  /** 从原始异常文本识别出的上游异常类型（若存在）。 */
+  upstreamException?: string;
 }
 
 function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
@@ -64,7 +67,7 @@ function fromStatus(code: number): AppErrorInfo {
 }
 
 /** 把任意异常归到一个用户能理解的类别；已知 statusCode 时优先按状态码判断。 */
-export function describeAppError(error: unknown, statusCode?: number | null): AppErrorInfo {
+function classifyAppError(error: unknown, statusCode?: number | null): AppErrorInfo {
   if (typeof statusCode === 'number' && Number.isFinite(statusCode)) {
     return fromStatus(statusCode);
   }
@@ -103,4 +106,12 @@ export function describeAppError(error: unknown, statusCode?: number | null): Ap
     return info('cancelled', '已取消', '', false);
   }
   return info('unknown', '请求失败', '可到设置 → 运行日志查看详情');
+}
+
+/** 把任意异常归到用户可理解的类别，并附上上游异常类型对照。 */
+export function describeAppError(error: unknown, statusCode?: number | null): AppErrorInfo {
+  const info = classifyAppError(error, statusCode);
+  const text = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
+  const exc = upstreamExceptionType(text);
+  return exc ? { ...info, upstreamException: exc[0] } : info;
 }

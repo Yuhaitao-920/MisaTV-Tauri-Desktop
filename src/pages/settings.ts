@@ -26,6 +26,7 @@ export async function initLoudnessCapability(): Promise<boolean> {
 }
 import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-settings';
 import { playerFitLabel } from '../player-fit';
+import { upstreamStructSummary } from '../v344-upstream-structure';
 
 export const WINDOWS_DECODER_LABELS: Record<string, string> = {
   automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
@@ -41,7 +42,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.43';
+export const APP_VERSION = 'v3.44';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -566,6 +567,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v341-upstream-runtime', '上游运行时契约对照（v3.41）', '77 个 Duration · 974 个类型声明 · 29 个资产路径 · 459 条英文 / 协议 / 诊断串')}
         ${actionRow('v342-upstream-full', '上游全量契约对照（v3.42）', '4778 中文文案 · 1560 JSON 键 · 12 渠道 · 81 路由 · 27 MIME · 203 颜色 · 594 源文件')}
         ${actionRow('v343-upstream-atoms', '上游原子级全量契约对照（v3.43）', '15397 字面量 · 3420 方法签名 · 3527 插值模板 · 343 异常文案 · 923 import · 141 UI 数值')}
+        ${actionRow('v344-upstream-structure', '上游结构化 API 与样式契约对照（v3.44）', upstreamStructSummary())}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}
@@ -773,6 +775,9 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'play-diagnosis': h.onFeature?.('play-diagnosis'); break;
     case 'spider-debug': h.onFeature?.('spider-debug'); break;
     case 'migrate-legacy': h.onFeature?.('migrate-legacy'); break;
+    case 'v342-upstream-full':
+    case 'v343-upstream-atoms':
+    case 'v344-upstream-structure': h.onFeature?.(name); break;
     default: break;
   }
 }
