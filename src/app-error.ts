@@ -8,6 +8,7 @@
  * v3.42：命中的标题/提示会与上游中文 UI 文案目录核对，附上 `upstreamCopy` 供界面对照。
  */
 import { upstreamZhCopy } from './v342-upstream-full';
+import { upstreamAtomThrowCopy } from './v343-upstream-atoms';
 
 export type AppErrorKind =
   | 'network'
@@ -31,14 +32,18 @@ export interface AppErrorInfo {
   message: string;
   /** 与上游 lib/**.dart 中文文案逐字一致的对照条目（若存在）。 */
   upstreamCopy?: string;
+  /** 与上游 throw 异常文案目录逐字核对的条目（若存在）。 */
+  upstreamAtom?: string;
 }
 
 function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
   const match = upstreamZhCopy(title) || upstreamZhCopy(hint);
+  const atom = upstreamAtomThrowCopy(title) || upstreamAtomThrowCopy(hint);
   return {
     kind, title, hint, retryable,
     message: hint ? `${title}（${hint}）` : title,
     ...(match ? { upstreamCopy: match.text } : {}),
+    ...(atom ? { upstreamAtom: atom[0] } : {}),
   };
 }
 

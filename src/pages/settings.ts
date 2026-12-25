@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.42';
+export const APP_VERSION = 'v3.43';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -565,6 +565,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v340-upstream-contracts', '上游可执行契约对照（v3.40）', '84 个常量 · 245 条正则 · 48 个枚举（322 值）· 后端正则实测')}
         ${actionRow('v341-upstream-runtime', '上游运行时契约对照（v3.41）', '77 个 Duration · 974 个类型声明 · 29 个资产路径 · 459 条英文 / 协议 / 诊断串')}
         ${actionRow('v342-upstream-full', '上游全量契约对照（v3.42）', '4778 中文文案 · 1560 JSON 键 · 12 渠道 · 81 路由 · 27 MIME · 203 颜色 · 594 源文件')}
+        ${actionRow('v343-upstream-atoms', '上游原子级全量契约对照（v3.43）', '15397 字面量 · 3420 方法签名 · 3527 插值模板 · 343 异常文案 · 923 import · 141 UI 数值')}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}

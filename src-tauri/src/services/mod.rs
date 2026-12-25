@@ -358,3 +358,4 @@ pub mod v339_upstream_ui_ops;
 pub mod v340_upstream_contract_ops;
 pub mod v341_upstream_runtime_contract_ops;
 pub mod v342_upstream_full_contract_ops;
+pub mod v343_upstream_atom_contract_ops;
