@@ -171,7 +171,7 @@ import {
   heroFontPacks, installedHeroFonts, restoreInstalledFonts, downloadHeroFont,
   importHeroFont, removeHeroFont, resolveHeroFontFamily,
 } from './hero-fonts';
-import { bindNav, renderNav, tabs, type TabKey } from './components/nav';
+import { bindNav, renderNav, tabs, updateNavActive, type TabKey } from './components/nav';
 import { icons } from './components/icons';
 import { store } from './store';
 import { bindHome, renderHome, type ResumePick } from './pages/home';
@@ -4445,16 +4445,11 @@ function syncNav(visible: boolean) {
     navSlot.innerHTML = '';
   }
   if (!navSlot.firstElementChild) {
-    navSlot.innerHTML = renderNav(currentTab, () => {});
+    navSlot.innerHTML = renderNav(currentTab);
     bindNav(navSlot, (key) => { currentTab = key; void renderTab(); });
   }
   navSlot.style.display = visible ? '' : 'none';
-  const idx = Math.max(0, tabs.findIndex((t) => t.key === currentTab));
-  navSlot.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) => {
-    btn.classList.toggle('is-active', btn.dataset.tab === currentTab);
-  });
-  const indicator = navSlot.querySelector<HTMLElement>('.navbar__indicator');
-  if (indicator) indicator.style.transform = `translateX(calc(${idx} * 100% + ${idx * 4}px))`;
+  updateNavActive(navSlot, currentTab);
 }
 
 /**

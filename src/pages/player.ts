@@ -2157,8 +2157,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     // 拖动进度条是用户主动 seek：刷新看门狗基准，避免正常缓冲被误判卡死重取流。
     onUserSeek(`进度条 → ${target.toFixed(1)}s`);
     lastProgressAt = Date.now();
-    if (fill) fill.style.width = `${ratio * 100}%`;
-    if (thumb) thumb.style.left = `${ratio * 100}%`;
+    // 上游 Slider 轨道两端各内缩 12px（overlay 半径），fill/thumb 同口径。
+    if (fill) fill.style.width = `calc(12px + (100% - 24px) * ${ratio})`;
+    if (thumb) thumb.style.left = `calc(12px + (100% - 24px) * ${ratio})`;
     if (timeEl) timeEl.textContent = fmt(target);
     if (totalEl) totalEl.textContent = fmt(duration);
     // 时间轴预览（对齐上游 timeline_preview / chapter_timeline）：
@@ -2570,8 +2571,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           }).catch(() => { nextPreloadFired = false; });
         }
       }
-      if (fill) fill.style.width = `${ratio * 100}%`;
-      if (thumb) thumb.style.left = `${ratio * 100}%`;
+      if (fill) fill.style.width = `calc(12px + (100% - 24px) * ${ratio})`;
+      if (thumb) thumb.style.left = `calc(12px + (100% - 24px) * ${ratio})`;
       if (timeEl) timeEl.textContent = fmt(lastPos);
       if (totalEl) totalEl.textContent = fmt(duration);
 
