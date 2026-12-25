@@ -338,8 +338,15 @@ export function openOfflineCategoriesDialog(opts: V336PanelOptions = {}): HTMLDi
     ['otherFiles', '下载目录中的其他文件'],
     ['profileQuota', '本档案按配额压缩'],
   ] as const;
-  const getSettings = () => readJson<{ quotaMb: number; backgroundDownload: boolean; retainManagedCopies: boolean }>(KEYS.offlineSettings, {
+  type V338OfflineSettings = {
+    quotaMb: number; backgroundDownload: boolean; retainManagedCopies: boolean;
+    prefetchWifiOnly?: boolean; prefetchSpaceLimitMb?: number; prefetchTrafficLimitMb?: number;
+    deviceCacheScope?: string;
+  };
+  const getSettings = () => readJson<V338OfflineSettings>(KEYS.offlineSettings, {
     quotaMb: 2048, backgroundDownload: true, retainManagedCopies: true,
+    prefetchWifiOnly: false, prefetchSpaceLimitMb: 2048, prefetchTrafficLimitMb: 0,
+    deviceCacheScope: 'device',
   });
   const settings = getSettings();
   const el = openDialog('离线下载与缓存分类', `
@@ -347,14 +354,46 @@ export function openOfflineCategoriesDialog(opts: V336PanelOptions = {}): HTMLDi
     <div class="v335-row">
       <label class="v335-check"><input type="checkbox" id="v336-bg-dl" ${settings.backgroundDownload ? 'checked' : ''} /> 后台下载</label>
       <label class="v335-check"><input type="checkbox" id="v336-retain" ${settings.retainManagedCopies ? 'checked' : ''} /> 删除本档案可清理副本</label>
-      <label class="v335-check">配额 MB <input id="v336-quota-mb" class="dialog-input" style="width:90px" type="number" min="64" value="${settings.quotaMb}" /></label>
+      <label class="v335-check" data-upstream-key="download-cache-quota">配额 MB <input id="v336-quota-mb" class="dialog-input" style="width:90px" type="number" min="64" value="${settings.quotaMb}" /></label>
+    </div>
+    <div class="v335-row v338-prefetch-row">
+      <label class="v335-check" data-upstream-key="prefetch-wifi-only"><input type="checkbox" id="v338-prefetch-wifi" ${settings.prefetchWifiOnly ? 'checked' : ''} /> 仅 Wi-Fi 预加载</label>
+      <label class="v335-check" data-upstream-key="prefetch-space-limit">磁盘上限 MB <input id="v338-space-limit" class="dialog-input" style="width:90px" type="number" min="0" value="${settings.prefetchSpaceLimitMb ?? 2048}" /></label>
+      <label class="v335-check" data-upstream-key="prefetch-traffic-limit">流量上限 MB（0 不限） <input id="v338-traffic-limit" class="dialog-input" style="width:90px" type="number" min="0" value="${settings.prefetchTrafficLimitMb ?? 0}" /></label>
+      <label class="v335-check" data-upstream-key="device-cache-scope">缓存范围 <select id="v338-cache-scope" class="dialog-input" style="width:110px"><option value="device" ${settings.deviceCacheScope !== 'member' ? 'selected' : ''}>本机</option><option value="member" ${settings.deviceCacheScope === 'member' ? 'selected' : ''}>当前成员</option></select></label>
     </div>
     <div class="v335-row">
-      <button class="btn-ghost" id="v336-quota-compress" type="button">本档案按配额压缩</button>
+      <button class="btn-ghost" id="v336-quota-compress" data-upstream-key="compress-stream-cache" type="button">本档案按配额压缩</button>
+      <button class="btn-ghost" id="v338-clear-stream-cache" data-upstream-key="clear-stream-cache" type="button">清空边播缓存</button>
       <button class="btn-ghost" id="v336-clear-profile" type="button" style="color:#e0483d">清除本档案记录（保留文件）</button>
     </div>
     <div class="v336-tabs">${cats.map(([id, label], i) => `<button class="btn-ghost ${i === 0 ? 'is-on' : ''}" data-cat="${id}" type="button">${label}</button>`).join('')}</div>
     <div id="v336-cat-body">加载中…</div>`);
+  const saveV338Settings = (patch: Partial<V338OfflineSettings>) => {
+    writeJson(KEYS.offlineSettings, { ...getSettings(), ...patch });
+  };
+  el.querySelector('#v338-prefetch-wifi')?.addEventListener('change', (e) => {
+    saveV338Settings({ prefetchWifiOnly: (e.target as HTMLInputElement).checked });
+    toast('仅 Wi-Fi 预加载已更新');
+  });
+  el.querySelector('#v338-space-limit')?.addEventListener('change', (e) => {
+    saveV338Settings({ prefetchSpaceLimitMb: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) });
+    toast('预加载磁盘上限已更新');
+  });
+  el.querySelector('#v338-traffic-limit')?.addEventListener('change', (e) => {
+    saveV338Settings({ prefetchTrafficLimitMb: Math.max(0, Number((e.target as HTMLInputElement).value) || 0) });
+    toast('预加载流量上限已更新');
+  });
+  el.querySelector('#v338-cache-scope')?.addEventListener('change', (e) => {
+    saveV338Settings({ deviceCacheScope: (e.target as HTMLSelectElement).value });
+    toast('缓存范围已更新');
+  });
+  el.querySelector('#v338-clear-stream-cache')?.addEventListener('click', async () => {
+    try {
+      await streamCacheCompress(0, true);
+      toast('播放与预加载共用的边播缓存已清空');
+    } catch (e) { toast(`清空失败：${String(e)}`); }
+  });
   let active = 'offlineCopies';
   const renderCat = async () => {
     const body = el.querySelector<HTMLElement>('#v336-cat-body')!;

@@ -10,6 +10,7 @@ import {
 } from '../search-query';
 import { SearchRound, isSearchCancelled } from '../search-round';
 import { buildPinyinIndex } from '../pinyin-match';
+import { v338CopyOf } from '../v338-upstream-copy';
 import { variantsFor, variantIdentity, variantSourceLabel, variantSubtitle } from '../source-variants';
 import { openSearchSitePickerDialog } from '../v336-panels';
 
@@ -42,6 +43,10 @@ export function renderSearch(
         <button class="search-field__clear" id="search-clear" title="清空" aria-label="清空">✕</button>
       </div>
       <div class="search-suggest" id="search-suggest" style="display:none"></div>
+      <details class="v338-upstream-search-hint" style="margin:0 24px 8px;font-size:12px;opacity:.75">
+        <summary style="cursor:pointer">上游搜索提示与口径（v3.38）</summary>
+        <div style="padding:6px 0;display:grid;gap:3px">${v338CopyOf('ui/pages/search_page.dart').map((t) => `<div>${escapeHtml(t)}</div>`).join('')}</div>
+      </details>
       <script type="application/json" id="search-local-sources">${JSON.stringify(localSources).replace(/</g, '\\u003c')}</script>
       ${
         history.length

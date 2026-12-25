@@ -353,3 +353,4 @@ pub mod v332_playback_ops;
 pub mod v335_ui_parity_ops;
 pub mod v336_upstream_parity_ops;
 pub mod v337_panel_action_ops;
+pub mod v338_upstream_copy_ops;

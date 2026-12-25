@@ -7200,3 +7200,10 @@ pub fn v337_panel_action_ops_handle(input_json: String) -> Result<serde_json::Va
         .map_err(|e| format!("invalid v337_panel_action_ops input: {e}"))?;
     Ok(services::v337_panel_action_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v338_upstream_copy_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v338_upstream_copy_ops input: {e}"))?;
+    Ok(services::v338_upstream_copy_ops::handle(&q))
+}

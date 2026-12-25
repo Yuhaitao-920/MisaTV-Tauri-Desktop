@@ -139,6 +139,7 @@ import {
 } from './api';
 import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
 import { openV336Panel } from './v336-panels';
+import { openV338UpstreamCopyPanel } from './v338-upstream-copy';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4482,6 +4483,9 @@ function openFeatureFromSettings(feature: string) {
         onChanged: () => { void renderTab(); },
         onSearch: (keyword) => { void requestSearch(keyword); },
       });
+      return;
+    case 'v338-upstream-copy':
+      openV338UpstreamCopyPanel();
       return;
     case 'player-chrome':
       openPlayerChromeDialog();

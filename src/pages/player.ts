@@ -54,6 +54,7 @@ import { TIMELINE_BUDGET, runBoundedProvider, validateTimelineCrop } from '../ti
 import { paintTimelineMarks, clearTimelineMarks, type TimelineMark } from '../timeline-preview-painter';
 import { tvIntentOf, isMediaKey, isVolumeKey } from '../tv-keys';
 import { openV336Panel } from '../v336-panels';
+import { v338CopyOf } from '../v338-upstream-copy';
 import { loudnessFilterForMpv } from '../audio-loudness';
 import { frameCaptureHandle } from '../api';
 import { VolumeHud } from '../volume-hud';
@@ -2828,9 +2829,13 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ['画面双击', !ctx.live && s.doubleTapPlayback
         ? '播放 / 暂停（设置已开启）' : '全屏 / 退出全屏'],
     ];
+    const upstreamNotes = v338CopyOf('ui/widgets/player_key_help.dart');
     sheet.innerHTML = `<div class="player-sheet__head">按键帮助 <button data-sheet-close>✕</button></div>
       <div class="key-help-list">${rows.map(([k, v]) =>
-        `<div class="key-help-row"><span class="key-help-key">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>`;
+        `<div class="key-help-row"><span class="key-help-key">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div>
+      <div class="v338-upstream-keyhelp" style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,.14)">
+        ${upstreamNotes.map((n) => `<div class="key-help-note" style="padding:3px 0;font-size:12px;opacity:.86">${esc(n)}</div>`).join('')}
+      </div>`;
     sheet.style.display = 'block';
     sheet.querySelector('[data-sheet-close]')?.addEventListener('click', () => (sheet.style.display = 'none'));
     showControls();

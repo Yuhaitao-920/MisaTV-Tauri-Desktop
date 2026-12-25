@@ -192,7 +192,16 @@ function renderWorks(state: AppState | null, checking: boolean): string {
       <button class="follow-btn" data-follow-select-all>${icons.list} 全选当前</button>
       <button class="follow-btn" data-fav-check ${checking ? 'disabled' : ''}>${icons.refresh} ${checking ? '检查中…' : '检查更新'}</button>
     </span>
-  </div>`;
+  </div>
+  <details class="follow-prefs" data-upstream-key="follow-prefs" style="margin:0 0 10px;font-size:12px;opacity:.85">
+    <summary style="cursor:pointer">追剧偏好（自动标记 / 自动归档 / 关闭密码）</summary>
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:8px 2px">
+      <label data-upstream-key="follow-pref-automark"><input type="checkbox" data-follow-pref="preferences.autoMarkWatched" ${localStorage.getItem('preferences.autoMarkWatched') === '1' ? 'checked' : ''} /> 自动标为已看</label>
+      <label data-upstream-key="follow-pref-autoarchive"><input type="checkbox" data-follow-pref="preferences.autoArchiveEnded" ${localStorage.getItem('preferences.autoArchiveEnded') === '1' ? 'checked' : ''} /> 自动归档已完结</label>
+      <label data-upstream-key="follow-prefs-close">关闭密码 <input type="password" data-follow-pref="follow-prefs-close" placeholder="可选" style="width:120px" /></label>
+      <span class="muted" data-follow-pref-state></span>
+    </div>
+  </details>`;
   if (!works.length) {
     return head + `<div class="sub-empty"><div class="sub-empty__icon">${icons.library}</div>
       <div class="sub-empty__title">还没有追剧</div>
@@ -484,6 +493,19 @@ export function bindFollow(root: HTMLElement, h: FollowHandlers) {
   root.querySelector<HTMLElement>('[data-follow-watchlist]')?.addEventListener('click', () => h.onOpenWatchlist?.());
   root.querySelector<HTMLElement>('[data-follow-new-group]')?.addEventListener('click', () => h.onNewGroup?.());
   root.querySelector<HTMLElement>('[data-follow-select-all]')?.addEventListener('click', () => h.onSelectAll?.());
+  root.querySelectorAll<HTMLInputElement>('[data-follow-pref]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.followPref || '';
+      if (key === 'follow-prefs-close') {
+        localStorage.setItem(key, input.value);
+      } else {
+        localStorage.setItem(key, input.checked ? '1' : '0');
+        localStorage.setItem('preferences.updatedAt', String(Date.now()));
+      }
+      const note = root.querySelector<HTMLElement>('[data-follow-pref-state]');
+      if (note) note.textContent = '已保存';
+    });
+  });
   root.querySelectorAll<HTMLElement>('[data-rename-group]').forEach((el) =>
     el.addEventListener('click', () => h.onRenameGroup?.(el.dataset.renameGroup ?? '')));
   root.querySelectorAll<HTMLElement>('[data-move-group]').forEach((el) =>
