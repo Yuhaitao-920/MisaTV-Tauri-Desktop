@@ -7116,3 +7116,66 @@ pub fn v331_spider_bridge_ops_handle(input_json: String) -> Result<serde_json::V
         .map_err(|e| format!("invalid v331_spider_bridge_ops input: {e}"))?;
     Ok(services::v331_spider_bridge_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v332_viewer_progress_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_viewer_progress_ops input: {e}"))?;
+    Ok(services::v332_viewer_progress_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_media_library_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_media_library_ops input: {e}"))?;
+    Ok(services::v332_media_library_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_drive_share_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_drive_share_ops input: {e}"))?;
+    Ok(services::v332_drive_share_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_spider_host_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_spider_host_ops input: {e}"))?;
+    Ok(services::v332_spider_host_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_xunlei_cloud_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_xunlei_cloud_ops input: {e}"))?;
+    Ok(services::v332_xunlei_cloud_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_download_rules_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_download_rules_ops input: {e}"))?;
+    Ok(services::v332_download_rules_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_subtitle_discover_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_subtitle_discover_ops input: {e}"))?;
+    Ok(services::v332_subtitle_discover_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_follow_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_follow_ops input: {e}"))?;
+    Ok(services::v332_follow_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v332_playback_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v332_playback_ops input: {e}"))?;
+    Ok(services::v332_playback_ops::handle(&q))
+}

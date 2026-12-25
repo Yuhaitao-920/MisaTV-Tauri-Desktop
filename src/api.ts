@@ -4574,3 +4574,39 @@ export async function V331NetTransportOpsHandle(args: Record<string, unknown>): 
 export async function V331SpiderBridgeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v331_spider_bridge_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function V332ViewerProgressOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_viewer_progress_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332MediaLibraryOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_media_library_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332DriveShareOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_drive_share_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332SpiderHostOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_spider_host_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332XunleiCloudOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_xunlei_cloud_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332DownloadRulesOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_download_rules_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332SubtitleDiscoverOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_subtitle_discover_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332FollowOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_follow_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V332PlaybackOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v332_playback_ops_handle', { inputJson: JSON.stringify(args) });
+}
