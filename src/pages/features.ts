@@ -29,6 +29,7 @@ import { openV341RuntimePanel } from '../v341-upstream-runtime';
 import { openV342FullPanel } from '../v342-upstream-full';
 import { openV343AtomsPanel } from '../v343-upstream-atoms';
 import { openV344StructPanel, upstreamStructSummary } from '../v344-upstream-structure';
+import { openV345CallsPanel, upstreamCallSummary } from '../v345-upstream-calls';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -237,6 +238,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游全量契约对照（v3.42）<small>4778 中文文案 · 1560 JSON 键 · 12 渠道 · 81 路由 · 27 MIME · 203 颜色 · 594 源文件</small></span><button class="btn-ghost feat-row__action" data-feature="v342-upstream-full">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游原子级全量契约对照（v3.43）<small>15397 字面量 · 3420 方法签名 · 3527 插值模板 · 343 异常文案 · 923 import · 141 UI 数值</small></span><button class="btn-ghost feat-row__action" data-feature="v343-upstream-atoms">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游结构化 API 与样式契约对照（v3.44）<small>${upstreamStructSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v344-upstream-structure">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游调用级与枚举值契约对照（v3.45）<small>${upstreamCallSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v345-upstream-calls">进入 ›</button></div>
         </div>
       </section>
 
@@ -1157,6 +1159,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v342-upstream-full') openV342FullPanel();
           else if (feat === 'v343-upstream-atoms') openV343AtomsPanel();
           else if (feat === 'v344-upstream-structure') openV344StructPanel();
+          else if (feat === 'v345-upstream-calls') openV345CallsPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1225,6 +1228,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v342-upstream-full') openV342FullPanel();
       else if (feature === 'v343-upstream-atoms') openV343AtomsPanel();
       else if (feature === 'v344-upstream-structure') openV344StructPanel();
+      else if (feature === 'v345-upstream-calls') openV345CallsPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

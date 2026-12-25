@@ -4660,3 +4660,6 @@ export async function V343UpstreamAtomContractOpsHandle(args: Record<string, unk
 export async function V344UpstreamStructureContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v344_upstream_structure_contract_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V345UpstreamCallContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v345_upstream_call_contract_ops_handle', { inputJson: JSON.stringify(args) });
+}

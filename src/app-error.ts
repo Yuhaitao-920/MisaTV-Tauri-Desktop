@@ -10,6 +10,7 @@
 import { upstreamZhCopy } from './v342-upstream-full';
 import { upstreamAtomThrowCopy } from './v343-upstream-atoms';
 import { upstreamExceptionType } from './v344-upstream-structure';
+import { upstreamEnumValue } from './v345-upstream-calls';
 
 export type AppErrorKind =
   | 'network'
@@ -37,6 +38,8 @@ export interface AppErrorInfo {
   upstreamAtom?: string;
   /** 从原始异常文本识别出的上游异常类型（若存在）。 */
   upstreamException?: string;
+  /** 与上游 AppErrorKind 枚举值逐字一致的分类名（若存在）。 */
+  upstreamEnum?: string;
 }
 
 function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
@@ -113,5 +116,10 @@ export function describeAppError(error: unknown, statusCode?: number | null): Ap
   const info = classifyAppError(error, statusCode);
   const text = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
   const exc = upstreamExceptionType(text);
-  return exc ? { ...info, upstreamException: exc[0] } : info;
+  const en = upstreamEnumValue('AppErrorKind', info.kind);
+  return {
+    ...info,
+    ...(exc ? { upstreamException: exc[0] } : {}),
+    ...(en ? { upstreamEnum: en[1] } : {}),
+  };
 }
