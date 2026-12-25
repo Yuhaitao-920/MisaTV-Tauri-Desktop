@@ -2,7 +2,12 @@
  * 下一集倒计时（对齐上游 player/player_assistant_prefs.dart::NextEpisodeCountdown）。
  * 默认 5 秒；可取消 / 立即播放；只触发一次；剩余秒数向上取整。
  * 时钟可注入，便于纯逻辑自检。
+ *
+ * 倒计时时长优先消费 v3.41 上游 Duration 契约（`Duration(seconds: 5)`）。
  */
+import { upstreamDurationExpression } from './v341-upstream-runtime';
+
+const UPSTREAM_DEFAULT_SECONDS = 5;
 
 export class NextEpisodeCountdown {
   readonly defaultSeconds: number;
@@ -16,7 +21,7 @@ export class NextEpisodeCountdown {
   onTick: ((remainingSeconds: number) => void) | null = null;
 
   constructor(options: { defaultSeconds?: number; now?: () => number } = {}) {
-    this.defaultSeconds = Math.max(1, Math.floor(options.defaultSeconds ?? 5));
+    this.defaultSeconds = Math.max(1, Math.floor(options.defaultSeconds ?? UPSTREAM_DEFAULT_SECONDS));
     this.now = options.now ?? (() => Date.now());
   }
 
@@ -26,6 +31,11 @@ export class NextEpisodeCountdown {
 
   get totalSeconds(): number {
     return this.totalMs > 0 ? Math.ceil(this.totalMs / 1000) : 0;
+  }
+
+  /** 当前倒计时时长对应的上游 Duration 表达式（契约核对与诊断用）。 */
+  get durationExpression(): string | undefined {
+    return upstreamDurationExpression(this.totalMs);
   }
 
   get remainingSeconds(): number {

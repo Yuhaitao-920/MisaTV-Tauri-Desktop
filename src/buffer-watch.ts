@@ -5,7 +5,20 @@
  * 上游 notes：Windows 网络点播在续播 seek 后可能只报一次 buffering，随后连
  * 进度回调也停止。计时独立于性能日志；短暂缺数据、暂停、直播或仍在走时的
  * 画面不能触发重开；已有网盘低速换路优先，避免两个流程同时发起取链。
+ *
+ * 时长口径直接消费 v3.41 上游 Duration 契约（10s / 20s / 35s / 5s 均在上游目录中）。
  */
+import { upstreamDurationExpression } from './v341-upstream-runtime';
+
+const UPSTREAM_BUFFER_MIN_MS = 10_000;
+const UPSTREAM_BUFFER_DRIVE_MIN_MS = 20_000;
+const UPSTREAM_BUFFER_MAX_MS = 35_000;
+const UPSTREAM_BUFFER_MARGIN_MS = 5_000;
+
+/** 返回该超时秒数对应的上游 Duration 表达式（用于诊断面板核对）。 */
+export function upstreamBufferTimeoutExpression(seconds: number): string | undefined {
+  return upstreamDurationExpression(Math.round(seconds * 1000));
+}
 
 export interface BufferWatchSample {
   nowMs: number;
@@ -37,9 +50,10 @@ export type BufferWatchAction =
   | { action: 'fail'; resumeMs: number; timeoutSec: number };
 
 export function bufferTimeoutSeconds(opts: BufferWatchOptions = {}): number {
-  const minimum = opts.driveSlowActive ? 20 : 10;
+  const minimumMs = opts.driveSlowActive ? UPSTREAM_BUFFER_DRIVE_MIN_MS : UPSTREAM_BUFFER_MIN_MS;
   const minSec = Number.isFinite(opts.bufferMinSec) ? Math.ceil(opts.bufferMinSec ?? 0) : 0;
-  return Math.max(minimum, Math.min(35, minSec + 5));
+  const timeoutMs = Math.max(minimumMs, Math.min(UPSTREAM_BUFFER_MAX_MS, minSec * 1000 + UPSTREAM_BUFFER_MARGIN_MS));
+  return Math.round(timeoutMs / 1000);
 }
 
 export function shouldWatchBuffer(s: BufferWatchSample): boolean {
