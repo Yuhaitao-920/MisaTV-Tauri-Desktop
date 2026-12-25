@@ -24,6 +24,7 @@ import { sidecarMatches, sortSidecars } from '../subtitle-sidecar';
 import { openV336Panel } from '../v336-panels';
 import { openV338UpstreamCopyPanel, v338CopyOf } from '../v338-upstream-copy';
 import { openV339UpstreamUiPanel } from '../v339-upstream-ui';
+import { openV340ContractsPanel } from '../v340-upstream-contracts';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -227,6 +228,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">私人媒体库与稳定索引<small>允许儿童档案查看私人媒体库 / 稳定索引与纠错</small></span><button class="btn-ghost feat-row__action" data-feature="v336-media-library-privacy">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游文案与键名对照（v3.38）<small>99 个上游文件 · 829 条精确文案 · 34 个存储 / 控件键</small></span><button class="btn-ghost feat-row__action" data-feature="v338-upstream-copy">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游动态文案与图标对照（v3.39）<small>74 个上游文件 · 292 条动态模板 · 288 个 Material Icons 映射</small></span><button class="btn-ghost feat-row__action" data-feature="v339-upstream-ui">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游可执行契约对照（v3.40）<small>84 个常量 · 245 条正则 · 48 个枚举（322 值）· 后端正则实测</small></span><button class="btn-ghost feat-row__action" data-feature="v340-upstream-contracts">进入 ›</button></div>
         </div>
       </section>
 
@@ -1142,6 +1144,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           const feat = el.dataset.feature || '';
           if (feat === 'v338-upstream-copy') openV338UpstreamCopyPanel();
           else if (feat === 'v339-upstream-ui') openV339UpstreamUiPanel();
+          else if (feat === 'v340-upstream-contracts') openV340ContractsPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1205,6 +1208,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
     default:
       if (feature === 'v338-upstream-copy') openV338UpstreamCopyPanel();
       else if (feature === 'v339-upstream-ui') openV339UpstreamUiPanel();
+      else if (feature === 'v340-upstream-contracts') openV340ContractsPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

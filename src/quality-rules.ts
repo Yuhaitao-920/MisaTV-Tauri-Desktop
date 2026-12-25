@@ -8,6 +8,7 @@
  */
 
 import type { PlayResult } from './api';
+import { UPSTREAM_REGEX_RESOLUTION } from './v340-upstream-contracts';
 
 /** 标签里的清晰度名（防注入：过长/含 URL 字符的一律不算标签）。 */
 export function variantName(value: unknown): string {
@@ -19,7 +20,7 @@ export function variantName(value: unknown): string {
 /** 从清晰度标签解析标称高度（4320/2160/1080/720…）。 */
 export function qualityHeight(label: string): number {
   const s = (label || '').toUpperCase();
-  const m = /(?:^|\D)(4320|2160|1440|1080|720|540|480|360)(?!\d)/.exec(s);
+  const m = new RegExp(UPSTREAM_REGEX_RESOLUTION).exec(s);
   if (m) return Number(m[1]);
   if (s.includes('8K')) return 4320;
   if (s.includes('4K') || s.includes('UHD')) return 2160;

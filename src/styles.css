@@ -2656,3 +2656,8 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .v339-icon-svg svg { width: 24px; height: 24px; display: block; }
 .v339-icon-cell code { font-size: 11px; word-break: break-all; }
 .v339-icon-cell small { font-size: 10px; color: var(--text-faint); }
+
+/* ===== v3.40：上游可执行契约对照面板轻量提示；focusDuration / focusCurve 对齐 ui/immersive/immersive_tokens.dart ===== */
+.v340-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 9999;
+  padding: 9px 16px; border-radius: 10px; background: var(--card); color: var(--text);
+  border: 1px solid var(--divider); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 13px; }

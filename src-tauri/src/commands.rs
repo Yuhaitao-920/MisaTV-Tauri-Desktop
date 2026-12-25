@@ -7214,3 +7214,10 @@ pub fn v339_upstream_ui_ops_handle(input_json: String) -> Result<serde_json::Val
         .map_err(|e| format!("invalid v339_upstream_ui_ops input: {e}"))?;
     Ok(services::v339_upstream_ui_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v340_upstream_contract_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v340_upstream_contract_ops input: {e}"))?;
+    Ok(services::v340_upstream_contract_ops::handle(&q))
+}

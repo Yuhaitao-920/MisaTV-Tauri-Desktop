@@ -7,9 +7,11 @@
  * 真正的换路在播放器完成。
  */
 
+import { upstreamDurationMs } from './v340-upstream-contracts';
+
 export const DRIVE_SLOW_SWITCH = {
   warmupMs: 8_000,
-  sampleIntervalMs: 2_000,
+  sampleIntervalMs: upstreamDurationMs('sampleInterval') ?? 2_000,
   minSamples: 4,
   minStallSamples: 3,
   minLowSpeedSamples: 3,

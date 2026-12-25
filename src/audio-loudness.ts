@@ -7,7 +7,10 @@
  * 桌面内置 mpv 走 `--af` / IPC `af` 属性，使用同一组 loudnorm 参数。
  */
 
-export const LOUDNESS_FILTER_GRAPH = '[ai0]loudnorm=I=-16:TP=-1.5:LRA=11[ao]';
+import { upstreamConst } from './v340-upstream-contracts';
+
+/** 直接消费上游 `services/player/audio_loudness_processor.dart::filterGraph` 常量。 */
+export const LOUDNESS_FILTER_GRAPH = upstreamConst('filterGraph') || '[ai0]loudnorm=I=-16:TP=-1.5:LRA=11[ao]';
 export const LOUDNESS_TARGET_LABEL = '-16 LUFS · -1.5 dBTP';
 export const LOUDNESS_PARAMS = 'loudnorm=I=-16:TP=-1.5:LRA=11';
 

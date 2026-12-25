@@ -141,6 +141,7 @@ import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
 import { openV336Panel } from './v336-panels';
 import { openV338UpstreamCopyPanel } from './v338-upstream-copy';
 import { openV339UpstreamUiPanel, renderUpstreamCopy } from './v339-upstream-ui';
+import { openV340ContractsPanel } from './v340-upstream-contracts';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4490,6 +4491,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v339-upstream-ui':
       openV339UpstreamUiPanel();
+      return;
+    case 'v340-upstream-contracts':
+      openV340ContractsPanel();
       return;
     case 'player-chrome':
       openPlayerChromeDialog();

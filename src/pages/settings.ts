@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.39';
+export const APP_VERSION = 'v3.40';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -562,6 +562,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v336-association-history', '来源关联与跨源历史', '关联决定（按成员与订阅隔离）')}
         ${actionRow('v338-upstream-copy', '上游文案与键名对照（v3.38）', '99 个上游文件 · 829 条精确文案 · 34 个存储 / 控件键')}
         ${actionRow('v339-upstream-ui', '上游动态文案与图标对照（v3.39）', '74 个上游文件 · 292 条动态模板 · 288 个 Material Icons 映射')}
+        ${actionRow('v340-upstream-contracts', '上游可执行契约对照（v3.40）', '84 个常量 · 245 条正则 · 48 个枚举（322 值）· 后端正则实测')}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}

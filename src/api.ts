@@ -4643,3 +4643,7 @@ export async function V338UpstreamCopyOpsHandle(args: Record<string, unknown>): 
 export async function V339UpstreamUiOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v339_upstream_ui_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function V340UpstreamContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v340_upstream_contract_ops_handle', { inputJson: JSON.stringify(args) });
+}

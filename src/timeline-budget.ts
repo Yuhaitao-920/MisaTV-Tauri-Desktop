@@ -7,11 +7,13 @@
  * 保证解码资源与缓存有确定上限。
  */
 
+import { upstreamDurationMs } from './v340-upstream-contracts';
+
 export const TIMELINE_BUDGET = {
-  debounceMs: 80,
+  debounceMs: upstreamDurationMs('debounce') ?? 80,
   maxConcurrentLoads: 2,
-  loadTimeoutMs: 5000,
-  providerTimeoutMs: 1500,
+  loadTimeoutMs: upstreamDurationMs('loadTimeout') ?? 5000,
+  providerTimeoutMs: upstreamDurationMs('providerTimeout') ?? 1500,
   maxCacheEntries: 24,
   maxCacheBytes: 3 * 1024 * 1024,
   maxDecodeWidth: 320,
