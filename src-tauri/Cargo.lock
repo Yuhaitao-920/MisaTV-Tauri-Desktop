@@ -2191,7 +2191,7 @@ dependencies = [
 
 [[package]]
 name = "misatv-rust"
-version = "3.38.0"
+version = "3.39.0"
 dependencies = [
  "base64 0.22.1",
  "encoding_rs",

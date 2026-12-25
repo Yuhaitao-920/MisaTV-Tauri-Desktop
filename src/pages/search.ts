@@ -10,6 +10,7 @@ import {
 } from '../search-query';
 import { SearchRound, isSearchCancelled } from '../search-round';
 import { buildPinyinIndex } from '../pinyin-match';
+import { renderUpstreamCopy } from '../v339-upstream-ui';
 import { v338CopyOf } from '../v338-upstream-copy';
 import { variantsFor, variantIdentity, variantSourceLabel, variantSubtitle } from '../source-variants';
 import { openSearchSitePickerDialog } from '../v336-panels';
@@ -236,7 +237,8 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
         const sourceChips = Array.from(grouped.entries())
           .map(([name, items]) => `<button class="chip" data-search-source="${escapeHtml(name)}">${escapeHtml(name)} ${items.length}</button>`)
           .join('');
-        results.innerHTML = `<div class="section-title">找到 ${visible.length} 个结果${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}${summary ? `<span class="sub-hint" style="margin-left:10px;font-weight:400">条件：${escapeHtml(summary)}</span>` : ''}</div>
+        const resultHead = renderUpstreamCopy('「$keyword」 · $visibleCount 条结果', { keyword, visibleCount: visible.length });
+        results.innerHTML = `<div class="section-title">${escapeHtml(resultHead)}${visible.length !== list.length ? `（已按清晰度筛选，共 ${list.length}）` : ''}${summary ? `<span class="sub-hint" style="margin-left:10px;font-weight:400">条件：${escapeHtml(summary)}</span>` : ''}</div>
           <div class="search-source-filters" title="显示全部清晰度">
             <button class="chip ${clarity === 'all' ? 'is-active' : ''}" data-search-clarity="all">显示全部清晰度 · 全部 ${visible.length}</button>${clarityChips}
           </div>

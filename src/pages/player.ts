@@ -1,4 +1,5 @@
 import { icons } from '../components/icons';
+import { renderUpstreamCopy } from '../v339-upstream-ui';
 import {
   mpv, openExternal, launchExternalPlayer, setState, recordHistory, updateHistoryProgress, windowMinimize, windowClose, windowToggleFullscreen,
   windowSetAlwaysOnTop, windowTogglePip, windowFitVideo, windowStartDrag, logFrontend, prefetchUrl, networkKind, fetchText,
@@ -1492,7 +1493,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       const pos = Math.max(0, Number(st) || 0) * 1000;
       const epName = ctx.episodes?.[currentEpisode]?.name ?? ctx.title;
       ctx.onSaveBookmark?.(pos, '', epName);
-      toast(`已保存书签：${epName} ${fmt(pos / 1000)}`);
+      toast(renderUpstreamCopy('已添加书签「${bm.label}」', { bm: { label: `${epName} ${fmt(pos / 1000)}` } }));
     } catch { toast('书签保存失败：无法读取当前进度'); }
   });
 
@@ -1561,7 +1562,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       remoteDanmaku.splice(0, remoteDanmaku.length, ...items);
       dmIndex = 0;
       setDm(true);
-      toast(`弹幕已加载 ${items.length} 条（${selection.candidate.sourceName}）`);
+      toast(renderUpstreamCopy('弹幕已加载 ${all.length} 条（${hit.candidate.sourceName}）', {
+        all: { length: items.length }, hit: { candidate: { sourceName: selection.candidate.sourceName } },
+      }));
     }).catch(() => toast('弹幕搜索失败，请检查设置中的弹幕接口'));
   });
 
@@ -1619,7 +1622,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <button class="setting-chip" data-subshift="5">+5s</button>
       </div>
       ${watchStateKey ? `<div class="setting-item" data-watch-mark><span class="setting-item__label">单集观看状态<small>对齐上游 episode_watch_state · 按成员/版本隔离，抵抗旧窗口重放</small></span><span class="setting-item__value">${watchStateLabelOf(watchStatus)} · 标记未看 ›</span></div>` : ''}
-      ${(sortedBookmarks ?? []).length ? `<div class="panel__title">本片书签<small>${sortedBookmarks!.length} 个</small></div>
+      ${(sortedBookmarks ?? []).length ? `<div class="panel__title">${esc(renderUpstreamCopy('$episodeName · 书签 ${items.length} 个', { episodeName: ctx.title, items: { length: sortedBookmarks!.length } }))}</div>
       ${sortedBookmarks!.map((b) => `<div class="setting-item"><span class="setting-item__label" data-jump-bm="${b.positionMs}">${esc(b.episodeName)} · ${fmt(b.positionMs / 1000)}${b.label ? ` · ${esc(b.label)}` : ''}</span><span class="setting-item__value v335-tpl"><button class="btn-ghost btn-ghost--sm" data-jump-bm="${b.positionMs}" data-bm-duration="${b.durationMs ?? 0}">跳转 ›</button><button class="btn-ghost btn-ghost--sm" data-rename-bm="${esc(b.id)}" data-bm-label="${esc(b.label ?? '')}">书签改名</button></span></div>`).join('')}` : ''}
       <div class="panel__title">播放方向</div>
       <div class="setting-chips">
@@ -1658,7 +1661,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     sheet.querySelectorAll<HTMLElement>('[data-aid]').forEach((el) =>
       el.addEventListener('click', () => {
         mpv.selectTrack('aid', Number(el.dataset.aid)).catch(() => {});
-        sheet.style.display = 'none'; toast('已切换音轨');
+        sheet.style.display = 'none';
+        toast(renderUpstreamCopy('已切换音轨：${_audioLabel(option)}', {
+          _audioLabel: el.textContent?.trim() || '音轨',
+        }));
       }));
     sheet.querySelector<HTMLElement>('[data-sub-mute]')?.addEventListener('click', () => {
       setSubtitleMuted(!subtitleMuted);
@@ -1704,7 +1710,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         ctx.onSaveSubShift?.(subShift);
         const mid = sheet.querySelector('[data-subshift="0"]');
         if (mid) mid.textContent = `${subShift.toFixed(1)}s`;
-        toast(`字幕偏移 ${subShift > 0 ? '+' : ''}${subShift.toFixed(1)}s`);
+        toast(renderUpstreamCopy('$_subtitleStatus · 偏移 $sign${_subtitleOffsetMs}ms', {
+          _subtitleStatus: '字幕偏移',
+          sign: subShift > 0 ? '+' : '',
+          _subtitleOffsetMs: Math.round(subShift * 1000),
+        }));
       }));
     sheet.querySelectorAll<HTMLElement>('[data-rename-bm]').forEach((el) =>
       el.addEventListener('click', () => {

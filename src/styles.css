@@ -2641,3 +2641,18 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .v335-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); cursor: pointer; }
 .v336-row.v335-check { justify-content: flex-start; }
 .detail-load-note { font-size: 11px; color: var(--text-faint); margin-top: 8px; line-height: 1.5; }
+
+/* ===== v3.39：上游动态文案与 Material Icons 对照面板 ===== */
+.v339-meta { font-size: 12px; color: var(--text-dim); margin: 6px 0 10px; }
+.v339-sub { font-size: 11px; color: var(--text-faint); margin-top: 3px; }
+.v339-list { display: flex; flex-direction: column; gap: 6px; max-height: 56vh; overflow: auto; }
+.v339-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--divider); border-radius: 10px; background: var(--card); }
+.v339-tpl { font-size: 12px; color: var(--text); flex: 1 1 320px; min-width: 0; word-break: break-all; }
+.v339-preview { font-size: 11px; color: var(--accent); flex: 1 1 220px; }
+.v339-row .v339-sub { flex: 1 1 100%; }
+.v339-icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; max-height: 56vh; overflow: auto; }
+.v339-icon-cell { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 6px; border: 1px solid var(--divider); border-radius: 10px; background: var(--card); text-align: center; }
+.v339-icon-svg { width: 24px; height: 24px; color: var(--accent); }
+.v339-icon-svg svg { width: 24px; height: 24px; display: block; }
+.v339-icon-cell code { font-size: 11px; word-break: break-all; }
+.v339-icon-cell small { font-size: 10px; color: var(--text-faint); }

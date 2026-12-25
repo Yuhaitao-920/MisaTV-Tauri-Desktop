@@ -140,6 +140,7 @@ import {
 import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
 import { openV336Panel } from './v336-panels';
 import { openV338UpstreamCopyPanel } from './v338-upstream-copy';
+import { openV339UpstreamUiPanel, renderUpstreamCopy } from './v339-upstream-ui';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -1519,7 +1520,7 @@ function renderAboutDialog(version = APP_VERSION) {
     htmlUrl = release.htmlUrl;
     downloadUrl = release.downloadUrl;
     if (hasUpdate) {
-      status.innerHTML = `发现新版本 <b>${escapeHtml(release.tag)}</b>`;
+      status.innerHTML = `<b>${escapeHtml(renderUpstreamCopy('发现新版本 v${_release.version}', { _release: { version: release.tag.replace(/^v/, '') } }))}</b>`;
       if (release.notes) {
         notes.textContent = release.notes.length > 1200 ? release.notes.slice(0, 1200) + '…' : release.notes;
         notes.hidden = false;
@@ -1547,7 +1548,7 @@ function showUpdateBanner(release: import('./update').AppRelease) {
   banner.className = 'startup-update-banner';
   banner.innerHTML = `
     <span class="startup-update-banner__icon">↑</span>
-    <span class="startup-update-banner__text">发现新版本 <b>${escapeHtml(release.tag)}</b>，点击查看详情</span>
+    <span class="startup-update-banner__text"><b>${escapeHtml(renderUpstreamCopy('发现新版本 v${_release.version}', { _release: { version: release.tag.replace(/^v/, '') } }))}</b>，点击查看详情</span>
     <button class="startup-update-banner__open">查看详情</button>
     <button class="startup-update-banner__close" aria-label="关闭">×</button>`;
   document.body.appendChild(banner);
@@ -4486,6 +4487,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v338-upstream-copy':
       openV338UpstreamCopyPanel();
+      return;
+    case 'v339-upstream-ui':
+      openV339UpstreamUiPanel();
       return;
     case 'player-chrome':
       openPlayerChromeDialog();
