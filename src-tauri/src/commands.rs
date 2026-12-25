@@ -7252,3 +7252,9 @@ pub fn v345_upstream_call_contract_ops_handle(input_json: String) -> Result<serd
         .map_err(|e| format!("invalid v345_upstream_call_contract_ops input: {e}"))?;
     Ok(services::v345_upstream_call_contract_ops::handle(&q))
 }
+#[tauri::command]
+pub fn v346_settings_error_parity_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v346_settings_error_parity_ops input: {e}"))?;
+    Ok(services::v346_settings_error_parity_ops::handle(&q))
+}

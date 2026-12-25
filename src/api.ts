@@ -4663,3 +4663,6 @@ export async function V344UpstreamStructureContractOpsHandle(args: Record<string
 export async function V345UpstreamCallContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v345_upstream_call_contract_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V346SettingsErrorParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v346_settings_error_parity_ops_handle', { inputJson: JSON.stringify(args) });
+}

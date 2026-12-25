@@ -28,6 +28,7 @@ import { PREFETCH_MODE_LABELS, parsePrefetchSettings } from '../prefetch-setting
 import { playerFitLabel } from '../player-fit';
 import { upstreamStructSummary } from '../v344-upstream-structure';
 import { upstreamCallSummary } from '../v345-upstream-calls';
+import { upstreamSettingsSummary } from '../v346-settings-error';
 
 export const WINDOWS_DECODER_LABELS: Record<string, string> = {
   automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
@@ -43,7 +44,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.45';
+export const APP_VERSION = 'v3.46';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -401,6 +402,14 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         <div class="live-list">${liveRows || `<div class="set-empty"><p>还没有直播源。</p></div>`}</div>
         ${actionRow('live-ua', '自定义直播 UA', '›', handlers.liveUaSummary ?? '未配置；留空即自动探测（已知服务用其指定 UA，其余 okhttp/3.12.0）')}
       `, false, liveSummary)}
+      ${(() => {
+        const bad = (handlers.sourceHealth ?? []).filter(x => !x.ok);
+        if (!bad.length) return '';
+        return section('导入诊断', 'warning', `${bad.length} 条`, `
+          <div class="set-mini-hint">有源被降级或跳过（JAR / PUSH 等），点击展开查看原因</div>
+          ${bad.map(x => `<div class="diag-item"><strong>${esc(x.name)} · ${esc(x.status)}</strong><span>${esc(x.message)}</span></div>`).join('')}
+        `, false, '有源被降级或跳过（JAR / PUSH 等），点击展开查看原因');
+      })()}
       ${section('源审计', 'search', `${handlers.auditCount ?? usable} 个可用源`, `
         <div class="audit-actions">
           <button class="btn-primary" data-action="audit">${icons.play} 开始审计</button>
@@ -570,6 +579,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v343-upstream-atoms', '上游原子级全量契约对照（v3.43）', '15397 字面量 · 3420 方法签名 · 3527 插值模板 · 343 异常文案 · 923 import · 141 UI 数值')}
         ${actionRow('v344-upstream-structure', '上游结构化 API 与样式契约对照（v3.44）', upstreamStructSummary())}
         ${actionRow('v345-upstream-calls', '上游调用级与枚举值契约对照（v3.45）', upstreamCallSummary())}
+        ${actionRow('v346-settings-error', '上游设置页与统一错误分类对照（v3.46）', upstreamSettingsSummary())}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}
@@ -781,6 +791,7 @@ function routeAction(a: string, h: SettingsHandlers) {
     case 'v343-upstream-atoms':
     case 'v344-upstream-structure':
     case 'v345-upstream-calls': h.onFeature?.(name); break;
+    case 'v346-settings-error': h.onFeature?.(name); break;
     default: break;
   }
 }

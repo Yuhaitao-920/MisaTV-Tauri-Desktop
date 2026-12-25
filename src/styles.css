@@ -1842,6 +1842,9 @@ html[data-im-compact="1"][data-view="immersive"] .im-action { height: 48px; }
 .color-dot svg { width: 18px; height: 18px; stroke-width: 2.6; }
 .set-divider { height: 1px; background: var(--divider); margin: 6px 0; }
 .set-mini-hint { font-size: 11px; color: var(--text-faint); line-height: 1.6; padding: 12px 0 8px; }
+.diag-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; margin-bottom: 6px; border-radius: 8px; background: var(--surface-2, rgba(255,255,255,.04)); }
+.diag-item strong { font-size: 12px; font-weight: 700; color: var(--text-main, #e8eaf0); }
+.diag-item span { font-size: 11px; line-height: 1.5; color: var(--text-faint); }
 .site-badge {
   display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 6px;
   background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 700; vertical-align: middle;

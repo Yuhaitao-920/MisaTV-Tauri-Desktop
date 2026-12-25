@@ -147,6 +147,7 @@ import { openV342FullPanel } from './v342-upstream-full';
 import { openV343AtomsPanel } from './v343-upstream-atoms';
 import { openV344StructPanel } from './v344-upstream-structure';
 import { openV345CallsPanel } from './v345-upstream-calls';
+import { openV346SettingsErrorPanel } from './v346-settings-error';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4514,6 +4515,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v345-upstream-calls':
       openV345CallsPanel();
+      return;
+    case 'v346-settings-error':
+      openV346SettingsErrorPanel();
       return;
     case 'player-chrome':
       openPlayerChromeDialog();

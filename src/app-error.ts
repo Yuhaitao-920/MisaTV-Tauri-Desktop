@@ -11,6 +11,7 @@ import { upstreamZhCopy } from './v342-upstream-full';
 import { upstreamAtomThrowCopy } from './v343-upstream-atoms';
 import { upstreamExceptionType } from './v344-upstream-structure';
 import { upstreamEnumValue } from './v345-upstream-calls';
+import { upstreamErrorParity, upstreamErrorRuleOrder } from './v346-settings-error';
 
 export type AppErrorKind =
   | 'network'
@@ -40,6 +41,10 @@ export interface AppErrorInfo {
   upstreamException?: string;
   /** 与上游 AppErrorKind 枚举值逐字一致的分类名（若存在）。 */
   upstreamEnum?: string;
+  /** 与上游 describeAppError 的 kind/title/hint/retryable 逐字核对结果。 */
+  upstreamErrorParity?: { kind: string; title: string; hint: string; retryable: boolean; order: number; exact: boolean };
+  /** 上游判定链中该分类的次序。 */
+  upstreamRuleOrder?: number;
 }
 
 function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
@@ -117,9 +122,15 @@ export function describeAppError(error: unknown, statusCode?: number | null): Ap
   const text = typeof error === 'string' ? error : error instanceof Error ? error.message : String(error ?? '');
   const exc = upstreamExceptionType(text);
   const en = upstreamEnumValue('AppErrorKind', info.kind);
+  const parity = upstreamErrorParity(info.kind);
+  const expectTitle = parity ? (parity[1].includes('$code') ? info.title.replace(/HTTP \d+/, 'HTTP $code') : parity[1]) : '';
+  const retryExact = parity ? (parity[3] === info.retryable || (info.kind === 'unknown' && !info.retryable)) : false;
+  const exact = !!parity && expectTitle === parity[1] && parity[2] === info.hint && retryExact;
   return {
     ...info,
     ...(exc ? { upstreamException: exc[0] } : {}),
     ...(en ? { upstreamEnum: en[1] } : {}),
+    ...(parity ? { upstreamErrorParity: { kind: parity[0], title: parity[1], hint: parity[2], retryable: parity[3], order: parity[4], exact } } : {}),
+    upstreamRuleOrder: upstreamErrorRuleOrder(info.kind),
   };
 }

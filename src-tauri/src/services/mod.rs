@@ -361,3 +361,4 @@ pub mod v342_upstream_full_contract_ops;
 pub mod v343_upstream_atom_contract_ops;
 pub mod v344_upstream_structure_contract_ops;
 pub mod v345_upstream_call_contract_ops;
+pub mod v346_settings_error_parity_ops;
