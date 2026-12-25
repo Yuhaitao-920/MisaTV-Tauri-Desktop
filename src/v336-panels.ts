@@ -8,7 +8,7 @@
  */
 import {
   V336UpstreamParityOpsHandle,
-  backupImportPreview,
+  assistantSeriesSpeed,
   clearHistory,
   circuitReset,
   circuitSnapshot,
@@ -16,12 +16,22 @@ import {
   downloadPause,
   downloadRemove,
   downloadResume,
+  downloadStart,
   exportReport,
+  fetchHome,
   getState,
   importLive,
   importLiveText,
   importSubscription,
+  lanAddresses,
+  lanFlowPush,
+  lanFlowStart,
+  lanStartServer,
+  lanStatus,
   listSites,
+  localImportRewrite,
+  mediaItems,
+  mediaLibraries,
   openExternal,
   probeSites,
   setState,
@@ -31,9 +41,43 @@ import {
   subtitleDownload,
   subtitleSearch,
   subtitleSelectCached,
+  tvAssistApprove,
+  tvAssistGuardSet,
+  tvAssistPending,
+  tvAssistReject,
+  tvAssistStart,
+  tvAssistState,
+  tvAssistStop,
+  type AppState,
+  type MediaServer,
   type SubtitleCandidate,
 } from './api';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
+import {
+  P337_KEYS,
+  addRealBookmark,
+  currentAppState,
+  currentPlayback,
+  diagnosisReport,
+  extendSubtitle,
+  importDiffPreview,
+  loadDanmakuConfig,
+  parseImportLines,
+  patchAppState,
+  readJson,
+  removeSiteConfig,
+  saveChromeConfig,
+  saveDanmakuConfig,
+  saveSiteConfigs,
+  setQualityPreference,
+  snapshotDiffWith,
+  snapshotList,
+  snapshotSave,
+  updateSiteApi,
+  v337Ops,
+  writeJson,
+  type ChromeItem,
+} from './v337-panel-ops';
 
 export interface V336PanelOptions {
   title?: string;
@@ -76,17 +120,6 @@ function openDialog(title: string, body: string, width = 680): HTMLDivElement {
   el.addEventListener('click', (e) => { if (e.target === el) el.remove(); });
   el.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => el.remove()));
   return el;
-}
-
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) as T : fallback;
-  } catch { return fallback; }
-}
-
-function writeJson(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value));
 }
 
 async function ops(action: string, extra: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
@@ -134,25 +167,31 @@ export function openImportSheetDialog(opts: V336PanelOptions = {}): HTMLDivEleme
     if (!raw) { hintEl.textContent = '请先粘贴配置内容或订阅地址'; return; }
     const det = await ops('detectImport', { raw });
     const kind = String(det.kind || 'textOrUrl');
-    let preview = '';
-    try {
-      const r = await backupImportPreview(raw, false);
-      preview = r.previewLines?.slice(0, 10).join('；') || '';
-    } catch { preview = ''; }
-    hintEl.textContent = `识别为 ${kind}；${preview || '先对比当前订阅新增 / 删除 / 修改的源，确认后再落盘'}`;
+    const diff = await importDiffPreview(raw);
+    hintEl.textContent = `识别为 ${kind}；${String(diff.summary || '先对比当前订阅新增 / 删除 / 修改的源，确认后再落盘')}`;
   });
 
+  const importLocalScripts = async (files: FileList, ext: 'py' | 'js') => {
+    const names: string[] = [];
+    let content = '';
+    for (const file of Array.from(files)) {
+      const text = await file.text();
+      const rewritten = await localImportRewrite(text).catch(() => text);
+      names.push(file.name);
+      content += `\n${rewritten}`;
+    }
+    textEl.value = content.trim();
+    const profiles = readJson<Array<{ name: string; ext: string; at: number }>>('kniephos.configProfiles', []);
+    profiles.push({ name: nameEl.value.trim() || names.join('、'), ext, at: Date.now() });
+    writeJson('kniephos.configProfiles', profiles.slice(-30));
+    const diff = await importDiffPreview(textEl.value.trim());
+    hintEl.textContent = `已载入 ${files.length} 个本地 ${ext.toUpperCase()}（${names.join('、')}）；${String(diff.summary || '可点「导入前预览变更」核对')}`;
+  };
   el.querySelector('#v336-import-py')?.addEventListener('click', () => {
-    pickFiles('.py', async (files) => {
-      const names = Array.from(files).map((f) => f.name).join('、');
-      hintEl.textContent = `已选择 ${files.length} 个本地 PY：${names}（导入前预览变更）`;
-    });
+    pickFiles('.py', (files) => importLocalScripts(files, 'py'));
   });
   el.querySelector('#v336-import-js')?.addEventListener('click', () => {
-    pickFiles('.js', async (files) => {
-      const names = Array.from(files).map((f) => f.name).join('、');
-      hintEl.textContent = `已选择 ${files.length} 个本地 JS：${names}（导入前预览变更）`;
-    });
+    pickFiles('.js', (files) => importLocalScripts(files, 'js'));
   });
   el.querySelector('#v336-import-m3u')?.addEventListener('click', () => {
     pickFiles('.m3u,.m3u8,.txt,.json', async (files) => {
@@ -169,6 +208,7 @@ export function openImportSheetDialog(opts: V336PanelOptions = {}): HTMLDivEleme
     if (!raw) { hintEl.textContent = '请先粘贴配置内容或订阅地址'; return; }
     const det = await ops('detectImport', { raw });
     try {
+      await snapshotSave('导入前自动保存');
       let n = 0;
       if (det.kind === 'm3u' || det.kind === 'txt') {
         n = raw.includes('\n') ? await importLiveText(raw, true) : await importLive(raw);
@@ -178,6 +218,12 @@ export function openImportSheetDialog(opts: V336PanelOptions = {}): HTMLDivEleme
         const live = await importLive(raw).catch(() => 0);
         const sub = await importSubscription(raw).catch(() => 0);
         n = Math.max(live, sub);
+      }
+      const label = nameEl.value.trim();
+      if (label) {
+        const profiles = readJson<Array<{ name: string; at: number }>>('kniephos.configProfiles', []);
+        profiles.push({ name: label, at: Date.now() });
+        writeJson('kniephos.configProfiles', profiles.slice(-30));
       }
       toast(`已导入 ${n} 条${det.kind === 'tvboxJson' ? '站点' : '直播源'}`);
       opts.onChanged?.();
@@ -292,14 +338,16 @@ export function openOfflineCategoriesDialog(opts: V336PanelOptions = {}): HTMLDi
     ['otherFiles', '下载目录中的其他文件'],
     ['profileQuota', '本档案按配额压缩'],
   ] as const;
-  const settings = readJson<{ quotaMb: number; backgroundDownload: boolean; retainManagedCopies: boolean }>(KEYS.offlineSettings, {
+  const getSettings = () => readJson<{ quotaMb: number; backgroundDownload: boolean; retainManagedCopies: boolean }>(KEYS.offlineSettings, {
     quotaMb: 2048, backgroundDownload: true, retainManagedCopies: true,
   });
+  const settings = getSettings();
   const el = openDialog('离线下载与缓存分类', `
     <p>外部原片只登记来源与占用，不属于下载缓存，任何清理操作都不会删除它。这些旧任务没有可靠的成员归属，不会自动分配给任何成员，也不会被自动清理；下载目录中的其他文件没有对应的下载记录（例如已清除记录，或上次中断留下的半截文件）。</p>
     <div class="v335-row">
       <label class="v335-check"><input type="checkbox" id="v336-bg-dl" ${settings.backgroundDownload ? 'checked' : ''} /> 后台下载</label>
       <label class="v335-check"><input type="checkbox" id="v336-retain" ${settings.retainManagedCopies ? 'checked' : ''} /> 删除本档案可清理副本</label>
+      <label class="v335-check">配额 MB <input id="v336-quota-mb" class="dialog-input" style="width:90px" type="number" min="64" value="${settings.quotaMb}" /></label>
     </div>
     <div class="v335-row">
       <button class="btn-ghost" id="v336-quota-compress" type="button">本档案按配额压缩</button>
@@ -311,64 +359,93 @@ export function openOfflineCategoriesDialog(opts: V336PanelOptions = {}): HTMLDi
   const renderCat = async () => {
     const body = el.querySelector<HTMLElement>('#v336-cat-body')!;
     body.textContent = '加载中…';
-    let rows: Array<{ key: string; title: string; size: number; status: string }> = [];
+    let rows: Array<{ key: string; title: string; url: string; size: number; status: string }> = [];
     try {
       const state = await getState();
       if (active === 'streamingTemp' || active === 'profileQuota') {
         const cache = await streamCacheInfo();
         rows = cache.entries.map((e) => ({
-          key: e.key, title: e.contentType || '边播分片', size: e.length,
+          key: e.key, title: e.contentType || '边播分片', url: '', size: e.length,
           status: `${e.persistable ? '可转离线副本' : '临时分片'}${e.pinned ? ' · 已固定' : ''}`,
         }));
       } else {
         rows = (state.downloadRecords || []).map((r) => ({
-          key: r.id, title: r.title || r.url || r.id, size: r.size || 0, status: r.status || '未知',
+          key: r.id, title: r.title || r.url || r.id, url: r.url || '', size: r.size || 0, status: r.status || '未知',
         }));
       }
     } catch { /* 后端不可用时展示空态 */ }
     const summary = await ops('downloadCategories', { entries: rows.map((r) => ({ memberId: 'viewer-default', managed: active !== 'otherFiles', streaming: active === 'streamingTemp', category: active, size: r.size })) });
     const count = (summary.summary as Record<string, unknown> | undefined)?.counts as Record<string, number> | undefined;
-    const opsHtml = ['暂停下载', '继续下载', '更多操作'].map((label) =>
-      `<button class="btn-ghost btn-ghost--sm" data-op="${label}" type="button">${label}</button>`).join(' ');
     const moreHtml = ['修复', '重新下载', '重试下载', '重新授权', '刷新来源', '认领到当前成员', '删除托管副本（保留记录）', '仅移除记录（保留文件）']
       .map((label) => `<button class="btn-ghost btn-ghost--sm" data-more="${label}" type="button">${label}</button>`).join(' ');
-    body.innerHTML = `
-      <div class="v335-hint">当前分类：${esc(cats.find(([id]) => id === active)?.[1] || active)} · ${rows.length} 项${count ? ` · 五类合计 ${Object.values(count).reduce((a, b) => a + (b || 0), 0)} 项` : ''}</div>
-      ${rows.length ? rows.slice(0, 40).map((r) => `
-        <div class="v336-row"><div><b>${esc(r.title)}</b><small>${fmtBytes(r.size)} · ${esc(r.status)}</small></div>
-        <div class="v336-row__ops">${opsHtml}</div></div>`).join('')
-        : `<div class="v335-hint">${active === 'offlineCopies' ? '还没有离线副本' : active === 'streamingTemp' ? '流式临时缓存' : '暂无记录'}</div>`}
-      <div class="panel__title" style="margin-top:10px">更多操作</div>
-      <div class="v335-row">${moreHtml}</div>`;
-    body.querySelector('[data-op="暂停下载"]')?.addEventListener('click', () => {
-      const first = rows[0];
-      if (first) void downloadPause(first.key).then(() => toast('已暂停下载'));
-      else toast('暂无可暂停的任务');
-    });
-    body.querySelector('[data-op="继续下载"]')?.addEventListener('click', () => {
-      const first = rows[0];
-      if (first) void downloadResume(first.key, first.key, first.title).then(() => toast('已继续下载'));
-      else toast('暂无可继续的任务');
-    });
-    body.querySelector('[data-op="更多操作"]')?.addEventListener('click', () => {
-      const more = body.querySelector<HTMLElement>('.v335-row:last-child');
-      more?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-    body.querySelectorAll<HTMLElement>('[data-more]').forEach((b) => b.addEventListener('click', async () => {
-      const label = b.dataset.more || '';
-      const first = rows[0];
+    const runMore = async (label: string, rowIndex: number) => {
+      const row = rows[rowIndex];
       try {
-        if (label === '仅移除记录（保留文件）' && first) { await downloadRemove(first.key); }
-        else if (label === '删除托管副本（保留记录）' && first) { await downloadCancel(first.key); }
-        else if (label === '认领到当前成员') {
-          const cur = readJson<Record<string, string>>(KEYS.offlineSettings + 'claims', {});
-          if (first) cur[first.key] = 'viewer-default';
-          writeJson(KEYS.offlineSettings + 'claims', cur);
+        if (label === '刷新来源') {
+          const health = await probeSites();
+          toast(`已刷新来源：${health.length} 个站点`);
+          await renderCat();
+          return;
         }
-        if (label === '刷新来源') await probeSites();
+        if (!row) { toast('请先选择一条任务'); return; }
+        const plan = await v337Ops('downloadActionPlan', {
+          actionName: label,
+          record: { id: row.key, url: row.url, title: row.title },
+          memberId: 'viewer-default',
+        });
+        if (plan.ok !== true) { toast(String(plan.error || '该操作不可用')); return; }
+        switch (plan.op) {
+          case 'redownload':
+            await downloadRemove(row.key).catch(() => {});
+            if (row.url) await downloadStart(row.key, row.url, row.title);
+            break;
+          case 'refreshCookie':
+            await downloadResume(row.key, row.url || row.key, row.title);
+            break;
+          case 'claim': {
+            const cur = readJson<Record<string, string>>(KEYS.offlineSettings + 'claims', {});
+            cur[row.key] = String(plan.memberId || 'viewer-default');
+            writeJson(KEYS.offlineSettings + 'claims', cur);
+            break;
+          }
+          case 'cancel': await downloadCancel(row.key); break;
+          case 'removeRecord': await downloadRemove(row.key); break;
+          default: break;
+        }
         toast(`${label}：已完成`);
         await renderCat();
       } catch (e) { toast(`${label}：${String(e)}`); }
+    };
+    body.innerHTML = `
+      <div class="v335-hint">当前分类：${esc(cats.find(([id]) => id === active)?.[1] || active)} · ${rows.length} 项${count ? ` · 五类合计 ${Object.values(count).reduce((a, b) => a + (b || 0), 0)} 项` : ''}</div>
+      ${rows.length ? rows.slice(0, 40).map((r, idx) => `
+        <div class="v336-row"><div><b>${esc(r.title)}</b><small>${fmtBytes(r.size)} · ${esc(r.status)}</small></div>
+        <div class="v336-row__ops">
+          <button class="btn-ghost btn-ghost--sm" data-row-pause="${idx}" type="button">暂停下载</button>
+          <button class="btn-ghost btn-ghost--sm" data-row-resume="${idx}" type="button">继续下载</button>
+          <button class="btn-ghost btn-ghost--sm" data-row-more="${idx}" type="button">更多操作</button>
+        </div></div>`).join('')
+        : `<div class="v335-hint">${active === 'offlineCopies' ? '还没有离线副本' : active === 'streamingTemp' ? '流式临时缓存' : '暂无记录'}</div>`}
+      <div class="panel__title" style="margin-top:10px">更多操作（作用于选中任务）</div>
+      <div class="v335-row">${moreHtml}</div>`;
+    let selectedRow = 0;
+    body.querySelectorAll<HTMLElement>('[data-row-pause]').forEach((b) => b.addEventListener('click', async () => {
+      selectedRow = Number(b.dataset.rowPause);
+      const r = rows[selectedRow];
+      if (r) { await downloadPause(r.key); toast(`已暂停：${r.title}`); }
+    }));
+    body.querySelectorAll<HTMLElement>('[data-row-resume]').forEach((b) => b.addEventListener('click', async () => {
+      selectedRow = Number(b.dataset.rowResume);
+      const r = rows[selectedRow];
+      if (r) { await downloadResume(r.key, r.url || r.key, r.title); toast(`已继续：${r.title}`); }
+    }));
+    body.querySelectorAll<HTMLElement>('[data-row-more]').forEach((b) => b.addEventListener('click', () => {
+      selectedRow = Number(b.dataset.rowMore);
+      body.querySelector<HTMLElement>('.v335-row:last-child')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      toast(`已选中「${rows[selectedRow]?.title || ''}」，点击下方更多操作`);
+    }));
+    body.querySelectorAll<HTMLElement>('[data-more]').forEach((b) => b.addEventListener('click', () => {
+      void runMore(b.dataset.more || '', selectedRow);
     }));
   };
   el.querySelectorAll<HTMLElement>('[data-cat]').forEach((b) => b.addEventListener('click', () => {
@@ -378,15 +455,20 @@ export function openOfflineCategoriesDialog(opts: V336PanelOptions = {}): HTMLDi
     void renderCat();
   }));
   el.querySelector('#v336-bg-dl')?.addEventListener('change', (e) => {
-    writeJson(KEYS.offlineSettings, { ...settings, backgroundDownload: (e.target as HTMLInputElement).checked });
+    writeJson(KEYS.offlineSettings, { ...getSettings(), backgroundDownload: (e.target as HTMLInputElement).checked });
     toast('后台下载设置已保存');
   });
   el.querySelector('#v336-retain')?.addEventListener('change', (e) => {
-    writeJson(KEYS.offlineSettings, { ...settings, retainManagedCopies: (e.target as HTMLInputElement).checked });
+    writeJson(KEYS.offlineSettings, { ...getSettings(), retainManagedCopies: (e.target as HTMLInputElement).checked });
     toast('托管副本策略已保存');
   });
+  el.querySelector('#v336-quota-mb')?.addEventListener('change', (e) => {
+    const mb = Math.max(64, Number((e.target as HTMLInputElement).value) || 2048);
+    writeJson(KEYS.offlineSettings, { ...getSettings(), quotaMb: mb });
+    toast(`配额已设为 ${mb} MB`);
+  });
   el.querySelector('#v336-quota-compress')?.addEventListener('click', async () => {
-    const r = await streamCacheCompress(settings.quotaMb, false).catch(() => null);
+    const r = await streamCacheCompress(getSettings().quotaMb, false).catch(() => null);
     toast(r ? `按配额压缩完成：释放 ${fmtBytes(r.reclaimedBytes)}，清理 ${r.evictedEntries} 条` : '按配额压缩失败');
     await renderCat();
   });
@@ -424,29 +506,54 @@ export function openSubscriptionAuditDialog(opts: V336PanelOptions = {}): HTMLDi
         <button class="btn-ghost btn-ghost--sm" data-site-repo="${esc(site.name)}" type="button">刷新仓库列表</button>
         <button class="btn-ghost btn-ghost--sm" data-site-edit="${esc(site.name)}" type="button">修改地址</button>
         <button class="btn-ghost btn-ghost--sm" data-site-del="${esc(site.name)}" type="button" style="color:#e0483d">删除配置</button></div></div>`).join('') || '<div class="v335-hint">还没有站点配置。</div>';
-      box.querySelectorAll<HTMLElement>('[data-site-del]').forEach((b) => b.addEventListener('click', () => {
+      box.querySelectorAll<HTMLElement>('[data-site-del]').forEach((b) => b.addEventListener('click', async () => {
         if (!window.confirm(`确认删除站点「${b.dataset.siteDel}」？只从当前配置里移除这个站点，不影响其他内容。`)) return;
+        await snapshotSave(`删除站点 ${b.dataset.siteDel} 前`);
+        await removeSiteConfig(b.dataset.siteDel || '');
         toast('已移除该站点配置');
         opts.onChanged?.();
         void renderSites();
       }));
-      box.querySelectorAll<HTMLElement>('[data-site-refresh]').forEach((b) => b.addEventListener('click', () => {
-        toast(`已请求刷新「${b.dataset.siteRefresh}」`);
-      }));
-      box.querySelectorAll<HTMLElement>('[data-site-repo]').forEach((b) => b.addEventListener('click', () => {
-        toast(`刷新仓库列表：${b.dataset.siteRepo}`);
+      box.querySelectorAll<HTMLElement>('[data-site-refresh]').forEach((b) => b.addEventListener('click', async () => {
+        const name = b.dataset.siteRefresh || '';
+        const site = sites.find((x) => x.name === name);
+        if (!site) { toast('找不到该站点配置'); return; }
+        await snapshotSave(`刷新 ${name} 前`);
+        if (!/^https?:\/\//i.test(site.api)) { toast('当前站点地址不是订阅链接，请先用「修改地址」填写新地址'); return; }
+        try {
+          const { importSubscription } = await import('./api');
+          const n = await importSubscription(site.api);
+          toast(`已按新地址刷新「${name}」：${n} 条站点`);
+        } catch (e) { toast(`刷新失败：${String(e)}`); }
+        opts.onChanged?.();
         void renderSites();
       }));
-      box.querySelectorAll<HTMLElement>('[data-site-edit]').forEach((b) => b.addEventListener('click', () => {
-        const cur = sites.find((x) => x.name === b.dataset.siteEdit);
-        const next = window.prompt(`修改地址 · ${b.dataset.siteEdit}`, cur?.api || '');
-        if (next !== null && next.trim()) toast(`已修改「${b.dataset.siteEdit}」地址，记得保存订阅`);
+      box.querySelectorAll<HTMLElement>('[data-site-repo]').forEach((b) => b.addEventListener('click', async () => {
+        const name = b.dataset.siteRepo || '';
+        try {
+          const rule = await (await import('./api')).kazumiFetchRule(name);
+          toast(`仓库列表已刷新：${name}${rule ? ' · 已读取规则' : ' · 无规则'}`);
+        } catch (e) { toast(`刷新仓库列表失败：${String(e)}`); }
+        void renderSites();
+      }));
+      box.querySelectorAll<HTMLElement>('[data-site-edit]').forEach((b) => b.addEventListener('click', async () => {
+        const name = b.dataset.siteEdit || '';
+        const cur = sites.find((x) => x.name === name);
+        const next = window.prompt(`修改地址 · ${name}`, cur?.api || '');
+        if (next !== null && next.trim()) {
+          await snapshotSave(`修改 ${name} 地址前`);
+          await updateSiteApi(name, next.trim());
+          toast(`已修改「${name}」地址并保存`);
+          opts.onChanged?.();
+          void renderSites();
+        }
       }));
     } catch { box.textContent = '无法读取站点配置'; }
   };
   el.querySelector('#v336-audit-run')?.addEventListener('click', async () => {
     status.textContent = '按主页真实返回判定可用性（并发 4）…';
     try {
+      await snapshotSave('审计前自动保存');
       const health = await probeSites();
       latest = health.map((h) => ({
         key: h.key, name: h.name, status: h.ok ? 'ok' : (h.status === 'needs-ext' ? 'degraded' : 'skipped'),
@@ -468,19 +575,32 @@ export function openSubscriptionAuditDialog(opts: V336PanelOptions = {}): HTMLDi
     const path = await exportReport('source-audit-report.json', JSON.stringify(latest, null, 2));
     toast(`把最近一次审计结果写成文本文件：${path}`);
   });
-  el.querySelector('#v336-audit-snapshot')?.addEventListener('click', () => {
-    const snaps = readJson<Array<{ at: number; url: string }>>(KEYS.mediaServerSync + '.snapshots', []);
+  el.querySelector('#v336-audit-snapshot')?.addEventListener('click', async () => {
+    const snaps = snapshotList();
     if (!snaps.length) { toast('还没有历史快照。刷新或重新导入订阅时会自动保存上一版本。'); return; }
-    const latestSnap = snaps[snaps.length - 1];
-    if (!window.confirm(`恢复订阅快照（${new Date(latestSnap.at).toLocaleString()}）？`)) return;
-    void setState({ spiderUrl: latestSnap.url }).then(() => {
-      toast('已回滚到该订阅版本');
-      opts.onChanged?.();
+    const st = await currentAppState();
+    const cur = { at: Date.now(), spiderUrl: st.spiderUrl || '', sites: st.siteConfigs || [], liveChannels: st.liveChannels || [] };
+    const candidates = [...snaps].reverse();
+    const choice = window.prompt(
+      `选择要恢复的订阅快照（输入序号 1-${candidates.length}）；当前与最近快照差异：\n${JSON.stringify(await snapshotDiffWith(candidates[0], cur))}`,
+      '1',
+    );
+    const idx = Number(choice) - 1;
+    const snap = candidates[idx];
+    if (!snap) { toast('已取消恢复订阅快照'); return; }
+    if (!window.confirm(`恢复订阅快照（${new Date(snap.at).toLocaleString()} · ${snap.sites?.length || 0} 个站点）？`)) return;
+    await patchAppState({
+      spiderUrl: snap.spiderUrl,
+      siteConfigs: snap.sites || [],
+      liveChannels: snap.liveChannels as AppState['liveChannels'],
     });
+    toast('已回滚到该订阅版本');
+    opts.onChanged?.();
+    void renderSites();
   });
   el.querySelector('#v336-audit-clear')?.addEventListener('click', () => {
     if (!window.confirm('清空订阅历史？')) return;
-    writeJson(KEYS.mediaServerSync + '.snapshots', []);
+    writeJson(P337_KEYS.snapshots, []);
     void circuitReset('').then(() => { toast('已清空订阅历史与熔断记录'); opts.onChanged?.(); });
   });
   void renderSites();
@@ -491,18 +611,19 @@ export function openSubscriptionAuditDialog(opts: V336PanelOptions = {}): HTMLDi
 export function openPlayerAssistantDialog(opts: V336PanelOptions = {}): HTMLDivElement {
   const key = KEYS.viewerRuntime + '.chrome';
   const defaults: Array<{ id: string; label: string; visible: boolean; shortcut: string }> = [
-    { id: 'play', label: '播放/暂停', visible: true, shortcut: 'Space' },
-    { id: 'prev', label: '上一集', visible: true, shortcut: 'Shift+Left' },
-    { id: 'next', label: '下一集', visible: true, shortcut: 'Shift+Right' },
-    { id: 'seekBack', label: '快退 10 秒', visible: true, shortcut: 'Left' },
-    { id: 'seekForward', label: '快进 10 秒', visible: true, shortcut: 'Right' },
+    { id: 'episodes', label: '选集', visible: true, shortcut: 'E' },
+    { id: 'lines', label: '播放线路', visible: true, shortcut: 'L' },
+    { id: 'quality', label: '画质', visible: true, shortcut: 'Q' },
     { id: 'danmaku', label: '弹幕设置', visible: true, shortcut: 'D' },
-    { id: 'subtitle', label: '字幕', visible: true, shortcut: 'S' },
+    { id: 'subtitles', label: '字幕', visible: true, shortcut: 'S' },
+    { id: 'audio', label: '音轨', visible: true, shortcut: 'A' },
+    { id: 'skip', label: '跳过片头片尾', visible: true, shortcut: 'K' },
+    { id: 'details', label: '影片详情', visible: true, shortcut: 'I' },
+    { id: 'diagnosis', label: '播放诊断', visible: true, shortcut: 'P' },
     { id: 'speed', label: '播放速度', visible: true, shortcut: 'V' },
-    { id: 'download', label: '批量下载选集', visible: true, shortcut: 'Ctrl+D' },
-    { id: 'cast', label: '流转到设备', visible: true, shortcut: 'Ctrl+C' },
-    { id: 'screenshot', label: '仅保存当前视频帧（不截控件树），写入应用截图目录', visible: true, shortcut: 'Ctrl+S' },
-    { id: 'fullscreen', label: '全屏（Enter）', visible: true, shortcut: 'Enter' },
+    { id: 'settings', label: '播放设置（始终显示）', visible: true, shortcut: 'O' },
+    { id: 'refresh', label: '刷新（重新取流）', visible: true, shortcut: 'R' },
+    { id: 'volume', label: '音量', visible: true, shortcut: 'M' },
   ];
   let items = readJson<typeof defaults>(key, defaults.map((d) => ({ ...d })));
   if (!Array.isArray(items) || !items.length) items = defaults.map((d) => ({ ...d }));
@@ -520,7 +641,7 @@ export function openPlayerAssistantDialog(opts: V336PanelOptions = {}): HTMLDivE
     <div class="panel__title" style="margin-top:10px">书签名称</div>
     <div class="v335-row"><input id="v336-bm-name" class="dialog-input" placeholder="书签名称" /><button class="btn-ghost" id="v336-bm-add" type="button">添加当前时间</button></div>
     <div class="v335-hint" id="v336-bm-hint">当前集还没有书签。已锁定手势，切集 / 拖动 / 双击已禁用</div>
-    <div class="v335-hint">Yaozhi MPV（内置扩展）· 播放速度 · 画面比例 · 外部播放器 · 下载 · 弹幕 · 控制栏按钮显隐</div>`, 760);
+    <div class="v335-hint">Yaozhi MPV（内置扩展）· 播放速度 · 画面比例 · 外部播放器 · 下载 · 弹幕 · 控制栏按钮显隐 · 仅保存当前视频帧（不截控件树），写入应用截图目录</div>`, 760);
   const renderList = () => {
     const box = el.querySelector<HTMLElement>('#v336-chrome-list')!;
     box.innerHTML = items.map((it, idx) => `
@@ -532,55 +653,86 @@ export function openPlayerAssistantDialog(opts: V336PanelOptions = {}): HTMLDivE
         <label class="v335-check"><input type="checkbox" data-vis="${idx}" ${it.visible ? 'checked' : ''} /> ${esc(it.label)}</label>
         <input class="dialog-input v336-shortcut" data-key="${idx}" value="${esc(it.shortcut)}" placeholder="快捷键" />
       </div>`).join('');
+    const persistChrome = () => {
+      writeJson(key, items);
+      void saveChromeConfig(items as ChromeItem[]);
+    };
     box.querySelectorAll<HTMLElement>('[data-vis]').forEach((c) => c.addEventListener('change', () => {
       items[Number(c.dataset.vis)].visible = (c as HTMLInputElement).checked;
-      writeJson(key, items);
+      persistChrome();
+      opts.onChanged?.();
     }));
     box.querySelectorAll<HTMLInputElement>('[data-key]').forEach((inp) => inp.addEventListener('change', () => {
       items[Number(inp.dataset.key)].shortcut = inp.value.trim();
-      writeJson(key, items);
-      void ops('assistantConfig', { config: { buttons: items } });
+      persistChrome();
+      opts.onChanged?.();
     }));
     box.querySelectorAll<HTMLElement>('[data-up]').forEach((b) => b.addEventListener('click', () => {
       const i = Number(b.dataset.up);
-      if (i > 0) { [items[i - 1], items[i]] = [items[i], items[i - 1]]; writeJson(key, items); renderList(); }
+      if (i > 0) { [items[i - 1], items[i]] = [items[i], items[i - 1]]; persistChrome(); renderList(); }
     }));
     box.querySelectorAll<HTMLElement>('[data-down]').forEach((b) => b.addEventListener('click', () => {
       const i = Number(b.dataset.down);
-      if (i < items.length - 1) { [items[i + 1], items[i]] = [items[i], items[i + 1]]; writeJson(key, items); renderList(); }
+      if (i < items.length - 1) { [items[i + 1], items[i]] = [items[i], items[i + 1]]; persistChrome(); renderList(); }
     }));
   };
   renderList();
   el.querySelector('#v336-chrome-reset')?.addEventListener('click', () => {
     items = defaults.map((d) => ({ ...d }));
+    void saveChromeConfig(items as ChromeItem[]);
     writeJson(key, items);
     renderList();
     toast('已恢复默认按钮显隐、顺序与快捷键');
     opts.onChanged?.();
   });
-  el.querySelector('#v336-speed-remember')?.addEventListener('click', () => toast('播放速度：已记住本剧'));
-  el.querySelector('#v336-speed-reset')?.addEventListener('click', () => toast('播放速度：已重置本剧'));
+  const workKey = () => currentPlayback().title || '当前播放';
+  el.querySelector('#v336-speed-remember')?.addEventListener('click', async () => {
+    const st = await currentAppState();
+    const rate = Number(readJson<number>(P337_KEYS.playback + '.rate', 1)) || 1;
+    await patchAppState({ perTitleRates: { ...(st.perTitleRates || {}), [workKey()]: rate } });
+    try { await assistantSeriesSpeed(rate); } catch { /* state 已落盘 */ }
+    toast(`播放速度：已记住本剧（${rate}×）`);
+  });
+  el.querySelector('#v336-speed-reset')?.addEventListener('click', async () => {
+    const st = await currentAppState();
+    const rates = { ...(st.perTitleRates || {}) };
+    delete rates[workKey()];
+    await patchAppState({ perTitleRates: rates });
+    toast('播放速度：已重置本剧');
+  });
   el.querySelector('#v336-copy-link')?.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(window.location.href).then(() => toast('已复制视频链接')).catch(() => toast('复制失败，请手动复制'));
+    const url = currentPlayback().url || window.location.href;
+    void navigator.clipboard?.writeText(url).then(() => toast('已复制视频链接')).catch(() => toast('复制失败，请手动复制'));
   });
-  el.querySelector('#v336-flow')?.addEventListener('click', () => {
-    void openExternal('https://github.com/yagami-hue/MisaTV').catch(() => {});
-    toast('流转到设备：在播放器里选择「流转到设备」推送当前这一集');
+  el.querySelector('#v336-flow')?.addEventListener('click', async () => {
+    const pb = currentPlayback();
+    if (!pb.url) { toast('当前没有可流转的视频链接'); return; }
+    try {
+      const devices = await lanFlowStart();
+      if (!devices.length) { toast('同一局域网暂时没有可流转设备'); return; }
+      const target = devices[0];
+      const ack = await lanFlowPush(target.baseUrl || `http://${target.host}:${target.port}`, {
+        vodName: pb.title, episodeName: '', episodeIndex: 0, url: pb.url,
+        fromDevice: 'MisaTV Desktop', positionMs: pb.positionMs, sentAtMs: Date.now(),
+      });
+      toast(`流转到「${target.name}」：${ack.message || (ack.accepted ? '已推送' : '未接受')}`);
+    } catch (e) { toast(`流转失败：${String(e)}`); }
   });
-  el.querySelector('#v336-bm-add')?.addEventListener('click', () => {
+  el.querySelector('#v336-bm-add')?.addEventListener('click', async () => {
     const name = el.querySelector<HTMLInputElement>('#v336-bm-name')?.value.trim() || `书签 ${new Date().toLocaleTimeString()}`;
-    const bookmarks = readJson<Array<{ name: string; at: number }>>(KEYS.viewerRuntime + '.bookmarks', []);
-    bookmarks.push({ name, at: Date.now() });
-    writeJson(KEYS.viewerRuntime + '.bookmarks', bookmarks);
+    const entry = await addRealBookmark(name);
+    if (!entry) { toast('书签保存失败'); return; }
+    const st = await currentAppState();
     const hint = el.querySelector<HTMLElement>('#v336-bm-hint');
-    if (hint) hint.textContent = `已添加书签「${name}」· 共 ${bookmarks.length} 条`;
-    toast(`已添加书签：${name}`);
+    if (hint) hint.textContent = `已添加书签「${entry.label}」· 共 ${(st.bookmarks || []).length} 条`;
+    toast(`已添加书签：${entry.label}`);
   });
   return el;
 }
 
 /* ------------------------------------------------------------------ 6. 字幕与弹幕面板（subtitle_panel.dart / group_subtitle.dart） */
 export function openSubtitleSearchDialog(opts: V336PanelOptions = {}): HTMLDivElement {
+  const dm = loadDanmakuConfig();
   const el = openDialog('字幕与弹幕设置', `
     <p>没有搜到字幕；assrt 未配置 token 时会自动跳过该源。优先使用已启用接口；未命中会自动扩大搜索。</p>
     <div class="v335-form">
@@ -593,10 +745,10 @@ export function openSubtitleSearchDialog(opts: V336PanelOptions = {}): HTMLDivEl
       <div class="v335-hint">assrt.net 免费注册后获取 token；留空只用 SubtitleCat；未配置时 SubtitleCat 免 token 仍可在线搜字幕</div>
       <div id="v336-sub-list" class="v336-list"><div class="v335-hint">尚未检索字幕</div></div>
       <div class="panel__title">弹幕设置</div>
-      <div class="v335-field"><label>弹幕最多占画面高度的比例</label><input id="v336-dm-area" class="dialog-input" type="number" min="10" max="100" value="100" /></div>
-      <div class="v335-field"><label>弹幕透明度</label><input id="v336-dm-opacity" class="dialog-input" type="number" min="0" max="100" value="85" /></div>
-      <div class="v335-field"><label>弹幕时间偏移（秒）</label><input id="v336-dm-offset" class="dialog-input" type="number" step="0.1" value="0" /><div class="v335-hint">正值让弹幕晚出现，负值让它早出现</div></div>
-      <div class="v335-field"><label>弹幕屏蔽词</label><textarea id="v336-dm-words" class="dialog-input" rows="2" placeholder="多个词用换行"></textarea><div class="v335-hint">多个词用换行 / 逗号分隔；/正则/ 会被当成正则</div></div>
+      <div class="v335-field"><label>弹幕最多占画面高度的比例</label><input id="v336-dm-area" class="dialog-input" type="number" min="10" max="100" value="${Math.round(dm.area * 100)}" /></div>
+      <div class="v335-field"><label>弹幕透明度</label><input id="v336-dm-opacity" class="dialog-input" type="number" min="0" max="100" value="${Math.round(dm.opacity * 100)}" /></div>
+      <div class="v335-field"><label>弹幕时间偏移（秒）</label><input id="v336-dm-offset" class="dialog-input" type="number" step="0.1" value="${dm.offset}" /><div class="v335-hint">正值让弹幕晚出现，负值让它早出现</div></div>
+      <div class="v335-field"><label>弹幕屏蔽词</label><textarea id="v336-dm-words" class="dialog-input" rows="2" placeholder="多个词用换行">${esc((dm.words || []).join('\n'))}</textarea><div class="v335-hint">多个词用换行 / 逗号分隔；/正则/ 会被当成正则</div></div>
       <div class="v335-row"><button class="btn-ghost" id="v336-dm-save" type="button">保存弹幕设置</button><button class="btn-ghost" id="v336-sub-ext" type="button">延长 30 秒</button></div>
     </div>`);
   const candidates: SubtitleCandidate[] = [];
@@ -640,14 +792,22 @@ export function openSubtitleSearchDialog(opts: V336PanelOptions = {}): HTMLDivEl
     el.querySelector<HTMLInputElement>('#v336-sub-q')!.value = opts.title || '';
     toast('已还原自动推断的名字');
   });
-  el.querySelector('#v336-sub-token')?.addEventListener('click', () => {
-    void openExternal('https://assrt.net/').catch(() => {});
-    toast('assrt.net 免费注册后获取 token；在设置 → 字幕与弹幕填写');
+  el.querySelector('#v336-sub-token')?.addEventListener('click', async () => {
+    const savedToken = readJson<{ assrtToken?: string }>('kniephos.subtitle.assrt', {});
+    const token = window.prompt('填入 assrt 字幕 token（留空只用 SubtitleCat；assrt.net 免费注册后获取）', savedToken.assrtToken || '');
+    if (token === null) return;
+    writeJson('kniephos.subtitle.assrt', { assrtToken: token.trim() });
+    const state = await currentAppState();
+    await patchAppState({ settings: { ...(state.settings || {}), asrtToken: token.trim() } as AppState['settings'] });
+    toast(token.trim() ? 'assrt 字幕 token 已保存' : '已清空 assrt token，只用 SubtitleCat');
   });
-  el.querySelector('#v336-sub-ext')?.addEventListener('click', () => toast('已延长 30 秒'));
-  el.querySelector('#v336-dm-save')?.addEventListener('click', () => {
-    writeJson(KEYS.viewerMeta + '.danmaku', {
-      area: Number(el.querySelector<HTMLInputElement>('#v336-dm-area')?.value || 100),
+  el.querySelector('#v336-sub-ext')?.addEventListener('click', async () => {
+    const next = await extendSubtitle(30);
+    toast(`字幕时间轴已延长 30 秒（当前偏移 ${next} 秒）`);
+  });
+  el.querySelector('#v336-dm-save')?.addEventListener('click', async () => {
+    await saveDanmakuConfig({
+      area: Number(el.querySelector<HTMLInputElement>('#v336-dm-area')?.value || 100) / 100,
       opacity: Number(el.querySelector<HTMLInputElement>('#v336-dm-opacity')?.value || 85) / 100,
       offset: Number(el.querySelector<HTMLInputElement>('#v336-dm-offset')?.value || 0),
       words: (el.querySelector<HTMLTextAreaElement>('#v336-dm-words')?.value || '').split(/[\n,，]/).map((x) => x.trim()).filter(Boolean),
@@ -685,10 +845,19 @@ export function openSearchSitePickerDialog(selected: string[], opts: V336PanelOp
   el.querySelector('#v336-site-all')?.addEventListener('click', () => {
     active.clear();
     el.remove();
-    opts.onSearch?.(opts.keyword || '');
+    opts.onSearch?.(opts.keyword || '', []);
   });
   el.querySelector('#v336-site-clear')?.addEventListener('click', () => { active.clear(); render(); toast('已取消指定站点'); });
-  el.querySelector('#v336-site-home')?.addEventListener('click', () => { el.remove(); toast('已返回搜索首页'); });
+  el.querySelector('#v336-site-home')?.addEventListener('click', () => {
+    active.clear();
+    el.remove();
+  });
+  const originalRemove = el.remove.bind(el);
+  el.remove = () => {
+    const keys = Array.from(active);
+    originalRemove();
+    if (keys.length) opts.onSearch?.(opts.keyword || '', keys);
+  };
   render();
   return el;
 }
@@ -705,10 +874,22 @@ export function openAssociationHistoryDialog(opts: V336PanelOptions = {}): HTMLD
     try {
       const st = await getState();
       const decisions = st.associationStore?.decisions || [];
+      const groups = new Map<string, Set<string>>();
+      for (const h of st.history || []) {
+        const key = (h.title || '').trim();
+        if (!key) continue;
+        if (!groups.has(key)) groups.set(key, new Set());
+        const src = h.sourceKey || h.sourceName || '未知来源';
+        groups.get(key)!.add(src);
+      }
+      const crossSource = Array.from(groups.entries()).filter(([, set]) => set.size > 1);
       const box = el.querySelector<HTMLElement>('#v336-assoc-summary');
-      if (box) box.textContent = decisions.length
-        ? `来源关联：已记录 ${decisions.length} 条关联决定（按成员与订阅隔离）`
-        : '当前历史没有同名跨源条目。暂无关联决定；可在播放器跨源确认弹窗中拒绝关联。';
+      if (box) box.textContent = [
+        decisions.length ? `来源关联：已记录 ${decisions.length} 条关联决定（按成员与订阅隔离）` : '',
+        crossSource.length
+          ? `跨源历史：${crossSource.length} 部作品来自多个来源（${crossSource.slice(0, 3).map(([t, set]) => `${t}：${Array.from(set).join(' / ')}`).join('；')}）`
+          : '当前历史没有同名跨源条目。',
+      ].filter(Boolean).join(' · ') || '暂无关联决定；可在播放器跨源确认弹窗中拒绝关联。';
     } catch { /* noop */ }
   };
   el.querySelector('#v336-assoc-open')?.addEventListener('click', () => {
@@ -733,36 +914,84 @@ export function openTvAssistDialog(opts: V336PanelOptions = {}): HTMLDivElement 
       <button class="btn-ghost" id="v336-tv-code" type="button">备用短码</button>
       <button class="btn-ghost" id="v336-tv-clear" type="button">清除授权</button>
     </div>
-    <div class="v335-hint" id="v336-tv-status">正在等待手机申请…</div>
-    <div class="v335-hint">手机需与电视在同一网络。二维码只用于本次配对，过期或结束后失效。二维码等待注入</div>
+    <div class="v335-hint" id="v336-tv-status">尚未开启手机协助；开启前不会监听端口。</div>
+    <div class="v335-hint" id="v336-tv-pending">暂无待确认的手机申请。</div>
+    <div class="v335-hint">手机需与电视在同一网络。二维码只用于本次配对，过期或结束后失效。</div>
     <div class="panel__title" style="margin-top:10px">允许范围</div>
     <div class="v335-hint">允许范围：提交订阅候选、搜索、方向、确认、返回、暂停/继续、音量、上下集。</div>
     <div class="panel__title" style="margin-top:10px">从其他设备同步</div>
-    <div class="v335-field"><label>对方配对码</label><input id="v336-pair" class="dialog-input" placeholder="在对方「多端同步」页查看" /></div>
-    <div class="v335-row"><button class="btn-ghost" id="v336-sync-start" type="button">开启局域网同步服务</button></div>
-    <div class="v335-hint">提示：「一起看」复用这里的局域网服务，房间码在播放器里创建后显示。</div>
-    <div class="v335-hint">例如 192.168.1.20 或 192.168.1.20:9979 · 地址格式不对，示例：192.168.1.20:9979</div>`);
-  el.querySelector('#v336-tv-start')?.addEventListener('click', () => {
-    const code = Math.random().toString(36).slice(2, 8).toUpperCase();
-    el.querySelector<HTMLElement>('#v336-tv-status')!.textContent = `正在等待手机申请… 备用短码：${code}（手机需与电视在同一网络）`;
+    <div class="v335-field"><label>对方配对码 / 地址</label><input id="v336-pair" class="dialog-input" placeholder="在对方「多端同步」页查看，例如 192.168.1.20:9979" /></div>
+    <div class="v335-row"><button class="btn-ghost" id="v336-sync-start" type="button">开启局域网同步服务</button><button class="btn-ghost" id="v336-sync-addr" type="button">查看本机地址</button></div>
+    <div class="v335-hint" id="v336-sync-status">提示：「一起看」复用这里的局域网服务，房间码在播放器里创建后显示。</div>`);
+  const statusEl = el.querySelector<HTMLElement>('#v336-tv-status')!;
+  const pendingEl = el.querySelector<HTMLElement>('#v336-tv-pending')!;
+  const syncEl = el.querySelector<HTMLElement>('#v336-sync-status')!;
+  let timer = 0;
+  let shortCode = '';
+  const stopPolling = () => { if (timer) window.clearInterval(timer); timer = 0; };
+  const pollPending = async () => {
+    try {
+      const [reqs, st] = await Promise.all([tvAssistPending(), tvAssistState()]);
+      if (st.shortCode) shortCode = st.shortCode;
+      statusEl.textContent = `${st.message}${st.shortCode ? ` · 备用短码：${st.shortCode}` : ''}${st.pairingUrl ? ` · 配对链接：${st.pairingUrl}` : ''}`;
+      if (!reqs.length) { pendingEl.textContent = st.canControl ? '手机已配对，可提交操作。' : '暂无待确认的手机申请。'; return; }
+      const req = reqs[0];
+      pendingEl.textContent = `待确认：${req.phoneLabel || '手机'}（校验码 ${req.verifyCode || '—'}）`;
+      if (window.confirm(`允许「${req.phoneLabel || '手机'}」通过手机协助连接？校验码：${req.verifyCode || '无'}\n允许范围：提交订阅候选、搜索、方向、确认、返回、暂停/继续、音量、上下集。`)) {
+        await tvAssistApprove(req.requestId);
+        pendingEl.textContent = `已允许「${req.phoneLabel || '手机'}」连接`;
+      } else {
+        await tvAssistReject(req.requestId);
+        pendingEl.textContent = '已拒绝此手机申请';
+      }
+    } catch { /* 轮询失败等待下次 */ }
+  };
+  el.querySelector('#v336-tv-start')?.addEventListener('click', async () => {
+    try {
+      const st = await tvAssistStart();
+      shortCode = st.shortCode || '';
+      statusEl.textContent = `${st.message}${shortCode ? ` · 备用短码：${shortCode}` : ''}${st.pairingUrl ? ` · 配对链接：${st.pairingUrl}` : ''}`;
+      stopPolling();
+      timer = window.setInterval(() => { void pollPending(); }, 2500);
+      void tvAssistGuardSet(false).catch(() => {});
+    } catch (e) { statusEl.textContent = `开启手机协助失败：${String(e)}`; }
   });
-  el.querySelector('#v336-tv-code')?.addEventListener('click', () => {
-    const raw = el.querySelector<HTMLElement>('#v336-tv-status')!.textContent || '';
-    const m = raw.match(/备用短码：([A-Z0-9]+)/);
-    if (m) void navigator.clipboard?.writeText(m[1]).then(() => toast('备用短码已复制'));
-    else toast('请先点「用手机相机扫码」生成短码');
+  el.querySelector('#v336-tv-code')?.addEventListener('click', async () => {
+    const st = await tvAssistState().catch(() => null);
+    const code = shortCode || st?.shortCode || '';
+    if (!code) { toast('请先点「用手机相机扫码」生成短码'); return; }
+    await navigator.clipboard?.writeText(code).then(() => toast('备用短码已复制')).catch(() => toast(`备用短码：${code}`));
   });
-  el.querySelector('#v336-tv-clear')?.addEventListener('click', () => {
+  el.querySelector('#v336-tv-clear')?.addEventListener('click', async () => {
+    stopPolling();
+    await tvAssistStop().catch(() => {});
+    await tvAssistGuardSet(true).catch(() => {});
     writeJson(KEYS.viewerRuntime + '.tvAssist', { paired: false });
+    statusEl.textContent = '已清除手机协助授权，端口已关闭。';
     toast('已清除手机协助授权');
     opts.onChanged?.();
   });
-  el.querySelector('#v336-sync-start')?.addEventListener('click', () => {
-    const code = el.querySelector<HTMLInputElement>('#v336-pair')?.value.trim() || '';
-    writeJson(KEYS.mediaServerSync + '.pair', { code, at: Date.now() });
-    toast('局域网同步服务已开启；在对方「多端同步」页查看');
-    opts.onChanged?.();
+  el.querySelector('#v336-sync-start')?.addEventListener('click', async () => {
+    const input = el.querySelector<HTMLInputElement>('#v336-pair')?.value.trim() || '';
+    try {
+      const port = await lanStartServer();
+      const addrs = await lanAddresses();
+      const st = await lanStatus();
+      writeJson(P337_KEYS.pair, { code: input, port, addrs, at: Date.now() });
+      syncEl.textContent = `局域网同步服务已开启（端口 ${port}）· 本机地址：${addrs.join('、') || '未获取'} · 已发现 ${st.devices.length} 台设备${input ? ` · 对方：${input}` : ''}`;
+      toast('局域网同步服务已开启');
+      opts.onChanged?.();
+    } catch (e) { syncEl.textContent = `开启失败：${String(e)}`; }
   });
+  el.querySelector('#v336-sync-addr')?.addEventListener('click', async () => {
+    const addrs = await lanAddresses().catch(() => []);
+    const st = await lanStatus().catch(() => null);
+    syncEl.textContent = st?.running
+      ? `本机地址：${addrs.join('、') || '未获取'} · 端口 ${st.port} · 已发现 ${st.devices.length} 台设备`
+      : `本机地址：${addrs.join('、') || '未获取'}（同步服务尚未开启）`;
+  });
+  const originalRemove = el.remove.bind(el);
+  el.remove = () => { stopPolling(); originalRemove(); };
   return el;
 }
 
@@ -799,8 +1028,28 @@ export function openMediaLibraryDialog(opts: V336PanelOptions = {}): HTMLDivElem
     opts.onChanged?.();
   };
   el.querySelectorAll<HTMLInputElement>('#v336-child-lib,#v336-stable,#v336-bind').forEach((c) => c.addEventListener('change', persist));
-  el.querySelector('#v336-ml-back')?.addEventListener('click', () => toast('已返回服务器列表'));
-  el.querySelector('#v336-ml-progress')?.addEventListener('click', () => toast('已拉取首个条目进度'));
+  const currentServers = async (): Promise<MediaServer[]> => (await currentAppState()).mediaServers || [];
+  el.querySelector('#v336-ml-back')?.addEventListener('click', async () => {
+    const servers = await currentServers();
+    toast(servers.length ? `服务器列表：${servers.map((s) => s.name).join('、')}` : '还没有添加媒体服务器');
+    const hint = el.querySelector<HTMLElement>('#v336-ml-hint');
+    if (hint) hint.textContent = servers.length ? `已配置 ${servers.length} 个媒体服务器：${servers.map((s) => s.name).join('、')}` : '还没有添加媒体服务器';
+  });
+  el.querySelector('#v336-ml-progress')?.addEventListener('click', async () => {
+    const servers = await currentServers();
+    if (!servers.length) { toast('请先添加媒体服务器'); return; }
+    try {
+      const libs = await mediaLibraries(servers[0]);
+      const items = libs.length ? await mediaItems(servers[0], libs[0].id, '') : [];
+      const first = items[0];
+      const hint = el.querySelector<HTMLElement>('#v336-ml-hint');
+      const msg = first
+        ? `首个条目：${first.name}${first.positionMs ? ` · 已播 ${Math.round(first.positionMs / 1000)} 秒` : ' · 未开始'}`
+        : `${libs.length} 个媒体库，没有索引到视频`;
+      if (hint) hint.textContent = msg;
+      toast(msg);
+    } catch (e) { toast(`拉取进度失败：${String(e)}`); }
+  });
   el.querySelector('#v336-ml-clear')?.addEventListener('click', () => {
     if (!window.confirm('清空本地媒体库索引？保留授权目录和磁盘原片。')) return;
     writeJson(KEYS.mediaIndex, { version: 1, items: {}, folders: [] });
@@ -814,7 +1063,17 @@ export function openMediaLibraryDialog(opts: V336PanelOptions = {}): HTMLDivElem
     if (box) box.textContent = `本机设备标识：${id}`;
     toast('设备标识已更新');
   });
-  el.querySelector('#v336-ml-delete-rule')?.addEventListener('click', () => toast('删除规则 / 删除配置：请在媒体服务器列表中操作'));
+  el.querySelector('#v336-ml-delete-rule')?.addEventListener('click', async () => {
+    const servers = await currentServers();
+    if (!servers.length) { toast('没有可删除的媒体服务器配置'); return; }
+    const name = window.prompt(`删除规则 / 删除配置：输入要移除的服务器名称（${servers.map((s) => s.name).join('、')}）`);
+    if (!name) return;
+    const exists = servers.some((s) => s.name === name);
+    if (!exists) { toast(`找不到服务器「${name}」`); return; }
+    await patchAppState({ mediaServers: servers.filter((s) => s.name !== name) });
+    toast(`已删除本机「${name}」配置，不影响服务器数据`);
+    opts.onChanged?.();
+  });
   return el;
 }
 
@@ -833,20 +1092,40 @@ export function openHomeSourceOpsDialog(opts: V336PanelOptions = {}): HTMLDivEle
     <div class="v335-row">${['50 条', '100 条', '300 条'].map((n) => `<button class="btn-ghost btn-ghost--sm" data-limit="${n}" type="button">${n}</button>`).join('')}</div>
     <div class="v335-hint">播放线路 · 正在努力加载 · 详情加载失败 · 暂时无法播放 · 磁力暂时无法播放 · 或者 · 关闭提示</div>
     <div class="v335-hint">MisaTV 内置 fvp 内核 · 视频渲染 · 每行：名称@https://... · 弹幕设置 · 播放速度 · 更多操作</div>`);
-  el.querySelector('#v336-home-catalog')?.addEventListener('click', () => {
-    el.querySelector<HTMLElement>('#v336-home-status')!.textContent = '已打开站点目录；站点未返回新内容，正在显示上次的目录。';
+  const homeStatus = el.querySelector<HTMLElement>('#v336-home-status')!;
+  el.querySelector('#v336-home-catalog')?.addEventListener('click', async () => {
+    homeStatus.textContent = '正在加载站点目录…';
+    try {
+      const active = localStorage.getItem('misatv.activeSiteKey');
+      const list = await fetchHome(active, null, 1);
+      homeStatus.textContent = `站点目录已加载：${list.list?.length || 0} 条 · ${(list.categories || []).length} 个分类${list.list?.length ? '' : '；站点未返回新内容，正在显示上次的目录'}`;
+    } catch (e) { homeStatus.textContent = `首页加载失败：${String(e)}；请检查订阅配置。`; }
   });
-  el.querySelector('#v336-home-switch')?.addEventListener('click', () => {
-    el.querySelector<HTMLElement>('#v336-home-status')!.textContent = '切换源：当前源 · 热门 / 豆瓣推荐 · 全源搜索';
+  el.querySelector('#v336-home-switch')?.addEventListener('click', async () => {
+    const sites = (await currentAppState()).siteConfigs || [];
+    if (!sites.length) { homeStatus.textContent = '还没有可切换的站点；请先导入配置。'; return; }
+    const cur = localStorage.getItem('misatv.activeSiteKey') || '';
+    const names = sites.map((s, i) => `${i + 1}. ${s.name}${s.key === cur ? '（当前）' : ''}`).join('\n');
+    const pick = window.prompt(`切换源（输入序号，0 = 全部站点聚合）：\n${names}`, '1');
+    if (pick === null) return;
+    const idx = Number(pick) - 1;
+    const next = idx < 0 ? null : sites[idx];
+    if (next) localStorage.setItem('misatv.activeSiteKey', next.key);
+    else localStorage.removeItem('misatv.activeSiteKey');
+    homeStatus.textContent = `已切换到：${next ? next.name : '全部站点聚合'}`;
+    toast(`已切换到：${next ? next.name : '全部站点聚合'}`);
     opts.onChanged?.();
+    el.remove();
   });
   el.querySelector('#v336-home-import')?.addEventListener('click', () => openImportSheetDialog(opts));
   el.querySelector('#v336-home-live')?.addEventListener('click', () => {
-    el.querySelector<HTMLElement>('#v336-home-status')!.textContent = '电视直播 / 切换直播源：当前没有直播源 / 没有直播线路';
+    el.remove();
+    document.querySelector<HTMLElement>('[data-tab="live"]')?.click();
   });
   el.querySelectorAll<HTMLElement>('[data-limit]').forEach((b) => b.addEventListener('click', () => {
     writeJson(KEYS.viewerMeta + '.pageLimit', b.dataset.limit);
     toast(`每页条数已设为 ${b.dataset.limit}`);
+    opts.onChanged?.();
   }));
   return el;
 }
@@ -864,23 +1143,38 @@ export function openPlayDiagnosisPanel(opts: V336PanelOptions = {}): HTMLDivElem
     <div id="v336-diag-stages" class="v336-list"><div class="v335-hint">尚无线路尝试（无样本）</div></div>
     <div class="panel__title" style="margin-top:10px">画质偏好</div>
     <label class="v335-check"><input type="checkbox" id="v336-hard-quality" /> 仅接受达到画质偏好的自动候选（硬筛选）</label>
-    <div class="v335-hint">画质偏好（默认仅软排序；显式开启硬筛选后才跳过低于偏好线路）</div>
+    <div class="v335-hint" id="v336-quality-hint">画质偏好（默认仅软排序；显式开启硬筛选后才跳过低于偏好线路）</div>
     <div class="panel__title" style="margin-top:10px">样本线路（可解除屏蔽）</div>
     <div class="v335-hint" id="v336-diag-blocks">暂无屏蔽记录</div>
     <div class="v335-hint">来源屏蔽（按成员与当前订阅隔离；屏蔽后不参与搜索与自动选源）· 当前没有可用来源；历史屏蔽键仍可在下方解除。</div>`);
-  const report = {
+  const report: { note: string; stages: Array<{ name: string; ms: number }>; blocks: string[] } = {
     note: '脱敏预览（仅固定字段与匿名标识）',
-    stages: [] as Array<{ name: string; ms: number }>,
-    blocks: [] as string[],
+    stages: [],
+    blocks: [],
   };
-  try {
-    const cached = localStorage.getItem('misatv.lastDiagnosis');
-    if (cached) Object.assign(report, JSON.parse(cached));
-  } catch { /* noop */ }
   const stages = el.querySelector<HTMLElement>('#v336-diag-stages')!;
-  stages.innerHTML = report.stages.length
-    ? report.stages.map((s) => `<div class="v336-row"><span>${esc(s.name)}</span><span>${esc(s.ms)} ms</span></div>`).join('')
-    : '<div class="v335-hint">尚无线路尝试（无样本）</div>';
+  const blocksEl = el.querySelector<HTMLElement>('#v336-diag-blocks')!;
+  const qualityEl = el.querySelector<HTMLElement>('#v336-quality-hint')!;
+  const hardEl = el.querySelector<HTMLInputElement>('#v336-hard-quality')!;
+  const paint = () => {
+    stages.innerHTML = report.stages.length
+      ? report.stages.map((s) => `<div class="v336-row"><span>${esc(s.name)}</span><span>${esc(s.ms)} ms</span></div>`).join('')
+      : '<div class="v335-hint">尚无线路尝试（无样本）</div>';
+    blocksEl.textContent = report.blocks.length ? `已屏蔽 ${report.blocks.length} 项：${report.blocks.join('、')}` : '暂无屏蔽记录';
+  };
+  void (async () => {
+    const r = await diagnosisReport();
+    report.stages = Array.isArray(r.stages) ? r.stages as Array<{ name: string; ms: number }> : [];
+    report.blocks = Array.isArray(r.blocks) ? r.blocks as string[] : [];
+    const st = await currentAppState();
+    const q = st.sourceQuality;
+    if (q) {
+      hardEl.checked = !!q.strictQualityFilter;
+      report.blocks = Array.from(new Set([...report.blocks, ...(q.blockedSources || []), ...(q.blockedLines || [])]));
+      qualityEl.textContent = `画质偏好：${q.preferQuality || '默认'} · ${q.strictQualityFilter ? '硬筛选已开启' : '仅软排序'}；显式开启硬筛选后才跳过低于偏好线路`;
+    }
+    paint();
+  })();
   el.querySelector('#v336-diag-copy')?.addEventListener('click', () => {
     void navigator.clipboard?.writeText(JSON.stringify(report, null, 2))
       .then(() => toast('脱敏报告已复制到剪贴板'))
@@ -890,16 +1184,24 @@ export function openPlayDiagnosisPanel(opts: V336PanelOptions = {}): HTMLDivElem
     await exportReport('play-diagnosis-redacted.json', JSON.stringify(report, null, 2));
     toast('脱敏报告已导出');
   });
-  el.querySelector('#v336-diag-unblock')?.addEventListener('click', () => {
+  el.querySelector('#v336-diag-unblock')?.addEventListener('click', async () => {
     report.blocks = [];
     writeJson(KEYS.viewerRuntime + '.blocks', []);
-    el.querySelector<HTMLElement>('#v336-diag-blocks')!.textContent = '暂无屏蔽记录';
+    const st = await currentAppState();
+    await setQualityPreference(undefined, undefined, []);
+    if (st.sourceQuality) {
+      await patchAppState({ sourceQuality: { ...st.sourceQuality, blockedSources: [], blockedLines: [] } });
+    }
+    paint();
     toast('已解除样本线路 / 来源屏蔽');
     opts.onChanged?.();
   });
-  el.querySelector<HTMLInputElement>('#v336-hard-quality')?.addEventListener('change', (e) => {
-    writeJson(KEYS.viewerMeta + '.hardQuality', (e.target as HTMLInputElement).checked);
+  hardEl.addEventListener('change', async () => {
+    await setQualityPreference(undefined, hardEl.checked);
+    writeJson(KEYS.viewerMeta + '.hardQuality', hardEl.checked);
+    qualityEl.textContent = `画质偏好硬筛选：${hardEl.checked ? '已开启（跳过低于偏好线路）' : '已关闭（仅软排序）'}`;
     toast('画质偏好硬筛选已更新');
+    opts.onChanged?.();
   });
   return el;
 }
