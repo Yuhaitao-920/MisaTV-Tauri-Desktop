@@ -41,7 +41,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.30';
+export const APP_VERSION = 'v3.31';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 

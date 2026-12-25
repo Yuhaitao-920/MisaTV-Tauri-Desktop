@@ -7067,3 +7067,52 @@ pub fn upstream_immersive_ui_ops_handle(input_json: String) -> Result<serde_json
         .map_err(|e| format!("invalid upstream_immersive_ui_ops input: {e}"))?;
     Ok(services::upstream_immersive_ui_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v331_window_shell_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_window_shell_ops input: {e}"))?;
+    Ok(services::v331_window_shell_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_standalone_player_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_standalone_player_ops input: {e}"))?;
+    Ok(services::v331_standalone_player_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_play_routing_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_play_routing_ops input: {e}"))?;
+    Ok(services::v331_play_routing_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_playback_decision_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_playback_decision_ops input: {e}"))?;
+    Ok(services::v331_playback_decision_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_subtitle_service_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_subtitle_service_ops input: {e}"))?;
+    Ok(services::v331_subtitle_service_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_net_transport_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_net_transport_ops input: {e}"))?;
+    Ok(services::v331_net_transport_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v331_spider_bridge_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v331_spider_bridge_ops input: {e}"))?;
+    Ok(services::v331_spider_bridge_ops::handle(&q))
+}

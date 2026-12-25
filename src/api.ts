@@ -4546,3 +4546,31 @@ export async function UpstreamTvAssistViewerOpsHandle(args: Record<string, unkno
 export async function UpstreamImmersiveUiOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('upstream_immersive_ui_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function V331WindowShellOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_window_shell_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331StandalonePlayerOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_standalone_player_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331PlayRoutingOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_play_routing_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331PlaybackDecisionOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_playback_decision_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331SubtitleServiceOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_subtitle_service_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331NetTransportOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_net_transport_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V331SpiderBridgeOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v331_spider_bridge_ops_handle', { inputJson: JSON.stringify(args) });
+}
