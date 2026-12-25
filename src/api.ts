@@ -4651,3 +4651,6 @@ export async function V340UpstreamContractOpsHandle(args: Record<string, unknown
 export async function V341UpstreamRuntimeContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v341_upstream_runtime_contract_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V342UpstreamFullContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v342_upstream_full_contract_ops_handle', { inputJson: JSON.stringify(args) });
+}

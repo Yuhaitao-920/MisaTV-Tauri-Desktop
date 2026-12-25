@@ -5,7 +5,10 @@
  * 的英文原文直接透到界面，用户只能看到技术细节、也不知道下一步做什么。
  * 这里按异常文本归纳成少数几类，统一给出「结论 + 下一步」。
  * 只做文本判定，不改变调用链；判断不出来时退回 `unknown`。
+ * v3.42：命中的标题/提示会与上游中文 UI 文案目录核对，附上 `upstreamCopy` 供界面对照。
  */
+import { upstreamZhCopy } from './v342-upstream-full';
+
 export type AppErrorKind =
   | 'network'
   | 'timeout'
@@ -26,10 +29,17 @@ export interface AppErrorInfo {
   retryable: boolean;
   /** 给界面用的一行文案。 */
   message: string;
+  /** 与上游 lib/**.dart 中文文案逐字一致的对照条目（若存在）。 */
+  upstreamCopy?: string;
 }
 
 function info(kind: AppErrorKind, title: string, hint: string, retryable = true): AppErrorInfo {
-  return { kind, title, hint, retryable, message: hint ? `${title}（${hint}）` : title };
+  const match = upstreamZhCopy(title) || upstreamZhCopy(hint);
+  return {
+    kind, title, hint, retryable,
+    message: hint ? `${title}（${hint}）` : title,
+    ...(match ? { upstreamCopy: match.text } : {}),
+  };
 }
 
 function fromStatus(code: number): AppErrorInfo {
