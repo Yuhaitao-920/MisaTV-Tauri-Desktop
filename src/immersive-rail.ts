@@ -56,6 +56,20 @@ export function updateImmersiveRailActive(root: HTMLElement, active: TabKey): vo
   });
 }
 
+/**
+ * 上游 `ImmersiveShell` 的 `_returnToRail`：海报网格首列按左键时把焦点交回侧栏当前 Tab。
+ * 对齐 #115 `moveTvPosterColumn(..., onLeftEdge: _returnToRail)`。
+ */
+export function focusFirstRailItem(root?: ParentNode): boolean {
+  const scope = root ?? document;
+  const active = scope.querySelector<HTMLButtonElement>('#im-rail .im-rail__item.is-active')
+    ?? scope.querySelector<HTMLButtonElement>('#im-rail .im-rail__item');
+  if (!active) return false;
+  active.focus();
+  active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  return true;
+}
+
 /** 绑定 rail 展开/收起与 Tab 切换；返回解绑函数（容器重建时调用）。 */
 export function bindImmersiveRail(
   root: HTMLElement,

@@ -156,6 +156,7 @@ import { openV350ModelFieldsPanel } from './v350-upstream-model-fields';
 import { openV351JsonParityPanel } from './v351-upstream-json-parity';
 import { openV352AlgorithmsPanel } from './v352-upstream-algorithms';
 import { openV353UpstreamSyncPanel } from './v353-upstream-sync';
+import { openV354UpstreamFinalPanel } from './v354-upstream-final';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4547,6 +4548,9 @@ function openFeatureFromSettings(feature: string) {
       break;
     case 'v353-upstream-sync':
       openV353UpstreamSyncPanel();
+      return;
+    case 'v354-upstream-final':
+      openV354UpstreamFinalPanel();
       return;
     case 'v351-upstream-json-parity':
       openV351JsonParityPanel();

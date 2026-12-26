@@ -12,6 +12,8 @@ import { icons } from '../components/icons';
 import { relayImageUrl, immersiveMetricsHandle, type Vod, type VodCategory, type VodList } from '../api';
 import { directionOf, focusMemorySync, gridMove, moveTvRow } from '../immersive-focus';
 import { v348TintFromImage, v348UpstreamResumeText } from '../v348-immersive-logic';
+import { focusFirstRailItem } from '../immersive-rail';
+import { invalidateTraversalData, moveTvPosterColumn, tvFocusBounds } from '../v354-tv-focus';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -358,8 +360,9 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     });
   });
 
-  // 对齐上游 GridNavigator + FocusMemory + moveTvRow：方向键按网格列数移动，
-  // 行内到头不换行；上下越界时按几何相邻行跨货架移动，并记忆最后聚焦项。
+  // 对齐上游 GridNavigator + FocusMemory + moveTvRow + #115 moveTvPosterColumn：
+  // 左右键只在同一个海报网格的当前行内横移，行尾也消费按键；首列按左返回侧栏；
+  // 上下越界时只用已布局节点按几何相邻行跨货架移动，并失效旧遍历数据。
   root.addEventListener('keydown', (e: KeyboardEvent) => {
     const dir = directionOf(e.key);
     if (!dir) return;
@@ -368,6 +371,12 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     if (!card) return;
     const track = card.closest<HTMLElement>('.im-shelf__track');
     if (!track) return;
+    if (dir === 'left' || dir === 'right') {
+      if (moveTvPosterColumn(root, e.key, { onLeftEdge: () => focusFirstRailItem(root) })) {
+        e.preventDefault();
+        return;
+      }
+    }
     const cards = Array.from(track.querySelectorAll<HTMLElement>('.im-card'));
     const idx = cards.indexOf(card);
     if (idx < 0) return;
@@ -377,15 +386,22 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
     const next = gridMove(idx, dir, cards.length, cols);
     let target: HTMLElement | null = next === null ? null : cards[next];
     if (!target && (dir === 'up' || dir === 'down')) {
-      const all = Array.from(root.querySelectorAll<HTMLElement>('.im-card'));
+      // 上游 tvFocusBounds：过滤切页和滚动时未完成布局的卡片。
+      const all = Array.from(root.querySelectorAll<HTMLElement>('.im-card'))
+        .filter((el) => tvFocusBounds(el) !== null);
       const rects = all.map((el) => {
         const r = el.getBoundingClientRect();
         return { id: el.dataset.id || '', x: r.x, y: r.y, h: r.height };
       });
       const across = moveTvRow(rects, card.dataset.id || '', dir === 'down');
       if (across) target = all.find((el) => el.dataset.id === across) ?? null;
+      if (target) invalidateTraversalData(target);
     }
-    if (!target) return;
+    if (!target) {
+      // 行尾/上下边界同样消费按键，避免默认遍历跳到其他行或翻页按钮。
+      e.preventDefault();
+      return;
+    }
     e.preventDefault();
     target.focus();
     target.scrollIntoView({ block: 'nearest', inline: 'nearest' });

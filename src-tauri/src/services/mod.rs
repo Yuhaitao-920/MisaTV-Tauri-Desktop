@@ -369,4 +369,5 @@ pub mod v350_upstream_model_fields_ops;
 pub mod v351_upstream_json_parity_ops;
 pub mod v352_upstream_algorithm_ops;
 pub mod v353_upstream_sync_ops;
+pub mod v354_upstream_final_ops;
 pub mod artwork_json_parity;
