@@ -1203,6 +1203,12 @@ html[data-immersive-wrap="8"][data-view="immersive"] .poster-grid { grid-templat
   --im-focus-ring-width: 3px;
   --im-focus-scale-card: 1.08;
   --im-focus-duration: 145ms;
+  --im-radius-pill: 999px;
+  --im-scale-button: 1.035;
+  --im-scale-chip: 1.025;
+  --im-focus-glow-alpha: 0.42;
+  --im-focus-shadow-blur: 30px;
+  --im-focus-shadow-offset-y: 12px;
 }
 
 /* 沉浸式所有页面统一走 ImmersiveTokens 色板与圆角，强调色仍随用户主题 */
@@ -1223,6 +1229,10 @@ html[data-immersive-wrap="8"][data-view="immersive"] .poster-grid { grid-templat
   --r-input: var(--im-r-button);
   --r-dialog: var(--im-r-sheet);
   --r-sheet: var(--im-r-sheet);
+  --r-pill: var(--im-radius-pill);
+  --im-scale-card-button: var(--im-scale-button);
+  --im-scale-card-chip: var(--im-scale-chip);
+  --im-focus-glow: rgba(143, 191, 143, var(--im-focus-glow-alpha));
 }
 [data-view="immersive"] .app { background: var(--im-canvas); }
 [data-view="immersive"] .titlebar { display: none; }

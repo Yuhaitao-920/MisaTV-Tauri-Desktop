@@ -133,6 +133,12 @@ pub fn start(data_dir: std::path::PathBuf) {
                 if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
                     out.add_header(header);
                 }
+                if let Ok(header) = Header::from_bytes(
+                    &b"Access-Control-Allow-Methods"[..],
+                    super::upstream_contract_keys::RELAY_ALLOW_METHODS.as_bytes(),
+                ) {
+                    out.add_header(header);
+                }
                 let _ = request.respond(out);
                 continue;
             }
@@ -158,6 +164,12 @@ pub fn start(data_dir: std::path::PathBuf) {
                         .filter(|o| !o.trim().is_empty() && !o.eq_ignore_ascii_case("null"))
                         .unwrap_or("*");
                     if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
+                        out.add_header(header);
+                    }
+                    if let Ok(header) = Header::from_bytes(
+                        &b"Access-Control-Allow-Methods"[..],
+                        super::upstream_contract_keys::RELAY_ALLOW_METHODS.as_bytes(),
+                    ) {
                         out.add_header(header);
                     }
                     for q in &watch_keys { super::play_response_watch::record_status(q, 200); }
@@ -372,6 +384,12 @@ pub fn start(data_dir: std::path::PathBuf) {
                 .filter(|o| !o.trim().is_empty() && !o.eq_ignore_ascii_case("null"))
                 .unwrap_or("*");
             if let Ok(header) = Header::from_bytes(&b"Access-Control-Allow-Origin"[..], allow_origin.as_bytes()) {
+                out.add_header(header);
+            }
+            if let Ok(header) = Header::from_bytes(
+                &b"Access-Control-Allow-Methods"[..],
+                super::upstream_contract_keys::RELAY_ALLOW_METHODS.as_bytes(),
+            ) {
                 out.add_header(header);
             }
             for q in &watch_keys { super::play_response_watch::record_status(q, status); }

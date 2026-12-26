@@ -184,7 +184,7 @@ pub enum RelayOriginVerdict {
 
 pub fn is_media_path(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or(path);
-    p == "/" || p == "/play" || p == "/img" || p.starts_with("/bt/")
+    super::upstream_contract_keys::RELAY_CORS_MEDIA_PATHS.contains(&p) || p.starts_with("/bt/")
 }
 
 /// 取 `Origin` 头的 scheme://host[:port] 小写形式；`null` 表示不存在或不可解析。
@@ -293,7 +293,7 @@ mod tests_relay_access {
     fn evaluates_origin() {
         assert_eq!(evaluate_origin("/", None, None, None), RelayOriginVerdict::Allow);
         assert_eq!(evaluate_origin("/", Some("http://127.0.0.1:9978"), Some("127.0.0.1:9978"), None), RelayOriginVerdict::Allow);
-        assert_eq!(evaluate_origin("/", Some("https://evil.example"), Some("127.0.0.1:9978"), Some("cross-site")), RelayOriginVerdict::CrossSiteMedia);
+        assert_eq!(evaluate_origin("/play", Some("https://evil.example"), Some("127.0.0.1:9978"), Some("cross-site")), RelayOriginVerdict::CrossSiteMedia);
         assert_eq!(evaluate_origin("/proxy", Some("https://evil.example"), Some("127.0.0.1:9978"), Some("cross-site")), RelayOriginVerdict::CrossSiteDenied);
         assert_eq!(evaluate_origin("/proxy", Some("null"), Some("127.0.0.1:9978"), None), RelayOriginVerdict::CrossSiteDenied);
     }

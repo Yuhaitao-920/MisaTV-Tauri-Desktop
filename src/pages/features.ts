@@ -44,6 +44,7 @@ import { openV355PlatformParityPanel, v355PlatformSummary } from '../v355-platfo
 import { openV356SupplyChainPanel, v356SupplySummary } from '../v356-build-supply-chain';
 import { openV357UpstreamTestsPanel, v357TestSummary } from '../v357-upstream-tests';
 import { openV358AssetsTestsPanel, v358AssetsSummary } from '../v358-assets-tests';
+import { openV359LiteralsPanel, v359LiteralsSummary } from '../v359-upstream-literals';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -266,6 +267,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">构建与运行时供应链全量补齐（v3.56）<small>${v356SupplySummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v356-supply-chain">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游测试断言全量契约（v3.57）<small>${v357TestSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v357-upstream-tests">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游资产与测试行为契约（v3.58）<small>${v358AssetsSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v358-assets-tests">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游 lib 字面量契约（v3.59）<small>${v359LiteralsSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v359-upstream-literals">进入 ›</button></div>
         </div>
       </section>
 
@@ -1209,6 +1211,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v356-supply-chain') openV356SupplyChainPanel();
           else if (feat === 'v357-upstream-tests') openV357UpstreamTestsPanel();
           else if (feat === 'v358-assets-tests') openV358AssetsTestsPanel();
+          else if (feat === 'v359-upstream-literals') openV359LiteralsPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1291,6 +1294,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v356-supply-chain') openV356SupplyChainPanel();
       else if (feature === 'v357-upstream-tests') openV357UpstreamTestsPanel();
       else if (feature === 'v358-assets-tests') openV358AssetsTestsPanel();
+      else if (feature === 'v359-upstream-literals') openV359LiteralsPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

@@ -109,7 +109,7 @@ pub async fn ensure(data_dir: &str) -> Result<(u16, String), String> {
         return Ok((rt.port, rt.secret.clone()));
     }
     let exe = locate_exe(data_dir).ok_or_else(|| {
-        "BT 引擎不可用（未找到 aria2c.exe，可将 aria2c.exe 放入应用目录 aria2/ 下）".to_string()
+        "BT 引擎缺失：未找到 aria2c.exe（可将 aria2c.exe 放入应用目录 aria2/ 下；磁力播放不可用，将回落到「复制链接」提示）".to_string()
     })?;
     let dir = format!("{data_dir}/downloads");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建下载目录失败: {e}"))?;
@@ -127,7 +127,7 @@ pub async fn ensure(data_dir: &str) -> Result<(u16, String), String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("启动 aria2c 失败: {e}"))?;
+        .map_err(|e| format!("BT 引擎启动异常 {e}"))?;
     // 主程序崩溃/强杀时由 Win32 Job Object 一并回收 aria2c。
     let _ = super::process_job::adopt(child.id());
     rt.child = Some(child);
@@ -148,7 +148,7 @@ pub async fn ensure(data_dir: &str) -> Result<(u16, String), String> {
         }
     }
     stop().await;
-    Err("BT 引擎启动超时（RPC 未就绪）".into())
+    Err("BT 引擎启动异常：RPC 就绪超时".into())
 }
 
 async fn call_raw(

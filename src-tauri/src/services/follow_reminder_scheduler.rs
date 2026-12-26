@@ -9,6 +9,8 @@
 use serde_json::{json, Value};
 
 pub const INTERVAL_MS: i64 = 5 * 60 * 1000;
+/// 上游 `follow_reminder_store.dart::keyBase`。
+pub const FOLLOW_REMINDERS_KEY: &str = super::upstream_contract_keys::FOLLOW_REMINDERS_KEY;
 
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
@@ -57,6 +59,7 @@ pub fn scheduler_decision(q: &Value) -> Value {
         "cancelScope": cancel_old_scope,
         "reason": if resumed { "lifecycleResumed" } else { "interval" },
         "intervalMs": INTERVAL_MS,
+        "storeKey": FOLLOW_REMINDERS_KEY,
     })
 }
 

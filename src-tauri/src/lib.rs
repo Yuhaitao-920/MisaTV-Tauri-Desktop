@@ -711,6 +711,7 @@ pub fn run() {
             commands::v356_build_supply_chain_ops_handle,
             commands::v357_upstream_test_expectations_ops_handle,
             commands::v358_assets_tests_parity_ops_handle,
+            commands::v359_upstream_literals_ops_handle,
             commands::artwork_json_parity_handle,
         ])
         .run(tauri::generate_context!())

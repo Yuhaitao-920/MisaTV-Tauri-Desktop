@@ -13,6 +13,23 @@ use serde_json::{json, Value};
 
 pub const COMMIT_MARKER_PATH: &str = "viewer-data/committed.json";
 pub const COMMIT_INTENT_PATH: &str = "viewer-data/commit.intent.json";
+/// 上游 `viewer/migration_drill.dart::kViewerDataSchema`。
+pub const VIEWER_DATA_SCHEMA: &str = super::upstream_contract_keys::VIEWER_DATA_SCHEMA;
+/// 上游 `viewer/migration_drill.dart::pointerPath`。
+pub const POINTER_PATH: &str = super::upstream_contract_keys::POINTER_PATH;
+/// 上游 `viewer/migration_drill.dart::legacyPath`。
+pub const LEGACY_PATH: &str = super::upstream_contract_keys::LEGACY_PATH;
+
+/// 迁移演练全部约定路径（schema / 活动指针 / 旧版路径 / 提交标记 / 提交意图）。
+pub fn contract_paths() -> serde_json::Value {
+    serde_json::json!({
+        "schema": VIEWER_DATA_SCHEMA,
+        "pointer": POINTER_PATH,
+        "legacy": LEGACY_PATH,
+        "commitMarker": COMMIT_MARKER_PATH,
+        "commitIntent": COMMIT_INTENT_PATH,
+    })
+}
 pub const HISTORY_CATEGORY: &str = "history";
 pub const FAVORITE_CATEGORY: &str = "favorite";
 pub const SEARCH_CATEGORY: &str = "search";
@@ -224,6 +241,7 @@ pub fn run_drill(store: &mut MemoryStore, snapshot: &Value, generation: i64) -> 
     json!({
         "ok": true,
         "failurePoint": "",
+        "schema": VIEWER_DATA_SCHEMA,
         "path": gen_path,
         "recoveryPath": rec_path,
         "elapsedMs": 0,
@@ -256,6 +274,7 @@ pub fn handle(q: &Value) -> Value {
             )
         }),
         "categoryOfKey" => json!({ "category": category_of_key(q.get("legacyKey").and_then(Value::as_str).unwrap_or("")) }),
+        "contractPaths" => contract_paths(),
         "generationPath" => json!({ "path": generation_path(q.get("generation").and_then(Value::as_i64).unwrap_or(1)) }),
         "recoveryPath" => json!({ "path": recovery_path(q.get("generation").and_then(Value::as_i64).unwrap_or(1)) }),
         "fromLocalStoreSnapshot" => from_local_store_snapshot(

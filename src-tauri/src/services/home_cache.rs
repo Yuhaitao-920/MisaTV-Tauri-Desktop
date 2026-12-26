@@ -15,13 +15,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::models::VodList;
 
+/// 上游 `home_cache.dart`：缓存 TTL 14 天、最大保留 30 天、时钟偏移容忍 1 天、版本 1。
+pub const K_HOME_CACHE_TTL_SECS: u64 = 14 * 86400;
+pub const K_HOME_CACHE_MAX_AGE_SECS: u64 = 30 * 86400;
+pub const K_HOME_CACHE_CLOCK_SKEW_SECS: u64 = 86400;
+pub const K_HOME_CACHE_VERSION: u32 = 1;
+
+fn default_version() -> u32 {
+    K_HOME_CACHE_VERSION
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct HomeCacheFile {
     /// 保存时刻的 Unix 秒，仅用于日志与排障，不作为失效条件。
     saved_at: u64,
     /// 保存时的启用站点 key（已排序），用于判断订阅是否变化。
     site_keys: Vec<String>,
+    #[serde(default = "default_version")]
+    version: u32,
     list: VodList,
+}
+
+/// 缓存是否仍在可接受时间窗口内（容忍 1 天时钟回拨，超过 30 天视为彻底过期）。
+fn within_max_age(saved_at: u64, now: u64) -> bool {
+    saved_at <= now.saturating_add(K_HOME_CACHE_CLOCK_SKEW_SECS)
+        && now.saturating_sub(saved_at) <= K_HOME_CACHE_MAX_AGE_SECS
 }
 
 fn cache_file(dir: &Path) -> std::path::PathBuf {
@@ -39,8 +57,16 @@ fn now_secs() -> u64 {
 pub fn load(dir: &Path, site_keys: &[String]) -> Option<VodList> {
     let text = fs::read_to_string(cache_file(dir)).ok()?;
     let cache: HomeCacheFile = serde_json::from_str(&text).ok()?;
+    if cache.version != K_HOME_CACHE_VERSION {
+        log::info!("首页缓存版本不一致，忽略缓存");
+        return None;
+    }
     if cache.site_keys != site_keys {
         log::info!("首页缓存站点集合已变化，忽略缓存");
+        return None;
+    }
+    if !within_max_age(cache.saved_at, now_secs()) {
+        log::info!("首页缓存超过上游最大保留时长，忽略缓存");
         return None;
     }
     if cache.list.list.is_empty() {
@@ -60,10 +86,14 @@ pub fn load(dir: &Path, site_keys: &[String]) -> Option<VodList> {
 pub fn age_secs(dir: &Path, site_keys: &[String]) -> Option<u64> {
     let text = fs::read_to_string(cache_file(dir)).ok()?;
     let cache: HomeCacheFile = serde_json::from_str(&text).ok()?;
-    if cache.site_keys != site_keys {
+    if cache.version != K_HOME_CACHE_VERSION || cache.site_keys != site_keys {
         return None;
     }
-    Some(now_secs().saturating_sub(cache.saved_at))
+    let now = now_secs();
+    if !within_max_age(cache.saved_at, now) {
+        return None;
+    }
+    Some(now.saturating_sub(cache.saved_at))
 }
 
 /// 保存首页加载结果。
@@ -81,6 +111,7 @@ pub fn save(dir: &Path, site_keys: &[String], list: &VodList) {
     let cache = HomeCacheFile {
         saved_at: now_secs(),
         site_keys: site_keys.to_vec(),
+        version: K_HOME_CACHE_VERSION,
         list: list.clone(),
     };
     match serde_json::to_vec(&cache) {
@@ -98,6 +129,17 @@ pub fn save(dir: &Path, site_keys: &[String], list: &VodList) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upstream_home_cache_constants_and_window() {
+        assert_eq!(K_HOME_CACHE_TTL_SECS, 14 * 86400);
+        assert_eq!(K_HOME_CACHE_MAX_AGE_SECS, 30 * 86400);
+        assert_eq!(K_HOME_CACHE_CLOCK_SKEW_SECS, 86400);
+        assert_eq!(K_HOME_CACHE_VERSION, 1);
+        assert!(within_max_age(1_000_000, 1_000_000 + 14 * 86400));
+        assert!(!within_max_age(1_000_000, 1_000_000 + 30 * 86400 + 1));
+        assert!(within_max_age(1_000_000 + 3600, 1_000_000));
+    }
 
     #[test]
     fn cache_file_uses_app_data_dir() {

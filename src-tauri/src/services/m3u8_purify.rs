@@ -35,6 +35,12 @@ const TAG_CUE_OUT: &str = "#EXT-X-CUE-OUT";
 const TAG_CUE_IN: &str = "#EXT-X-CUE-IN";
 const TAG_DATE_RANGE: &str = "#EXT-X-DATERANGE";
 
+/// 上游 `m3u8_purify.dart`：`#EXTINF:([\d\.]+)\b` 精确时长提取。
+fn extinf_duration(line: &str) -> Option<f64> {
+    let re = regex::Regex::new(r"#EXTINF:([\d\.]+)\b").ok()?;
+    re.captures(line)?.get(1)?.as_str().parse::<f64>().ok()
+}
+
 /// 广告 CDN 域名特征（M3u8.java:41-44 原表，10 项）。
 const AD_DOMAIN_KEYWORDS: &[&str] = &[
     "adservice",
@@ -162,7 +168,7 @@ fn is_playable_media_playlist(content: &str) -> bool {
             continue;
         }
         if line.starts_with(TAG_MEDIA_DURATION) {
-            if pending_extinf {
+            if pending_extinf || extinf_duration(line).is_none() {
                 return false;
             }
             pending_extinf = true;
