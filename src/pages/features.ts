@@ -32,6 +32,8 @@ import { openV344StructPanel, upstreamStructSummary } from '../v344-upstream-str
 import { openV345CallsPanel, upstreamCallSummary } from '../v345-upstream-calls';
 import { openV346SettingsErrorPanel, upstreamSettingsSummary } from '../v346-settings-error';
 import { openV347PageInteractionPanel, upstreamV347Summary, upstreamV347Copy } from '../v347-page-interaction';
+import { openV348ImmersiveInteractionPanel, upstreamV348Summary } from '../v348-immersive-interaction';
+import { v348UpstreamCopy } from '../v348-immersive-logic';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -243,6 +245,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游调用级与枚举值契约对照（v3.45）<small>${upstreamCallSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v345-upstream-calls">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游设置页与统一错误分类对照（v3.46）<small>${upstreamSettingsSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v346-settings-error">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游页面 1:1 交互入口对照（v3.47）<small>${upstreamV347Summary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v347-page-interaction">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游控件与沉浸交互对照（v3.48）<small>${upstreamV348Summary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v348-immersive-interaction">进入 ›</button></div>
         </div>
       </section>
 
@@ -480,6 +483,7 @@ async function netdiskAccountsDialog(handlers: FeatureHandlers) {
           <span class="nd-account__name">${esc(nameOf(id))}</span>
           <span class="nd-account__dot" title="${signed ? '已登录' : '未登录'}"></span>
           <span class="nd-account__actions">${primary}${tv}${cookie}</span>
+          ${id === 'guangya' && !signed ? `<span class="nd-account__hint">${esc(v348UpstreamCopy('请使用「光鸭云盘 App」扫码确认登录（同一台手机可先截屏，再在光鸭 App 扫一扫 → 相册选择截屏）'))}</span>` : ''}
         </div>`;
     }).join('');
 
@@ -1174,6 +1178,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v345-upstream-calls') openV345CallsPanel();
           else if (feat === 'v346-settings-error') openV346SettingsErrorPanel();
           else if (feat === 'v347-page-interaction') openV347PageInteractionPanel();
+          else if (feat === 'v348-immersive-interaction') openV348ImmersiveInteractionPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1245,6 +1250,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v345-upstream-calls') openV345CallsPanel();
       else if (feature === 'v346-settings-error') openV346SettingsErrorPanel();
       else if (feature === 'v347-page-interaction') openV347PageInteractionPanel();
+      else if (feature === 'v348-immersive-interaction') openV348ImmersiveInteractionPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

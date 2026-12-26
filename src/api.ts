@@ -4669,3 +4669,7 @@ export async function V346SettingsErrorParityOpsHandle(args: Record<string, unkn
 export async function V347PageInteractionOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v347_page_interaction_ops_handle', { inputJson: JSON.stringify(args) });
 }
+
+export async function V348ImmersiveInteractionOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v348_immersive_interaction_ops_handle', { inputJson: JSON.stringify(args) });
+}

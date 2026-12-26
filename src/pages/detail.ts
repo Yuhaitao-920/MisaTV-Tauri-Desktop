@@ -7,6 +7,7 @@ import { compareEpisodeNames } from '../drive-rules';
 import { copyableText } from '../shortcuts';
 import { openAssociationHistoryDialog } from '../v336-panels';
 import { upstreamV347Copy } from '../v347-page-interaction';
+import { v348UpstreamCopy } from '../v348-immersive-logic';
 
 /** 对齐上游 detail_page.dart 的导演/主演 credits 口径（双空格 + 豆瓣前 4 位回退）。 */
 export function upstreamDetailCredits(vod?: Vod | null): string {
@@ -19,6 +20,15 @@ export function upstreamDetailCredits(vod?: Vod | null): string {
     director ? directorTpl.replace('${detail.director}', director) : '',
     actor ? actorTpl.replace('${detail.actor}', actor) : '',
   ].filter(Boolean).join('   ·   ');
+}
+
+const V348_CAST_PLACEHOLDER = '${widget.cast.map((c) => c.role.isEmpty ? c.name : "${c.name} · ${c.role}").join(" ")}';
+
+/** 对齐上游 immersive_detail.dart 演职员模板；角色为空时仅显示姓名。 */
+export function upstreamDetailCastLine(vod?: Vod | null): string {
+  const tpl = v348UpstreamCopy('演职员 ' + V348_CAST_PLACEHOLDER) || '演职员 ' + V348_CAST_PLACEHOLDER;
+  const cast = (vod?.actor || '').split(/[,，/]/).map((x) => x.trim()).filter(Boolean).slice(0, 16);
+  return tpl.replace(V348_CAST_PLACEHOLDER, cast.join(' '));
 }
 
 export function escapeHtml(s: string) {
@@ -220,6 +230,7 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
                    )
                    .join('')}
                </div>
+               <div class="detail-desc" data-v348-cast>${escapeHtml(upstreamDetailCastLine(vod))}</div>
                ${vod.director ? `<div class="detail-desc">导演：${escapeHtml(vod.director)}</div>` : ''}
              </div>`
           : ''

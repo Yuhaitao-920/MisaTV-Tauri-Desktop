@@ -16,6 +16,7 @@ import type {
   AppState, ViewerProfile, ViewingEvent, Bookmark,
 } from '../api';
 import { memberHistory, memberFavorites, favoriteDisplayName } from '../api';
+import { v348UpstreamDiagnosisFpsSuffix } from '../v348-immersive-logic';
 import {
   decideContinueTarget, buildViewingCalendar, viewingYears, summarizeViewingYear,
   type RuleEpisode, type ContinueTarget, type ContinueSummary,
@@ -355,7 +356,7 @@ function renderLines(state: AppState | null): string {
 
 function renderDiagnosis(_state: AppState | null): string {
   return `<div class="follow-diagnosis">
-    <div class="follow-section-title">本次播放诊断<small>定位黑屏/卡顿的失败环节（对齐上游 play_diagnosis）</small></div>
+    <div class="follow-section-title">本次播放诊断<small>定位黑屏/卡顿的失败环节（对齐上游 play_diagnosis）${v348UpstreamDiagnosisFpsSuffix(typeof (window as unknown as Record<string, unknown>).__misatvRenderFps === 'number' ? (window as unknown as Record<string, unknown>).__misatvRenderFps as number : null)}</small></div>
     <div class="diag-actions"><button class="btn-tonal" data-run-diagnosis>${icons.monitorHeart} 生成诊断报告</button></div>
     <div id="diag-result" class="diag-result">点上方按钮，检查播放器、取流、线路与运行时状态。</div>
   </div>`;

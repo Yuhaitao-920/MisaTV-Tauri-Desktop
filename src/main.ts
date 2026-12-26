@@ -141,6 +141,7 @@ import { fetchText, localImportRewrite, V335UiParityOpsHandle } from './api';
 import { openV336Panel } from './v336-panels';
 import { openV338UpstreamCopyPanel } from './v338-upstream-copy';
 import { openV339UpstreamUiPanel, renderUpstreamCopy } from './v339-upstream-ui';
+import { v348UpstreamCopy } from './v348-immersive-logic';
 import { openV340ContractsPanel } from './v340-upstream-contracts';
 import { openV341RuntimePanel } from './v341-upstream-runtime';
 import { openV342FullPanel } from './v342-upstream-full';
@@ -1480,6 +1481,7 @@ function renderAboutDialog(version = APP_VERSION) {
       <div class="update-check" id="update-check">
         <div class="update-check__row"><span>当前版本</span><b>${escapeHtml(version)}</b></div>
         <div class="update-check__status" id="update-status">正在检查更新…</div>
+        <div class="update-check__status" id="update-version-pair">${escapeHtml(v348UpstreamCopy('当前版本 v$kAppVersion  ·  最新 v${_release.version}', { kAppVersion: version.replace(/^v/, ''), _release: { version: '…' } }))}</div>
         <div class="update-check__notes" id="update-notes" hidden></div>
       </div>
       <div class="dialog__actions">
@@ -1527,6 +1529,11 @@ function renderAboutDialog(version = APP_VERSION) {
     }
     htmlUrl = release.htmlUrl;
     downloadUrl = release.downloadUrl;
+    const pair = el.querySelector<HTMLElement>('#update-version-pair');
+    if (pair) pair.textContent = v348UpstreamCopy('当前版本 v$kAppVersion  ·  最新 v${_release.version}', {
+      kAppVersion: version.replace(/^v/, ''),
+      _release: { version: release.tag.replace(/^v/, '') },
+    });
     if (hasUpdate) {
       status.innerHTML = `<b>${escapeHtml(renderUpstreamCopy('发现新版本 v${_release.version}', { _release: { version: release.tag.replace(/^v/, '') } }))}</b>`;
       if (release.notes) {

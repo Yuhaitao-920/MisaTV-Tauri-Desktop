@@ -10,6 +10,8 @@
  */
 import { icons } from '../components/icons';
 import { relayImageUrl, immersiveMetricsHandle, type Vod, type VodCategory, type VodList } from '../api';
+import { directionOf, focusMemorySync, gridMove, moveTvRow } from '../immersive-focus';
+import { v348TintFromImage, v348UpstreamResumeText } from '../v348-immersive-logic';
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -47,6 +49,14 @@ function renderHero(items: Vod[]): string {
               const cover = relayImageUrl(v.cover);
               const desc = heroDescription(v);
               const meta = heroMetadata(v);
+              // 对齐上游 immersive_detail.dart「上次看到 …」精确模板（仅在有续看进度时显示）。
+              let resumeTitle = '查看详情';
+              try {
+                const raw = localStorage.getItem('misatv.resumeMs:' + v.id);
+                if (raw !== null && Number.isFinite(Number(raw))) {
+                  resumeTitle = v348UpstreamResumeText(v.name, Number(raw));
+                }
+              } catch { /* ignore */ }
               return `
             <div class="im-hero__page ${i === 0 ? 'is-active' : ''}" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
               <div class="im-hero__backdrop">
@@ -59,7 +69,7 @@ function renderHero(items: Vod[]): string {
                 <h1 class="im-hero__title">${escapeHtml(v.name)}</h1>
                 ${desc ? `<p class="im-hero__desc">${escapeHtml(desc)}</p>` : ''}
                 <div class="im-hero__actions">
-                  <button class="im-action im-action--primary" data-hero-open="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}">
+                  <button class="im-action im-action--primary" data-hero-open="${escapeHtml(v.id)}" data-title="${escapeHtml(v.name)}" title="${escapeHtml(resumeTitle)}">
                     ${icons.play}<span>查看详情</span>
                   </button>
                   <button class="im-action" data-hero-search="${escapeHtml(v.name)}">
@@ -232,13 +242,35 @@ function bindHero(root: HTMLElement): () => void {
   let index = 0;
   let hover = false;
   let interacting = false;
+  // 对齐上游 TitleTint / BackdropTintCache：从横图取色，交给标题区做配色。
+  const applyTint = (page: HTMLElement) => {
+    const img = page.querySelector<HTMLImageElement>('.im-hero__backdrop img');
+    const title = page.querySelector<HTMLElement>('.im-hero__title');
+    if (!title) return;
+    const run = () => {
+      if (!img || !img.complete || !img.naturalWidth) return;
+      void v348TintFromImage(img).then((tint) => {
+        if (!tint) {
+          title.removeAttribute('data-tint');
+          title.style.removeProperty('--im-title-tint');
+          return;
+        }
+        title.style.setProperty('--im-title-tint', tint.css);
+        title.setAttribute('data-tint', tint.css);
+      });
+    };
+    if (img && !img.complete) img.addEventListener('load', run, { once: true });
+    else run();
+  };
   const show = (next: number, animateMs: number) => {
     index = Math.max(0, Math.min(pages.length - 1, next));
     track.style.transitionDuration = `${animateMs}ms`;
     track.style.transform = `translate3d(-${index * 100}%, 0, 0)`;
     pages.forEach((p, i) => p.classList.toggle('is-active', i === index));
     dots.forEach((d, i) => d.classList.toggle('is-active', i === index));
+    applyTint(pages[index]);
   };
+  applyTint(pages[0]);
   const step = (dir: number) => show(index + dir, 450);
   const timer = window.setInterval(() => {
     if (hover || interacting || pages.length < 2) return;
@@ -324,6 +356,40 @@ export function bindImmersive(root: HTMLElement, handlers: ImmersiveHandlers) {
       root.querySelectorAll('.im-card.is-focused').forEach((el) => el.classList.remove('is-focused'));
       card.classList.add('is-focused');
     });
+  });
+
+  // 对齐上游 GridNavigator + FocusMemory + moveTvRow：方向键按网格列数移动，
+  // 行内到头不换行；上下越界时按几何相邻行跨货架移动，并记忆最后聚焦项。
+  root.addEventListener('keydown', (e: KeyboardEvent) => {
+    const dir = directionOf(e.key);
+    if (!dir) return;
+    const active = document.activeElement as HTMLElement | null;
+    const card = active?.closest<HTMLElement>('.im-card');
+    if (!card) return;
+    const track = card.closest<HTMLElement>('.im-shelf__track');
+    if (!track) return;
+    const cards = Array.from(track.querySelectorAll<HTMLElement>('.im-card'));
+    const idx = cards.indexOf(card);
+    if (idx < 0) return;
+    const firstRect = cards[0].getBoundingClientRect();
+    const gap = 16;
+    const cols = Math.max(1, Math.round((track.clientWidth + gap) / ((firstRect.width || 168) + gap)));
+    const next = gridMove(idx, dir, cards.length, cols);
+    let target: HTMLElement | null = next === null ? null : cards[next];
+    if (!target && (dir === 'up' || dir === 'down')) {
+      const all = Array.from(root.querySelectorAll<HTMLElement>('.im-card'));
+      const rects = all.map((el) => {
+        const r = el.getBoundingClientRect();
+        return { id: el.dataset.id || '', x: r.x, y: r.y, h: r.height };
+      });
+      const across = moveTvRow(rects, card.dataset.id || '', dir === 'down');
+      if (across) target = all.find((el) => el.dataset.id === across) ?? null;
+    }
+    if (!target) return;
+    e.preventDefault();
+    target.focus();
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    focusMemorySync(cards.map((c) => c.dataset.id || ''), target.dataset.id || null, cards[0]?.dataset.id || null);
   });
 
   // 对齐上游 ImmersiveMetrics：按窗口尺寸同步断点与焦点设计令牌。

@@ -4,10 +4,15 @@
  * 纯前端判定（数据已在前端渲染），配置落在 AppSettings 里由 Rust 持久化。
  */
 
+import { v348UpstreamCopy } from './v348-immersive-logic';
+
+/** 上游 content_filter_panel.dart 精确成人标记串（R18 18禁 成人）。 */
+const UPSTREAM_ADULT_MARKERS = v348UpstreamCopy('R18 18禁 成人').split(/\s+/).filter(Boolean);
+
 /** 默认屏蔽词（对齐上游 defaultContentFilterKeywords）。 */
-export const DEFAULT_FILTER_KEYWORDS: string[] = [
-  'R18', '18+', '18禁', 'NSFW', 'adult', '成人', '情色', '色情', '伦理片', '🔞',
-];
+export const DEFAULT_FILTER_KEYWORDS: string[] = Array.from(new Set([
+  ...UPSTREAM_ADULT_MARKERS, '18+', 'NSFW', 'adult', '情色', '色情', '伦理片', '🔞',
+]));
 
 /** 旧版默认词（无「伦理片」），用于把从未自定义过的老配置升级到新默认词。 */
 const LEGACY_FILTER_KEYWORDS: string[] = [

@@ -7265,3 +7265,10 @@ pub fn v347_page_interaction_ops_handle(input_json: String) -> Result<serde_json
         .map_err(|e| format!("invalid v347_page_interaction_ops input: {e}"))?;
     Ok(services::v347_page_interaction_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v348_immersive_interaction_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v348_immersive_interaction_ops input: {e}"))?;
+    Ok(services::v348_immersive_interaction_ops::handle(&q))
+}

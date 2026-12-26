@@ -960,6 +960,8 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         videoCodec: String(vcodec || '').trim(), format: String(fmt || '').trim(),
         audioCodec: String(acodec || '').trim(), audioChannels: num(ach),
       };
+      // 供追剧中心播放诊断面板输出上游「· 最近 X.X 次/秒」后缀。
+      (window as unknown as Record<string, unknown>).__misatvRenderFps = mediaStats.fps > 0 ? mediaStats.fps : null;
     } catch { /* 读不到就保留上次缓存 */ }
   };
 

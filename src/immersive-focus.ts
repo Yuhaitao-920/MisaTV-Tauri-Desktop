@@ -6,7 +6,24 @@
  * 送到别的区域。这里用可独立测试的函数描述"是否需要恢复焦点"与"下一个焦点目标"。
  */
 
+import {
+  v348FocusRestore, v348FocusSync, v348GridMove, v348MoveTvRow,
+  type V348RectItem,
+} from './v348-immersive-logic';
+
+export { v348FocusSync as focusMemorySync, v348GridMove as gridMove, v348MoveTvRow as moveTvRow };
+export type { V348RectItem };
+
 export const DIRECTION_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] as const;
+
+/** 方向键 → 上游 FocusDirection 口径。 */
+export function directionOf(key: string): 'up' | 'down' | 'left' | 'right' | null {
+  if (key === 'ArrowUp') return 'up';
+  if (key === 'ArrowDown') return 'down';
+  if (key === 'ArrowLeft') return 'left';
+  if (key === 'ArrowRight') return 'right';
+  return null;
+}
 export type DirectionKey = (typeof DIRECTION_KEYS)[number];
 
 export function isDirectionKey(key: string): key is DirectionKey {
@@ -39,12 +56,17 @@ export function shouldRestoreFocus(
   return immersive && !overlayOpen && isDirectionKey(key) && !isFocusOnCard(active);
 }
 
-/** 选择恢复目标：优先当前 is-focused 卡片，其次可聚焦的第一张卡片。 */
+/** 选择恢复目标：按上游 FocusMemory.restoreTarget 口径，优先上次聚焦，其次首项；无有效目标则不抢焦点。 */
 export function pickRestoreTarget(root: ParentNode): HTMLElement | null {
-  const focused = root.querySelector<HTMLElement>('.is-focused');
-  if (focused && typeof focused.focus === 'function') return focused;
-  const first = root.querySelector<HTMLElement>(
+  const cards = Array.from(root.querySelectorAll<HTMLElement>(
     '.im-card, .im-hero__card, [data-category], [data-id]',
-  );
-  return first ?? null;
+  ));
+  const keys = cards.map((c, i) => c.dataset.id || c.dataset.category || `card-${i}`);
+  const focused = root.querySelector<HTMLElement>('.is-focused');
+  const last = focused ? (focused.dataset.id || focused.dataset.category || null) : null;
+  const target = v348FocusRestore(keys, last, keys[0] ?? null).restoreTarget;
+  if (!target) return null;
+  const idx = keys.indexOf(target);
+  const el = cards[idx];
+  return el && typeof el.focus === 'function' ? el : null;
 }

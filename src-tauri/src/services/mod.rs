@@ -363,3 +363,4 @@ pub mod v344_upstream_structure_contract_ops;
 pub mod v345_upstream_call_contract_ops;
 pub mod v346_settings_error_parity_ops;
 pub mod v347_page_interaction_ops;
+pub mod v348_immersive_interaction_ops;
