@@ -76,6 +76,42 @@ jobs:
         shell: pwsh
         run: .\.github\workflows\stage-jvm.ps1
 
+      # 对齐上游 docs/DEVELOPMENT.md §Windows 发布包的 VC++ 运行库：
+      # Flutter 与插件 DLL 均以 /MD 链接，用户机缺 vc_redist 时缺这三个 DLL 会在
+      # 窗口创建前直接闪退；优先 VC/Redist/MSVC/<ver>/x64/Microsoft.VC*.CRT，
+      # 缺失时回退工具集 bin/Hostx64/x64，绝不从 JRE 目录取旧版。
+      - name: Stage VC++ CRT runtime DLLs (/MD)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dest = 'src-tauri/resources/vc'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $names = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
+          $roots = @()
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (Test-Path $vswhere) {
+            $vs = & $vswhere -latest -products '*' -property installationPath | Select-Object -First 1
+            if ($vs) {
+              $roots += (Join-Path $vs 'VC\Redist\MSVC')
+              $roots += (Join-Path $vs 'VC\Tools\MSVC')
+            }
+          }
+          foreach ($name in $names) {
+            $found = $null
+            foreach ($r in $roots) {
+              if (-not (Test-Path $r)) { continue }
+              $hit = Get-ChildItem -Path $r -Recurse -Filter $name -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -match '\\x64\\' } | Select-Object -First 1
+              if ($hit) { $found = $hit.FullName; break }
+            }
+            if (-not $found) { throw "VC++ CRT DLL missing from compiler toolset: $name" }
+            Copy-Item -LiteralPath $found -Destination (Join-Path $dest $name) -Force
+            Write-Host "staged $name <- $found"
+          }
+          foreach ($name in $names) {
+            if (-not (Test-Path (Join-Path $dest $name))) { throw "VC++ CRT assertion failed: $name" }
+          }
+
       - name: Pack runtime bundles (on-demand download for thin installer)
         shell: pwsh
         run: |
@@ -171,7 +207,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          npx tauri build --config '{"bundle":{"resources":["resources/mpv.exe","resources/jvm/"]}}' 2>&1 | tee tauri-build-full.log
+          npx tauri build --config '{"bundle":{"resources":{"resources/mpv.exe":"resources/mpv.exe","resources/jvm/":"resources/jvm/","resources/vc/msvcp140.dll":"msvcp140.dll","resources/vc/vcruntime140.dll":"vcruntime140.dll","resources/vc/vcruntime140_1.dll":"vcruntime140_1.dll"}}}' 2>&1 | tee tauri-build-full.log
 
       - name: Report full-build errors
         if: failure()

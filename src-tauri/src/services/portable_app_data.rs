@@ -46,10 +46,16 @@ pub fn migration_plan(
     "copyMerge"
 }
 
-/// 单实例命名互斥体名：按数据目录稳定哈希命名，避免不同安装目录互相冲突。
+/// 单实例命名互斥体名：对齐上游 `PortablePrefsStore._mutexName`
+/// `Local\MisaTV.PortablePrefs.<sha256(rootIdentity)>`；Windows 上 rootIdentity 小写。
 pub fn mutex_name_for_dir(dir: &str) -> String {
-    let digest = super::viewer_identity::sha256_hex(&dir.trim().to_lowercase());
-    format!("Local\\MisaTV-PortablePrefs-{}", &digest[..16])
+    let normalized = if cfg!(windows) {
+        dir.trim().to_lowercase()
+    } else {
+        dir.trim().to_string()
+    };
+    let digest = super::viewer_identity::sha256_hex(&normalized);
+    format!("Local\\MisaTV.PortablePrefs.{digest}")
 }
 
 pub fn path_provider_map(root: &str) -> Value {
@@ -125,6 +131,7 @@ mod tests {
         let a = mutex_name_for_dir("C:\\Apps\\MisaTV\\userdata");
         assert_eq!(a, mutex_name_for_dir("c:\\apps\\misatv\\USERDATA"));
         assert_ne!(a, mutex_name_for_dir("C:\\Apps\\Other\\userdata"));
-        assert!(a.starts_with("Local\\MisaTV-PortablePrefs-"));
+        assert!(a.starts_with("Local\\MisaTV.PortablePrefs."));
+        assert_eq!(a.len(), "Local\\MisaTV.PortablePrefs.".len() + 64);
     }
 }

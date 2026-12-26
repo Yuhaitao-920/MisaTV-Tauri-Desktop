@@ -41,6 +41,7 @@ import { openV352AlgorithmsPanel, v352UpstreamSummary } from '../v352-upstream-a
 import { openV353UpstreamSyncPanel, v353UpstreamSummary } from '../v353-upstream-sync';
 import { openV354UpstreamFinalPanel, v354UpstreamSummary } from '../v354-upstream-final';
 import { openV355PlatformParityPanel, v355PlatformSummary } from '../v355-platform-parity';
+import { openV356SupplyChainPanel, v356SupplySummary } from '../v356-build-supply-chain';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -260,6 +261,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游 4 新提交全量同步与直接消费点落地（v3.53）<small>${v353UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v353-upstream-sync">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">TV #115 海报行焦点与最后 6 符号清零（v3.54）<small>${v354UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v354-upstream-final">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">Android · Web · Flutter 平台层全量补齐（v3.55）<small>${v355PlatformSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v355-platform-parity">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">构建与运行时供应链全量补齐（v3.56）<small>${v356SupplySummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v356-supply-chain">进入 ›</button></div>
         </div>
       </section>
 
@@ -1200,6 +1202,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v353-upstream-sync') openV353UpstreamSyncPanel();
           else if (feat === 'v354-upstream-final') openV354UpstreamFinalPanel();
           else if (feat === 'v355-platform-parity') openV355PlatformParityPanel();
+          else if (feat === 'v356-supply-chain') openV356SupplyChainPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1279,6 +1282,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v353-upstream-sync') openV353UpstreamSyncPanel();
       else if (feature === 'v354-upstream-final') openV354UpstreamFinalPanel();
       else if (feature === 'v355-platform-parity') openV355PlatformParityPanel();
+      else if (feature === 'v356-supply-chain') openV356SupplyChainPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

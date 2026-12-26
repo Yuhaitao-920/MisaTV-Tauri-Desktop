@@ -14,6 +14,41 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use super::v356_build_supply_chain_ops::{prefs_load_decision, replace_file_strategy};
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn ReplaceFileW(
+        lp_replaced_file_name: *const u16,
+        lp_replacement_file_name: *const u16,
+        lp_backup_file_name: *const u16,
+        dw_replace_flags: u32,
+        lp_exclude: *const std::ffi::c_void,
+        lp_reserved: *const std::ffi::c_void,
+    ) -> i32;
+}
+
+/// 对齐上游 `portable_app_data_io.dart::_replaceFiles`：
+/// Windows 覆盖已有文件必须用 ReplaceFileW，绝不能 DeleteFile + rename。
+fn replace_file(temp: &Path, target: &Path) -> bool {
+    let target_exists = target.exists();
+    #[cfg(windows)]
+    if replace_file_strategy(target_exists, true) == "ReplaceFileW" {
+        use std::os::windows::ffi::OsStrExt;
+        let to: Vec<u16> = target.as_os_str().encode_wide().chain(Some(0)).collect();
+        let from: Vec<u16> = temp.as_os_str().encode_wide().chain(Some(0)).collect();
+        let ok = unsafe {
+            ReplaceFileW(to.as_ptr(), from.as_ptr(), std::ptr::null(), 0, std::ptr::null(), std::ptr::null())
+        } != 0;
+        if ok {
+            return true;
+        }
+    }
+    let _ = replace_file_strategy(target_exists, cfg!(windows));
+    fs::rename(temp, target).is_ok()
+}
+
 fn s<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -31,12 +66,20 @@ impl PortablePrefsState {
         let root = Path::new(data_dir).to_path_buf();
         let mut st = Self { root: root.clone(), ..Default::default() };
         let path = root.join("shared_preferences.json");
-        if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(map) = v.as_object() {
-                    for (k, val) in map { st.values.insert(k.clone(), val.clone()); }
-                }
+        let main_raw = fs::read_to_string(&path).unwrap_or_default();
+        let tmp_path = root.join("shared_preferences.json.tmp");
+        let tmp_raw = fs::read_to_string(&tmp_path).unwrap_or_default();
+        // 只有主文件为空/缺失时才从 .tmp 恢复并立即安全替换落盘；主文件正常时绝不读陈旧 .tmp。
+        let decision = prefs_load_decision(&main_raw, &tmp_raw, true);
+        if decision["recovered"] == true {
+            if let Some(map) = decision["data"].as_object() {
+                for (k, val) in map { st.values.insert(k.clone(), val.clone()); }
             }
+            if tmp_path.exists() {
+                let _ = replace_file(&tmp_path, &path);
+            }
+        } else if let Some(map) = decision["data"].as_object() {
+            for (k, val) in map { st.values.insert(k.clone(), val.clone()); }
         }
         st
     }
@@ -95,11 +138,12 @@ impl PortablePrefsState {
     pub fn flush(&self) -> bool {
         if fs::create_dir_all(&self.root).is_err() { return false; }
         let path = self.root.join("shared_preferences.json");
-        let tmp = self.root.join("shared_preferences.json.part");
+        let tmp = self.root.join("shared_preferences.json.tmp");
         if fs::write(&tmp, serde_json::to_string_pretty(&self.values).unwrap_or_default()).is_err() {
             return false;
         }
-        fs::rename(&tmp, path).is_ok()
+        // 替换失败时保留 .tmp（内含最新数据）与旧主文件不动。
+        replace_file(&tmp, &path)
     }
 }
 
@@ -195,6 +239,26 @@ mod tests {
         assert!(create_mutex(d, "single").is_none());
         assert!(release_mutex(&first.unwrap()));
         assert!(create_mutex(d, "single").is_some());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn recovers_latest_prefs_from_tmp_only_when_main_empty() {
+        let base = std::env::temp_dir().join(format!("misatv_prefs_recovery_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let d = base.to_str().unwrap();
+        fs::write(base.join("shared_preferences.json"), "   ").unwrap();
+        fs::write(base.join("shared_preferences.json.tmp"), r#"{"kniephos.saved":42}"#).unwrap();
+        let st = PortablePrefsState::new(d);
+        assert_eq!(st.values.get("kniephos.saved"), Some(&json!(42)));
+        // 恢复成功后立即落盘为正式文件
+        assert!(fs::read_to_string(base.join("shared_preferences.json")).unwrap().contains("42"));
+        // 主文件正常时绝不读取陈旧 .tmp
+        fs::write(base.join("shared_preferences.json.tmp"), r#"{"kniephos.stale":1}"#).unwrap();
+        let st2 = PortablePrefsState::new(d);
+        assert_eq!(st2.values.get("kniephos.saved"), Some(&json!(42)));
+        assert_eq!(st2.values.get("kniephos.stale"), None);
         let _ = fs::remove_dir_all(&base);
     }
 }
