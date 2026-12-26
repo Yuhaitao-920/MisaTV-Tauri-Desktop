@@ -11994,8 +11994,11 @@ pub fn handle(q: &Value) -> Value {
                 "xunleiJwtSub" => json!(xunlei_jwt_sub(&a(0))),
                 "buildEpisodeToken" => json!(build_episode_token(a(0).parse().unwrap_or(0), a(1).parse().unwrap_or(0))),
                 "driveShareKey" => json!(drive_share_key(&a(0), &a(1))),
-                "animeTitleForQuery" => json!(anime_title_for_query(&a(0),
-                    if args.len() > 1 && !a(1).is_empty() { Some(a(1).as_str()) } else { None })),
+                "animeTitleForQuery" => {
+                    let v0 = a(0);
+                    let known = if args.len() > 1 && !a(1).is_empty() { Some(a(1)) } else { None };
+                    json!(anime_title_for_query(&v0, known.as_deref()))
+                }
                 "formatDownloadSize" => json!(format_download_size(a(0).parse().unwrap_or(0))),
                 "formatDownloadSpeed" => json!(format_download_speed(a(0).parse().unwrap_or(0))),
                 "extOf" => json!(ext_of(&a(0))),
