@@ -25,6 +25,7 @@ export interface SiteConfig {
   jar?: string;
   timeout?: number;
   style?: string;
+  homePage?: string;
 }
 
 export interface Vod {
@@ -3329,6 +3330,9 @@ export interface ConfigProfile {
   importedAt?: string;
   siteCount: number;
   liveCount: number;
+  depotName?: string;
+  depotOrder?: number;
+  lastRefreshAt?: string;
 }
 export async function configProfilesList(): Promise<ConfigProfile[]> {
   return invoke('config_profiles_list');
@@ -4676,4 +4680,8 @@ export async function V348ImmersiveInteractionOpsHandle(args: Record<string, unk
 
 export async function V349UpstreamModelContractOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v349_upstream_model_contract_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V350UpstreamModelFieldsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v350_upstream_model_fields_ops_handle', { inputJson: JSON.stringify(args) });
 }

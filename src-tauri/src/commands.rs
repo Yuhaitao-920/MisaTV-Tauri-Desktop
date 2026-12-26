@@ -2590,6 +2590,7 @@ pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
             is_playable: true,
             series_id: String::new(),
             date_last_media_added: 0,
+            run_time_ms: 0,
         },
     );
     if raw.is_empty() {
@@ -2627,6 +2628,7 @@ pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
             is_playable: true,
             series_id: String::new(),
             date_last_media_added: 0,
+            run_time_ms: 0,
         },
     )
 }
@@ -7282,4 +7284,11 @@ pub fn v349_upstream_model_contract_ops_handle(input_json: String) -> Result<ser
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v349_upstream_model_contract_ops input: {e}"))?;
     Ok(services::v349_upstream_model_contract_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v350_upstream_model_fields_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v350_upstream_model_fields_ops input: {e}"))?;
+    Ok(services::v350_upstream_model_fields_ops::handle(&q))
 }

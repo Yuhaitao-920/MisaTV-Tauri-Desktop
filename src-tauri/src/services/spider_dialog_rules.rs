@@ -64,6 +64,11 @@ pub fn node_view(q: &Value) -> Value {
         "group" => "container",
         _ => if b(q, "clickable") { "click" } else { "none" },
     };
+    // 上游 models/spider_dialog.dart::SpiderDialogNode：editable / singleLine / gravity / isText。
+    let editable = b(q, "editable");
+    let single_line = b(q, "singleLine");
+    let gravity = i(q, "gravity");
+    let is_text = matches!(kind, "TextView" | "Button" | "EditText");
     json!({
         "nodeType": node_type,
         "orientation": orientation,
@@ -71,6 +76,10 @@ pub fn node_view(q: &Value) -> Value {
         "text": s(q, "text"),
         "hint": s(q, "hint"),
         "clickable": b(q, "clickable"),
+        "editable": editable,
+        "singleLine": single_line,
+        "gravity": gravity,
+        "isText": is_text,
     })
 }
 
@@ -130,5 +139,18 @@ mod tests {
         assert_eq!(dialog_decision(&json!({ "dismissed": true }))["show"], false);
         assert_eq!(dialog_decision(&json!({ "image": "abc", "buttons": [1, 2] }))["title"], "网盘扫码登录");
         assert_eq!(dialog_decision(&json!({ "image": "abc", "buttons": [1, 2] }))["buttonCount"], 2);
+    }
+
+    #[test]
+    fn node_spider_dialog_fields() {
+        let n = node_view(&json!({
+            "type": "EditText", "editable": true, "singleLine": true, "gravity": 16
+        }));
+        assert_eq!(n["editable"], true);
+        assert_eq!(n["singleLine"], true);
+        assert_eq!(n["gravity"], 16);
+        assert_eq!(n["isText"], true);
+        assert_eq!(node_view(&json!({ "type": "View" }))["editable"], false);
+        assert_eq!(node_view(&json!({ "type": "View" }))["singleLine"], false);
     }
 }

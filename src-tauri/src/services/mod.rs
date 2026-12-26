@@ -365,3 +365,4 @@ pub mod v346_settings_error_parity_ops;
 pub mod v347_page_interaction_ops;
 pub mod v348_immersive_interaction_ops;
 pub mod v349_upstream_model_contract_ops;
+pub mod v350_upstream_model_fields_ops;

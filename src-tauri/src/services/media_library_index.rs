@@ -109,6 +109,34 @@ pub fn apply_correction(index_entry: &Value, correction: &Value) -> Value {
     out
 }
 
+/// 上游 services/media/media_library_index.dart：本地媒体条目与扫描/退役元数据。
+/// 覆盖 subtitlePath / nfoPath / posterPath / titleFromNfo / removedAtMs /
+/// scannedAtMs / sourceWorkId / migrationNotices 八个此前真实实现缺失的键。
+pub fn index_entry_from_json(v: &Value) -> Value {
+    let strv = |key: &str| v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let intv = |key: &str| v.get(key).and_then(|x| x.as_i64()).unwrap_or(0);
+    let notices: Vec<String> = v
+        .get("migrationNotices")
+        .and_then(|x| x.as_array())
+        .map(|a| a.iter().filter_map(|y| y.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    json!({
+        "resourceRef": strv("resourceRef"),
+        "path": strv("path"),
+        "name": strv("name"),
+        "size": intv("size"),
+        "modifiedMs": intv("modifiedMs"),
+        "subtitlePath": strv("subtitlePath"),
+        "nfoPath": strv("nfoPath"),
+        "posterPath": strv("posterPath"),
+        "titleFromNfo": strv("titleFromNfo"),
+        "removedAtMs": intv("removedAtMs").max(0),
+        "scannedAtMs": intv("scannedAtMs").max(0),
+        "sourceWorkId": strv("sourceWorkId"),
+        "migrationNotices": notices,
+    })
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = q.get("action").and_then(Value::as_str).unwrap_or("");
     match action {
@@ -121,6 +149,7 @@ pub fn handle(q: &Value) -> Value {
             let corr = q.get("correction").unwrap_or(&Value::Null);
             json!({ "entry": apply_correction(entry, corr) })
         }
+        "indexEntryFromJson" => index_entry_from_json(q.get("entry").unwrap_or(q)),
         _ => json!({ "error": "unknown media_library_index action" }),
     }
 }
@@ -163,5 +192,22 @@ mod tests {
         assert_eq!(out["title"], "新");
         assert_eq!(out["id"], "r-1");
         assert_eq!(scan_issue_kind("revoked"), "revoked");
+    }
+
+    #[test]
+    fn index_entry_normalizes_upstream_metadata() {
+        let raw = json!({
+            "resourceRef": "r-1", "name": "A.mkv", "nfoPath": "D:\\a.nfo",
+            "posterPath": "D:\\a.jpg", "subtitlePath": "D:\\a.srt",
+            "titleFromNfo": "正片", "removedAtMs": -5, "scannedAtMs": 1700000000000i64,
+            "sourceWorkId": "w-1", "migrationNotices": ["nfo 升级"]
+        });
+        let e = index_entry_from_json(&raw);
+        assert_eq!(e["nfoPath"], "D:\\a.nfo");
+        assert_eq!(e["titleFromNfo"], "正片");
+        assert_eq!(e["removedAtMs"], 0);
+        assert_eq!(e["scannedAtMs"], 1700000000000i64);
+        assert_eq!(e["sourceWorkId"], "w-1");
+        assert_eq!(e["migrationNotices"][0], "nfo 升级");
     }
 }

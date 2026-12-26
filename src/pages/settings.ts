@@ -32,6 +32,7 @@ import { upstreamSettingsSummary } from '../v346-settings-error';
 import { upstreamV347Summary } from '../v347-page-interaction';
 import { upstreamV348Summary } from '../v348-immersive-interaction';
 import { v349UpstreamSummary, v349FieldSources, v349ModelParityHint } from '../v349-upstream-models';
+import { v350UpstreamSummary, v350FieldSources, v350ModelParityHint } from '../v350-upstream-model-fields';
 
 export const WINDOWS_DECODER_LABELS: Record<string, string> = {
   automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
@@ -47,7 +48,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.49';
+export const APP_VERSION = 'v3.50';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -586,6 +587,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v347-page-interaction', '上游页面 1:1 交互入口对照（v3.47）', upstreamV347Summary())}
         ${actionRow('v348-immersive-interaction', '上游控件与沉浸交互对照（v3.48）', upstreamV348Summary())}
         ${actionRow('v349-upstream-models', '上游 JSON 字段与端点全量契约（v3.49）', `${v349UpstreamSummary()} · ${v349ModelParityHint('homePage')}（${v349FieldSources('homePage').sources.join(', ')}）`)}
+        ${actionRow('v350-upstream-model-fields', '上游模型字段与协议键全量契约（v3.50）', `${v350UpstreamSummary()} · ${v350ModelParityHint('depotName')}（${v350FieldSources('depotName')[0] || ''}）`)}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}

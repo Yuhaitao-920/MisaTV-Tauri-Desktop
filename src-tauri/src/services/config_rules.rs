@@ -261,6 +261,44 @@ pub fn is_douban_image_url(url: &str) -> bool {
     lower.contains("doubanio.com") || lower.contains("douban.com")
 }
 
+/// 上游 models/site_config.dart::TvBusCore.fromJson：订阅里的 tvbus 引擎配置。
+/// `so` 非空即 hasEngine；`resp` 非空时主程序在 /tvbus 暴露给引擎取配置。
+pub fn parse_tvbus_core(v: &serde_json::Value) -> serde_json::Value {
+    let strv = |key: &str| v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let options: Vec<serde_json::Value> = v
+        .get("option")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|it| {
+                    let key = it.get("key")?.as_str()?.to_string();
+                    let values: Vec<String> = it
+                        .get("values")
+                        .and_then(|x| x.as_array())
+                        .map(|a| a.iter().filter_map(|y| y.as_str().map(String::from)).collect())
+                        .unwrap_or_default();
+                    Some(serde_json::json!({"key": key, "values": values}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let so = strv("so");
+    serde_json::json!({
+        "auth": strv("auth"),
+        "name": strv("name"),
+        "pass": strv("pass"),
+        "broker": strv("broker"),
+        "domain": strv("domain"),
+        "resp": strv("resp"),
+        "sign": strv("sign"),
+        "pkg": strv("pkg"),
+        "so": so,
+        "key": strv("key"),
+        "option": options,
+        "hasEngine": !so.trim().is_empty(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +413,18 @@ mod tests {
             "https://qnmob3-sign.doubanio.com/view/photo/p1.jpg"
         ));
         assert!(!is_douban_image_url("https://example.com/a.jpg"));
+    }
+
+    #[test]
+    fn parse_tvbus_core_broker_and_engine() {
+        let raw: serde_json::Value = serde_json::from_str(
+            r#"{"broker":"http://b.test","so":"http://cdn.test/libtv.so","resp":"ok","option":[{"key":"k","values":["1","2"]}]}"#,
+        ).unwrap();
+        let core = parse_tvbus_core(&raw);
+        assert_eq!(core["broker"], "http://b.test");
+        assert_eq!(core["resp"], "ok");
+        assert_eq!(core["hasEngine"], true);
+        assert_eq!(core["option"][0]["values"].as_array().unwrap().len(), 2);
+        assert_eq!(parse_tvbus_core(&serde_json::json!({}))["hasEngine"], false);
     }
 }

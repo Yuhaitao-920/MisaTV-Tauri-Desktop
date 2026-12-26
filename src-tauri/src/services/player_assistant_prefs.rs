@@ -13,6 +13,20 @@ fn valid_status(status: &str) -> bool {
     matches!(status, "unknown" | "unwatched" | "inProgress" | "watched")
 }
 
+/// 上游 services/player/player_assistant_prefs.dart::PlaybackAssistantPrefs：
+/// 暂停片头简介、下一集倒计时与进度条时间轴预览的按成员偏好。
+pub fn playback_assistant_prefs(raw: &Value) -> Value {
+    let countdown_seconds = raw.get("countdownSeconds").and_then(Value::as_i64).unwrap_or(5).clamp(1, 30);
+    json!({
+        "pauseIntro": raw.get("pauseIntro").and_then(Value::as_bool).unwrap_or(false),
+        "pauseIntroDismissed": raw.get("pauseIntroDismissed").and_then(Value::as_bool).unwrap_or(false),
+        "countdownEnabled": raw.get("countdownEnabled").and_then(Value::as_bool).unwrap_or(true),
+        "countdownSeconds": countdown_seconds,
+        "timelinePreview": raw.get("timelinePreview").and_then(Value::as_bool).unwrap_or(true),
+        "updatedAtMs": raw.get("updatedAtMs").and_then(Value::as_i64).unwrap_or(0),
+    })
+}
+
 pub fn watch_record_from_json(raw: &Value) -> Option<Value> {
     let key = s(raw, "key");
     if key.is_empty() || !raw.get("updatedAtMs").map(|v| v.is_i64()).unwrap_or(false) {
@@ -175,6 +189,7 @@ pub fn handle(q: &Value) -> Value {
         }
         "clampSpeed" => json!({ "speed": clamp_speed(q.get("speed").and_then(Value::as_f64).unwrap_or(1.0)) }),
         "clampSubtitleOffset" => json!({ "offsetMs": clamp_subtitle_offset_ms(i(q, "offsetMs")) }),
+        "playbackAssistantPrefs" => playback_assistant_prefs(q.get("prefs").unwrap_or(q)),
         _ => json!({ "error": "unknown player_assistant_prefs action" }),
     }
 }
@@ -220,5 +235,23 @@ mod tests {
         assert_eq!(sorted[0]["id"], "b1");
         assert_eq!(clamp_speed(9.0), 4.0);
         assert_eq!(clamp_subtitle_offset_ms(-999_999), -600_000);
+    }
+
+    #[test]
+    fn playback_assistant_prefs_defaults_and_clamp() {
+        let d = playback_assistant_prefs(&json!({}));
+        assert_eq!(d["pauseIntro"], false);
+        assert_eq!(d["countdownEnabled"], true);
+        assert_eq!(d["countdownSeconds"], 5);
+        assert_eq!(d["timelinePreview"], true);
+        let c = playback_assistant_prefs(&json!({
+            "pauseIntro": true, "pauseIntroDismissed": true,
+            "countdownEnabled": false, "countdownSeconds": 99, "updatedAtMs": 123,
+        }));
+        assert_eq!(c["pauseIntro"], true);
+        assert_eq!(c["pauseIntroDismissed"], true);
+        assert_eq!(c["countdownEnabled"], false);
+        assert_eq!(c["countdownSeconds"], 30);
+        assert_eq!(c["updatedAtMs"], 123);
     }
 }

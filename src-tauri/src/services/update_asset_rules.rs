@@ -50,6 +50,29 @@ pub fn pick_asset<'a>(names: &'a [String], tv: bool, arm32: bool) -> Option<&'a 
     None
 }
 
+/// 上游 services/update/update_service.dart::parseGithubRelease / fetchLatest：
+/// 跳过 draft 与 prerelease，记录 published_at 供更新弹窗展示。
+pub fn parse_release_meta(v: &Value) -> Value {
+    let draft = v.get("draft").and_then(Value::as_bool).unwrap_or(false);
+    let prerelease = v.get("prerelease").and_then(Value::as_bool).unwrap_or(false);
+    let tag = v.get("tag_name").or_else(|| v.get("tagName")).and_then(Value::as_str).unwrap_or("");
+    let published_at = v.get("published_at").or_else(|| v.get("publishedAt")).and_then(Value::as_str).unwrap_or("");
+    json!({
+        "draft": draft,
+        "prerelease": prerelease,
+        "eligible": !draft && !prerelease && !tag.is_empty(),
+        "tag": tag,
+        "publishedAt": published_at,
+    })
+}
+
+/// 从 GitHub releases 列表挑首个正式版本（对齐上游 `if (draft || prerelease) continue`）。
+pub fn pick_stable_release(releases: &[Value]) -> Option<Value> {
+    releases.iter()
+        .map(parse_release_meta)
+        .find(|r| r["eligible"].as_bool().unwrap_or(false))
+}
+
 pub fn handle(q: &Value) -> Value {
     let name = q.get("name").and_then(Value::as_str).unwrap_or("");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
@@ -62,6 +85,14 @@ pub fn handle(q: &Value) -> Value {
             let picked = pick_asset(&names, q.get("tv").and_then(Value::as_bool).unwrap_or(false),
                 q.get("arm32").and_then(Value::as_bool).unwrap_or(false));
             json!({ "name": picked })
+        }
+        "parseReleaseMeta" => parse_release_meta(q.get("release").unwrap_or(q)),
+        "pickStableRelease" => {
+            let list = q.get("releases").and_then(Value::as_array).cloned().unwrap_or_default();
+            match pick_stable_release(&list) {
+                Some(r) => json!({ "release": r }),
+                None => json!({ "release": null }),
+            }
         }
         _ => json!({ "error": "unknown action" }),
     }
@@ -88,5 +119,17 @@ mod tests {
         assert!(compatible("app-noabi.apk", false));
         let names = vec!["app-arm64.apk".to_string(), "app-tv32-armv7a.apk".to_string()];
         assert_eq!(pick_asset(&names, true, true), Some("app-tv32-armv7a.apk"));
+    }
+
+    #[test]
+    fn release_meta_skips_draft_and_prerelease() {
+        let list = vec![
+            json!({"tag_name": "v3.50-beta", "prerelease": true, "published_at": "2026-12-25T00:00:00Z"}),
+            json!({"tag_name": "v3.49", "draft": false, "prerelease": false, "published_at": "2026-12-26T08:00:00Z"}),
+        ];
+        let picked = pick_stable_release(&list).unwrap();
+        assert_eq!(picked["tag"], "v3.49");
+        assert_eq!(picked["publishedAt"], "2026-12-26T08:00:00Z");
+        assert_eq!(parse_release_meta(&list[0])["eligible"], false);
     }
 }

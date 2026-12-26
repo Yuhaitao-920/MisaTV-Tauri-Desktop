@@ -26,9 +26,39 @@ pub struct ConfigProfile {
     pub site_count: i64,
     #[serde(default)]
     pub live_count: i64,
+    /// 上游 ConfigProfile.depotName：多仓显示名（仓库名，不是子仓名）。
+    #[serde(default)]
+    pub depot_name: String,
+    /// 上游 ConfigProfile.depotOrder：子仓在多仓列表里的顺序，用于 UI 分组排序。
+    #[serde(default)]
+    pub depot_order: i64,
+    /// 上游 ConfigProfile.lastRefreshAt：最近一次成功刷新订阅的 ISO 时间（本地导入为空）。
+    #[serde(default)]
+    pub last_refresh_at: String,
 }
 
 impl ConfigProfile {
+    /// 从订阅原文解析上游多仓元数据（`depotName` / `depotOrder` / `lastRefreshAt`）。
+    /// 兼容订阅顶层与嵌套 `profile` 对象；坏值一律安全回退，不阻断导入。
+    pub fn depot_meta_from_json(raw: &str) -> (String, i64, String) {
+        let Ok(v) = serde_json::from_str::<Value>(raw) else {
+            return (String::new(), 0, String::new());
+        };
+        let mut map = v.as_object().cloned();
+        if let Some(nested) = map.as_ref()
+            .and_then(|m| m.get("profile"))
+            .and_then(Value::as_object)
+            .cloned()
+        {
+            map = Some(nested);
+        }
+        let obj = map.unwrap_or_default();
+        let depot_name = str_of(obj.get("depotName"));
+        let depot_order = obj.get("depotOrder").and_then(Value::as_i64).unwrap_or(0);
+        let last_refresh_at = str_of(obj.get("lastRefreshAt"));
+        (depot_name, depot_order, last_refresh_at)
+    }
+
     /// 解析相对路径的基准：优先实际取到正文的地址，旧档案回落到用户填的地址。
     pub fn resolve_base_url(&self) -> &str {
         let base = self.base_url.trim();
@@ -434,6 +464,10 @@ pub fn profile_of_import(
             format!("profile-{:016x}", acc)
         }
     };
+    let (depot_name, depot_order, last_refresh_at) = match existing {
+        Some(e) => (e.depot_name.clone(), e.depot_order, e.last_refresh_at.clone()),
+        None => ConfigProfile::depot_meta_from_json(raw_body),
+    };
     ConfigProfile {
         id,
         name: existing.map(|e| e.name.clone()).unwrap_or(name),
@@ -449,6 +483,9 @@ pub fn profile_of_import(
             .unwrap_or_else(|| format!("local-{local_seq}")),
         site_count,
         live_count,
+        depot_name,
+        depot_order,
+        last_refresh_at,
     }
 }
 
@@ -466,6 +503,9 @@ mod tests {
             imported_at: "2026-12-23T10:00:00".into(),
             site_count: sites,
             live_count: lives,
+            depot_name: String::new(),
+            depot_order: 0,
+            last_refresh_at: String::new(),
         }
     }
 
@@ -555,5 +595,18 @@ mod tests {
         let text = export_merged_config(&profiles, &default_selected_ids(&profiles)).unwrap();
         assert!(text.contains("\"name\": \"N\""));
         assert!(export_merged_config(&profiles, &[]).is_err());
+    }
+
+    #[test]
+    fn depot_meta_from_import_populates_upstream_fields() {
+        let raw = r#"{"depotName":"主仓","depotOrder":3,"lastRefreshAt":"2026-12-26T08:00:00","sites":[]}"#;
+        let prof = profile_of_import("https://a.test/c.json", raw, 0, 0, None, 1);
+        assert_eq!(prof.depot_name, "主仓");
+        assert_eq!(prof.depot_order, 3);
+        assert_eq!(prof.last_refresh_at, "2026-12-26T08:00:00");
+        let serialized = serde_json::to_value(&prof).unwrap();
+        assert_eq!(serialized["depotName"], "主仓");
+        assert_eq!(serialized["depotOrder"], 3);
+        assert_eq!(ConfigProfile::depot_meta_from_json("bad"), (String::new(), 0, String::new()));
     }
 }

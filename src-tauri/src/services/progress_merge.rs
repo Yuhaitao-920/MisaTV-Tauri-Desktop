@@ -274,6 +274,76 @@ impl ProgressMergeEngine {
     }
 }
 
+/// 上游 services/viewer/progress_merge.dart 同步包因果字段归一化：
+/// `writerSessionId` / `sessionLastSeq` / `appliedEventIds` / `exportedAtMs` /
+/// `lastClearedAtMs` / `deletedBySessionId` / `deletionToken` / `explicitReplayOf`。
+/// 写入端时钟（exportedAtMs / updatedAtMs）只作审计展示，绝不参与合并裁决。
+pub fn sync_payload_decision(payload: &serde_json::Value) -> serde_json::Value {
+    use serde_json::{json, Value};
+    let strv = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let intv = |k: &str| payload.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let writer_session_id = strv("writerSessionId");
+    let deleted_by_session_id = strv("deletedBySessionId");
+    let target_key = strv("targetKey");
+    let exported_at_ms = intv("exportedAtMs");
+    let last_cleared_at_ms = intv("lastClearedAtMs").max(0);
+    let updated_at_ms = intv("updatedAtMs");
+    let record_generation = intv("recordGeneration").max(0);
+    let deleted_at_ms = intv("deletedAtMs").max(0);
+    let clear_epoch = intv("clearEpoch").max(0);
+    let explicit_replay_of = strv("explicitReplayOf");
+
+    let session_last_seq = payload.get("sessionLastSeq").and_then(Value::as_i64)
+        .or_else(|| payload.get("sessionLastSeq").and_then(Value::as_object)
+            .and_then(|m| m.get(&writer_session_id)).and_then(Value::as_i64))
+        .unwrap_or(0);
+    let applied_event_ids: Vec<String> = payload.get("appliedEventIds")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let event_id = strv("eventId");
+    let duplicate = !event_id.is_empty() && applied_event_ids.iter().any(|x| x == &event_id);
+
+    // 上游 RecordTombstone.token：显式 deletionToken 优先，否则对 6 元组做稳定 sha256。
+    let deletion_token = {
+        let explicit = strv("deletionToken");
+        if !explicit.is_empty() {
+            explicit
+        } else {
+            let canonical = json!([
+                "tomb", target_key, record_generation, deleted_at_ms, deleted_by_session_id, clear_epoch
+            ]).to_string();
+            format!("tomb-{}", &super::viewer_identity::sha256_hex(&canonical)[..24])
+        }
+    };
+    let stale_clear = last_cleared_at_ms > 0 && deleted_at_ms > 0 && deleted_at_ms < last_cleared_at_ms;
+
+    let (eligible, reason) = if writer_session_id.is_empty() {
+        (false, "missingWriterSessionId")
+    } else if duplicate {
+        (false, "duplicateAppliedEvent")
+    } else if stale_clear {
+        (false, "beforeLastClearedAtMs")
+    } else if !explicit_replay_of.is_empty() && explicit_replay_of != deletion_token {
+        (false, "replayTokenMismatch")
+    } else {
+        (true, "ok")
+    };
+    json!({
+        "eligible": eligible,
+        "reason": reason,
+        "writerSessionId": writer_session_id,
+        "deletedBySessionId": deleted_by_session_id,
+        "deletionToken": deletion_token,
+        "explicitReplayOf": explicit_replay_of,
+        "sessionLastSeq": session_last_seq,
+        "appliedEventIds": applied_event_ids,
+        "exportedAtMs": exported_at_ms,
+        "updatedAtMs": updated_at_ms,
+        "lastClearedAtMs": last_cleared_at_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +407,39 @@ mod tests {
         let inc = engine.open_session("m1", SessionMode::Incognito, 1, false);
         assert!(!engine.apply(&inc, "k", 100, 1000, 10));
         assert!(engine.entries.is_empty());
+    }
+
+    #[test]
+    fn sync_payload_causal_fields() {
+        use serde_json::json;
+        let base = json!({
+            "eventId": "e1", "writerSessionId": "ses-1", "targetKey": "k",
+            "recordGeneration": 2, "deletedAtMs": 500, "deletedBySessionId": "ses-2",
+            "clearEpoch": 1, "exportedAtMs": 999, "updatedAtMs": 500,
+            "sessionLastSeq": 7, "appliedEventIds": ["e0"],
+        });
+        let ok = sync_payload_decision(&base);
+        assert_eq!(ok["eligible"], true);
+        assert_eq!(ok["sessionLastSeq"], 7);
+        assert_eq!(ok["exportedAtMs"], 999);
+        let token = ok["deletionToken"].as_str().unwrap().to_string();
+        assert!(token.starts_with("tomb-"));
+        assert_eq!(token.len(), 29);
+        // 相同输入 token 稳定
+        assert_eq!(sync_payload_decision(&base)["deletionToken"], token);
+        // 重复事件幂等
+        let mut dup = base.clone();
+        dup["appliedEventIds"] = json!(["e0", "e1"]);
+        assert_eq!(sync_payload_decision(&dup)["reason"], "duplicateAppliedEvent");
+        // 明确重播需引用正确墓碑 token
+        let mut replay = base.clone();
+        replay["explicitReplayOf"] = json!("tomb-wrong");
+        assert_eq!(sync_payload_decision(&replay)["reason"], "replayTokenMismatch");
+        replay["explicitReplayOf"] = json!(token);
+        assert_eq!(sync_payload_decision(&replay)["eligible"], true);
+        // 早于上次清空的墓碑被拒绝
+        let mut stale = base.clone();
+        stale["lastClearedAtMs"] = json!(600);
+        assert_eq!(sync_payload_decision(&stale)["reason"], "beforeLastClearedAtMs");
     }
 }

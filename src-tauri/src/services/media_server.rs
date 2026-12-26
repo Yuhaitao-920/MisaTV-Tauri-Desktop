@@ -67,6 +67,9 @@ pub struct MediaItem {
     /// 上游 models/media_server.dart：DateLastMediaAdded（Unix 毫秒）。
     #[serde(default)]
     pub date_last_media_added: i64,
+    /// 上游 models/media_server.dart：RunTimeTicks / 10000（毫秒）。
+    #[serde(default)]
+    pub run_time_ms: i64,
 }
 
 /// 带 HTTP 状态码的 API 失败，供 `open_libraries` 判定是否需要纠正用户 ID。
@@ -256,6 +259,11 @@ fn parse_item(v: &serde_json::Value) -> MediaItem {
         series_id: strv(v.get("SeriesId")),
         date_last_media_added: v.get("DateLastMediaAdded")
             .and_then(|x| x.as_i64())
+            .unwrap_or(0),
+        run_time_ms: v.get("RunTimeTicks")
+            .or_else(|| v.get("runTimeTicks"))
+            .and_then(|x| x.as_i64())
+            .map(|t| t / 10_000)
             .unwrap_or(0),
     }
 }
@@ -702,6 +710,18 @@ mod tests {
     }
 
     #[test]
+    fn parse_item_run_time_ticks_to_ms() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"Id":"2","Name":"剧集","Type":"Episode","RunTimeTicks":6480000000,"ParentIndexNumber":2,"IndexNumber":5}"#,
+        )
+        .unwrap();
+        let item = parse_item(&v);
+        assert_eq!(item.run_time_ms, 648_000);
+        assert_eq!(item.season_number, 2);
+        assert_eq!(item.episode_number, 5);
+    }
+
+    #[test]
     fn upstream_emby_fields_parity() {
         let lib = parse_library(&serde_json::json!(
             {"Id":"l1","Name":"电影","CollectionType":"movies"}
@@ -799,7 +819,7 @@ mod tests {
             id: String::new(), name: String::new(), subtitle: String::new(), kind: String::new(),
             series_name: String::new(), season_number: 0, episode_number: 0,
             played: false, position_ms: 0, is_series: false, is_playable: false,
-            series_id: String::new(), date_last_media_added: 0,
+            series_id: String::new(), date_last_media_added: 0, run_time_ms: 0,
         }
     }
 }
