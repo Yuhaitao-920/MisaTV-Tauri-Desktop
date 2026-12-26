@@ -10,6 +10,7 @@ import {
 } from '../search-query';
 import { SearchRound, isSearchCancelled } from '../search-round';
 import { buildPinyinIndex } from '../pinyin-match';
+import { upstreamV347Copy } from '../v347-page-interaction';
 import { renderUpstreamCopy } from '../v339-upstream-ui';
 import { v338CopyOf } from '../v338-upstream-copy';
 import { variantsFor, variantIdentity, variantSourceLabel, variantSubtitle } from '../source-variants';
@@ -104,7 +105,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     el.innerHTML = `<div class="dialog">
       <h2>查看搜索语法</h2>
       <p>支持按站点、年份、类型、地区过滤与排除词，多条件以空格分隔：</p>
-      <div class="set-mini-hint">@站点名　只在指定站点搜索<br>year:2024　按年份过滤<br>type:电影 / 剧集 / 动漫　按类型过滤<br>area:中国大陆 / 美国 / 日本　按地区过滤<br>-词　排除包含该词的条目</div>
+      <div class="set-mini-hint">${escapeHtml(upstreamV347Copy('year:2024　限定年份') || 'year:2024　限定年份')}<br>${escapeHtml(upstreamV347Copy('type:电影　限定类型') || 'type:电影　限定类型')}<br>${escapeHtml(upstreamV347Copy('area:大陆　限定地区') || 'area:大陆　限定地区')}<br>${escapeHtml(upstreamV347Copy('-预告　排除关键词') || '-预告　排除关键词')}<br>@站点名　只在指定站点搜索</div>
       <div class="dialog__actions"><button class="btn-primary" data-close>知道了</button></div>
     </div>`;
     document.body.appendChild(el);

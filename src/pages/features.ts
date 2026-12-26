@@ -31,6 +31,7 @@ import { openV343AtomsPanel } from '../v343-upstream-atoms';
 import { openV344StructPanel, upstreamStructSummary } from '../v344-upstream-structure';
 import { openV345CallsPanel, upstreamCallSummary } from '../v345-upstream-calls';
 import { openV346SettingsErrorPanel, upstreamSettingsSummary } from '../v346-settings-error';
+import { openV347PageInteractionPanel, upstreamV347Summary, upstreamV347Copy } from '../v347-page-interaction';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -241,6 +242,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游结构化 API 与样式契约对照（v3.44）<small>${upstreamStructSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v344-upstream-structure">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游调用级与枚举值契约对照（v3.45）<small>${upstreamCallSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v345-upstream-calls">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游设置页与统一错误分类对照（v3.46）<small>${upstreamSettingsSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v346-settings-error">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游页面 1:1 交互入口对照（v3.47）<small>${upstreamV347Summary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v347-page-interaction">进入 ›</button></div>
         </div>
       </section>
 
@@ -569,12 +571,20 @@ export async function netdiskShareDialog(handlers: FeatureHandlers, prefillUrl =
       ? (accountOf(accounts, provider)!.cookie || accountOf(accounts, provider)!.token || accountOf(accounts, provider)!.session || '')
       : '';
     // 光鸭分享走免登录游客链路（对齐上游 guangya_share.dart），不需要 Cookie。
-    if (provider !== 'guangya' && !cookie) { result.textContent = '请先登录该网盘或粘贴 Cookie'; return; }
+    const providerName = NETDISK_NAMES[provider] || provider;
+    const bindTpl = upstreamV347Copy('请先绑定${widget.label}账号') || '请先绑定${widget.label}账号';
+    const countTpl = upstreamV347Copy('} ${entries.length} 个视频') || '} ${entries.length} 个视频';
+    const countSource = upstreamV347Copy('${widget.label}${_supportsGuest || widget.provider == "baidu" ? "网盘" : ""} · ${listing.truncated ?') || '';
+    if (provider !== 'guangya' && !cookie) {
+      result.textContent = `${bindTpl.replace('${widget.label}', providerName)}（或粘贴 Cookie）`;
+      return;
+    }
     result.textContent = '解析中…';
     try {
       const files: ShareFile[] = sortByEpisodeName(await netdiskResolve(provider, url, cookie));
+      const countText = countTpl.replace(/^\}\s*/, '').replace('${entries.length}', String(files.length));
       result.innerHTML = files.length
-        ? files.map((f) => `
+        ? `<div class="v338-meta" title="${esc(countSource)}">${esc(providerName)}网盘 · 共 ${esc(countText)}</div>` + files.map((f) => `
             <div class="list-row" data-stream="${esc(f.downloadUrl)}" data-name="${esc(f.name)}">
               <div class="list-row__thumb">🎬</div>
               <div class="list-row__body"><div class="list-row__title">${esc(f.name)}</div><div class="list-row__sub">${formatSize(f.size)}</div></div>
@@ -1163,6 +1173,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v344-upstream-structure') openV344StructPanel();
           else if (feat === 'v345-upstream-calls') openV345CallsPanel();
           else if (feat === 'v346-settings-error') openV346SettingsErrorPanel();
+          else if (feat === 'v347-page-interaction') openV347PageInteractionPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1233,6 +1244,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v344-upstream-structure') openV344StructPanel();
       else if (feature === 'v345-upstream-calls') openV345CallsPanel();
       else if (feature === 'v346-settings-error') openV346SettingsErrorPanel();
+      else if (feature === 'v347-page-interaction') openV347PageInteractionPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

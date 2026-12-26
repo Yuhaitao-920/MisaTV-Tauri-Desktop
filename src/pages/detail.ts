@@ -6,6 +6,20 @@ import { canonicalEpisodeTokenForName } from '../matching-rules';
 import { compareEpisodeNames } from '../drive-rules';
 import { copyableText } from '../shortcuts';
 import { openAssociationHistoryDialog } from '../v336-panels';
+import { upstreamV347Copy } from '../v347-page-interaction';
+
+/** 对齐上游 detail_page.dart 的导演/主演 credits 口径（双空格 + 豆瓣前 4 位回退）。 */
+export function upstreamDetailCredits(vod?: Vod | null): string {
+  const directorTpl = upstreamV347Copy('导演 ${detail.director}') || '导演 ${detail.director}';
+  const actorTpl = upstreamV347Copy('主演 ${detail.actor}') || '主演 ${detail.actor}';
+  const douban = (vod as unknown as { douban?: { directors?: string[]; actors?: string[] } } | null)?.douban;
+  const director = (vod?.director || '').trim() || (douban?.directors?.length ? douban.directors.join(' / ') : '');
+  const actor = (vod?.actor || '').trim() || (douban?.actors?.length ? douban.actors.slice(0, 4).join(' / ') : '');
+  return [
+    director ? directorTpl.replace('${detail.director}', director) : '',
+    actor ? actorTpl.replace('${detail.actor}', actor) : '',
+  ].filter(Boolean).join('   ·   ');
+}
 
 export function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -147,7 +161,7 @@ export function renderDetail(title: string, vod: Vod | null, blockedLines: strin
               <span class="detail-tag detail-tag--score">豆瓣 0.0</span>
               <span class="detail-tag">共 ${lines.length || 1} 个盘</span>
             </div>
-            <div class="detail-meta">导演 ${escapeHtml(vod?.director || '未知')} · 主演 ${escapeHtml(vod?.actor || '未知')}</div>
+            <div class="detail-meta">${escapeHtml(upstreamDetailCredits(vod) || '导演  未知 · 主演  未知')}</div>
             <div class="detail-desc detail-desc--clamp">${escapeHtml(vod?.content ?? '详情信息由站源与豆瓣元数据补全后显示。')}</div>
             <button class="detail-expand" data-detail-expand>展开</button>
             <div class="detail-actions">

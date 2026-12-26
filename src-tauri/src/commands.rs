@@ -7258,3 +7258,10 @@ pub fn v346_settings_error_parity_ops_handle(input_json: String) -> Result<serde
         .map_err(|e| format!("invalid v346_settings_error_parity_ops input: {e}"))?;
     Ok(services::v346_settings_error_parity_ops::handle(&q))
 }
+
+#[tauri::command]
+pub fn v347_page_interaction_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v347_page_interaction_ops input: {e}"))?;
+    Ok(services::v347_page_interaction_ops::handle(&q))
+}

@@ -2664,3 +2664,12 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .v340-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 9999;
   padding: 9px 16px; border-radius: 10px; background: var(--card); color: var(--text);
   border: 1px solid var(--divider); box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 13px; }
+
+/* ===== v3.47：上游页面 1:1 交互入口对照面板 ===== */
+.v347-page-matrix { display: flex; flex-wrap: wrap; gap: 6px; max-height: 128px; overflow: auto; margin: 8px 0 10px; }
+.v347-page-chip { font-size: 11px; padding: 4px 8px; }
+.v347-page-chip small { color: var(--text-faint); margin-left: 4px; }
+.v347-page-chip.is-on { border-color: var(--accent); color: var(--accent); }
+.v347-badge { font-size: 10px; padding: 2px 6px; border-radius: 6px; flex: 0 0 auto; }
+.v347-badge.is-ok { background: rgba(46,160,67,.14); color: #2ea043; }
+.v347-badge.is-miss { background: rgba(224,72,61,.16); color: #e0483d; }
