@@ -684,6 +684,56 @@ pub struct AppSettings {
     /// 每个 JAR 源的常驻 JVM 上限（对齐上游 features_page.dart）。
     #[serde(default = "default_jvm_jar_limit")]
     pub jvm_jar_limit: i32,
+
+    // ==== v3.51：上游 PlayerSettings 剩余 10 个真实设置字段（models/user_data.dart）====
+    /// 自动连播下一集（上游默认 true）。
+    #[serde(default = "default_true")]
+    pub auto_play_next: bool,
+    /// 使用 FFmpeg 解码（上游默认 true）。
+    #[serde(default = "default_true")]
+    pub use_ffmpeg: bool,
+    /// TV 渲染高度档位：0 自动 / 720 / 1080（上游仅接受这三个值）。
+    #[serde(default, deserialize_with = "deserialize_tv_render_height")]
+    pub tv_render_height: i32,
+    /// 记住播放进度（上游默认 true）。
+    #[serde(default = "default_true")]
+    pub remember_progress: bool,
+    /// 弹出独立播放窗口（沉浸观影模式下不生效，上游默认 false）。
+    #[serde(default)]
+    pub pop_out_player: bool,
+    /// 鼠标移动唤出控制栏（上游默认 true）。
+    #[serde(default = "default_true")]
+    pub chrome_on_mouse_move: bool,
+    /// 小窗任意位置可拖动（上游默认 false）。
+    #[serde(default)]
+    pub mini_window_drag_anywhere: bool,
+    /// 允许网盘访客分享链接（上游默认 false）。
+    #[serde(default)]
+    pub drive_guest_links: bool,
+    /// 音频响度标准化（上游默认 false）。
+    #[serde(default)]
+    pub audio_normalize: bool,
+    /// 用户是否手动调过播放缓冲（旧配置缺省 false，沿用历史缓冲口径）。
+    #[serde(default)]
+    pub buffer_tuned: bool,
+}
+
+/// 上游 `PlayerSettings.kDefaultHoldToSpeedRate`：长按画面倍速默认值。
+pub const K_DEFAULT_HOLD_TO_SPEED_RATE: f64 = 1.5;
+/// 上游 `ParseBean.kLiveUaHelper`：直播源自定义 UA 的帮助文案。
+pub const K_LIVE_UA_HELPER: &str = "只作用于当前这一条直播源。留空 = 自动：已知服务（如 live.ottiptv.cc）用其指定 UA，其余用 okhttp/3.12.0。列表与频道流都会带上它。";
+/// 上游 `PlayerSettings.kUnsetBossKey`：未设置老板键（空串，不注册全局热键）。
+pub const K_UNSET_BOSS_KEY: &str = "";
+/// 上游 `PlayerSettings._legacyBossKeyOff`：旧版本「关闭」值，归一到 kUnsetBossKey。
+pub const LEGACY_BOSS_KEY_OFF: &str = "off";
+
+fn deserialize_tv_render_height<'de, D>(de: D) -> Result<i32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = Option::<serde_json::Value>::deserialize(de)?;
+    let n = v.and_then(|x| x.as_i64().or_else(|| x.as_u64().map(|u| u as i64))).unwrap_or(0);
+    Ok(if n == 720 || n == 1080 { n as i32 } else { 0 })
 }
 
 /// 一条「接口 → UA」规则（对齐上游 LiveUaRule）。
@@ -922,6 +972,16 @@ impl Default for AppSettings {
             jvm_warm_keepalive: false,
             js_spider_parallel: false,
             jvm_jar_limit: 2,
+            auto_play_next: true,
+            use_ffmpeg: true,
+            tv_render_height: 0,
+            remember_progress: true,
+            pop_out_player: false,
+            chrome_on_mouse_move: true,
+            mini_window_drag_anywhere: false,
+            drive_guest_links: false,
+            audio_normalize: false,
+            buffer_tuned: false,
         }
     }
 }
@@ -966,6 +1026,9 @@ pub struct HistoryItem {
     /// 详情请求 ID（对齐上游 detailRequestId），蜘蛛回源时用。
     #[serde(default)]
     pub detail_request_id: String,
+    /// 成员备份历史条目的详情回源 ID（对齐上游 member_backup_service.dart::detailLookupId）。
+    #[serde(default)]
+    pub detail_lookup_id: String,
     /// 线路标识（对齐上游 flag）。
     #[serde(default)]
     pub flag: String,

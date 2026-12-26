@@ -153,6 +153,7 @@ import { openV347PageInteractionPanel } from './v347-page-interaction';
 import { openV348ImmersiveInteractionPanel } from './v348-immersive-interaction';
 import { openV349UpstreamModelsPanel } from './v349-upstream-models';
 import { openV350ModelFieldsPanel } from './v350-upstream-model-fields';
+import { openV351JsonParityPanel } from './v351-upstream-json-parity';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4538,6 +4539,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v349-upstream-models':
       openV349UpstreamModelsPanel();
+      return;
+    case 'v351-upstream-json-parity':
+      openV351JsonParityPanel();
       return;
     case 'v350-upstream-model-fields':
       openV350ModelFieldsPanel();

@@ -127,6 +127,33 @@ pub fn session_decision(provider: &str, status: i64, body: &str, set_cookies: &[
     })
 }
 
+/// 上游 `spider_env.dart::_syncCloudDrive`：凭据键完全由当前绑定状态决定，
+/// 解绑后必须先清掉旧 Cookie，再按绑定状态注入（迅雷三键同源、光鸭两键同源）。
+pub fn spider_env_cookie_object(existing: &Value, cookies: &std::collections::HashMap<String, String>) -> Value {
+    let mut obj = existing.as_object().cloned().unwrap_or_default();
+    for key in [
+        "quarkCookie", "ucCookie", "baiduCookie", "115Cookie", "biliCookie",
+        "xunleiToken", "xunleiCookie", "thunderCookie", "guangyaToken", "guangyaCookie",
+    ] {
+        obj.remove(key);
+    }
+    let get = |name: &str| cookies.get(name).map(|s| s.trim()).unwrap_or("").to_string();
+    let (quark, uc, baidu, pan115, bili, thunder, guangya) = (
+        get("quark"), get("uc"), get("baidu"), get("115"), get("bili"), get("thunder"), get("guangya"),
+    );
+    for (key, val) in [
+        ("quarkCookie", quark), ("ucCookie", uc), ("baiduCookie", baidu),
+        ("115Cookie", pan115), ("biliCookie", bili),
+        ("xunleiToken", thunder.clone()), ("xunleiCookie", thunder.clone()), ("thunderCookie", thunder),
+        ("guangyaToken", guangya.clone()), ("guangyaCookie", guangya),
+    ] {
+        if !val.is_empty() {
+            obj.insert(key.to_string(), json!(val));
+        }
+    }
+    Value::Object(obj)
+}
+
 pub fn handle(q: &Value) -> Value {
     let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("");
     let cookies: Vec<String> = q
@@ -144,6 +171,12 @@ pub fn handle(q: &Value) -> Value {
             &cookies,
             s("cookie"),
         )),
+        "spiderEnvCookieObject" => {
+            let map = q.get("cookies").and_then(Value::as_object)
+                .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect())
+                .unwrap_or_default();
+            json!({ "object": spider_env_cookie_object(q.get("existing").unwrap_or(&Value::Null), &map) })
+        }
         _ => json!({ "error": "unknown action" }),
     }
 }
@@ -182,5 +215,26 @@ mod tests {
         assert_eq!(baidu_guest["valid"], false);
         let baidu_temp = session_decision("baidu", 200, r#"{"errno":-2}"#, &[], "BDUSS=x");
         assert!(baidu_temp["valid"].is_null());
+    }
+
+    #[test]
+    fn spider_env_cookies_clear_on_unbind_and_mirror_aliases() {
+        let old = json!({"keep": 1, "quarkCookie": "stale", "xunleiToken": "stale"});
+        let empty: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+        let cleared = spider_env_cookie_object(&old, &empty);
+        assert_eq!(cleared["keep"], 1);
+        assert!(cleared.get("quarkCookie").is_none());
+        assert!(cleared.get("xunleiToken").is_none());
+        let mut bound = std::collections::HashMap::new();
+        bound.insert("quark".into(), "q=1".into());
+        bound.insert("thunder".into(), "t=2".into());
+        bound.insert("guangya".into(), "g=3".into());
+        let out = spider_env_cookie_object(&cleared, &bound);
+        assert_eq!(out["quarkCookie"], "q=1");
+        assert_eq!(out["xunleiToken"], "t=2");
+        assert_eq!(out["xunleiCookie"], "t=2");
+        assert_eq!(out["thunderCookie"], "t=2");
+        assert_eq!(out["guangyaToken"], "g=3");
+        assert_eq!(out["guangyaCookie"], "g=3");
     }
 }

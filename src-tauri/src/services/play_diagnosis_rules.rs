@@ -157,6 +157,42 @@ pub fn active_request_id_for(active_by_member: &BTreeMap<String, i64>, member_ke
     active_by_member.get(member_key).copied()
 }
 
+/// 上游 `services/diagnostics/play_diagnosis.dart` 的统计快照与建议码。
+#[derive(Debug, Clone, Default)]
+pub struct DiagnosisCounters {
+    pub request_success: i64,
+    pub request_failed: i64,
+    pub request_cancelled: i64,
+    pub playback_interrupted: i64,
+    pub observed_playback_samples: i64,
+    pub unobserved_playback_samples: i64,
+    pub suggestions: Vec<String>,
+}
+
+impl DiagnosisCounters {
+    pub fn request_denominator(&self) -> i64 {
+        self.request_success + self.request_failed
+    }
+
+    pub fn request_success_rate(&self) -> Option<f64> {
+        let denom = self.request_denominator();
+        if denom == 0 { None } else { Some(self.request_success as f64 / denom as f64) }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "requestSuccess": self.request_success,
+            "requestFailed": self.request_failed,
+            "requestCancelled": self.request_cancelled,
+            "playbackInterrupted": self.playback_interrupted,
+            "observedPlaybackSamples": self.observed_playback_samples,
+            "unobservedPlaybackSamples": self.unobserved_playback_samples,
+            "requestSuccessRate": self.request_success_rate(),
+            "suggestions": self.suggestions,
+        })
+    }
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = match q.get("action") {
         Some(Value::String(a)) => a.as_str(),
@@ -220,5 +256,22 @@ mod tests {
         assert!(mark_stage(&mut stages, "parse", "end", 200, false));
         assert!(!mark_stage(&mut stages, "parse", "start", 300, false));
         assert_eq!(stages["parse"]["state"], "completed");
+    }
+
+    #[test]
+    fn diagnosis_counters_emit_upstream_stat_keys() {
+        let c = DiagnosisCounters {
+            request_success: 9, request_failed: 1, request_cancelled: 2,
+            playback_interrupted: 3, observed_playback_samples: 40,
+            unobserved_playback_samples: 5, suggestions: vec!["switchLine".into()],
+        };
+        assert_eq!(c.request_denominator(), 10);
+        assert_eq!(c.request_success_rate(), Some(0.9));
+        let v = c.to_json();
+        assert_eq!(v["requestSuccess"], 9);
+        assert_eq!(v["playbackInterrupted"], 3);
+        assert_eq!(v["observedPlaybackSamples"], 40);
+        assert_eq!(v["suggestions"][0], "switchLine");
+        assert_eq!(DiagnosisCounters::default().request_success_rate(), None);
     }
 }

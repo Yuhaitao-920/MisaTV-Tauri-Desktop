@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use tauri::AppHandle;
 use url::Url;
 
-use super::download::{client, finish, report_stage};
+use super::download::{client, finish, report_stage_fingerprint};
 
 const MAX_PLAYLIST_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_KEY_BYTES: u64 = 64 * 1024;
@@ -513,6 +513,8 @@ fn iv_for(seg: &HlsSegment) -> Result<[u8; 16], String> {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HlsResume {
+    /// 上游 `DownloadResume.hlsFingerprint`，兼容旧版 `fingerprint` 键。
+    #[serde(rename = "hlsFingerprint", alias = "fingerprint")]
     fingerprint: String,
     completed_segments: usize,
     completed_bytes: u64,
@@ -606,7 +608,7 @@ async fn download_hls_inner(
     key: String,
 ) -> Result<(), String> {
     let report_err = |code: &str, msg: &str, received: u64, total: u64, part: &str, stage: &str| {
-        report_stage(&app, &id, &title, "failed", code, received, total, part, stage, "");
+        report_stage_fingerprint(&app, &id, &title, "failed", code, received, total, part, stage, "", "");
         msg.to_string()
     };
 
@@ -677,7 +679,7 @@ async fn download_hls_inner(
         clear_resume(&dir, &key);
     }
     let stage = |done: usize| format!("下载分片 {done}/{total_segments}");
-    report_stage(&app, &id, &title, "downloading", "", received, 0, &part_str, &stage(completed), "");
+    report_stage_fingerprint(&app, &id, &title, "downloading", "", received, 0, &part_str, &stage(completed), "", &fingerprint);
 
     let mut file = match if completed > 0 {
         OpenOptions::new().append(true).open(&part)
@@ -719,7 +721,7 @@ async fn download_hls_inner(
                 completed_bytes: last_persisted,
             });
             let (st, code) = if ctrl == 2 { ("cancelled", "cancelled") } else { ("paused", "paused") };
-            report_stage(&app, &id, &title, st, code, last_persisted, 0, &part_str, &stage(idx), "");
+            report_stage_fingerprint(&app, &id, &title, st, code, last_persisted, 0, &part_str, &stage(idx), "", &fingerprint);
             return Ok(());
         }
         let seg = &playlist.segments[idx];
@@ -774,7 +776,7 @@ async fn download_hls_inner(
         received += data.len() as u64;
         last_persisted = received;
         let done = idx + 1;
-        report_stage(&app, &id, &title, "downloading", "", received, 0, &part_str, &stage(done), "");
+        report_stage_fingerprint(&app, &id, &title, "downloading", "", received, 0, &part_str, &stage(done), "", &fingerprint);
         save_resume(&dir, &key, &HlsResume {
             fingerprint: fingerprint.clone(),
             completed_segments: done,
@@ -808,7 +810,7 @@ async fn download_hls_inner(
     if let Err(e) = fs::rename(&part, &final_path) {
         return Err(report_err("other", &e.to_string(), last_persisted, 0, &part_str, "写入目标"));
     }
-    report_stage(&app, &id, &title, "completed", "", last_persisted, last_persisted, &final_str, "已完成", &digest);
+    report_stage_fingerprint(&app, &id, &title, "completed", "", last_persisted, last_persisted, &final_str, "已完成", &digest, &fingerprint);
     Ok(())
 }
 

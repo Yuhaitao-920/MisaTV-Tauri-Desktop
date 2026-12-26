@@ -167,8 +167,43 @@ pub fn trusted_read(
     })
 }
 
+/// 上游 `migration_drill.dart` 的清除版本判定：`clearAtMs` + `clearScopePrefix`
+/// 与 `syncVersion` 字符串版本。旧键只有在清除时间之后更新、且不在清除作用域内才保留。
+pub fn parse_clear_policy(map: &Value) -> Value {
+    let clear_at_ms = map.get("clearAtMs").and_then(Value::as_i64);
+    let clear_scope = map
+        .get("clearScopePrefix")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let sync_version = map
+        .get("syncVersion")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    json!({
+        "clearAtMs": clear_at_ms,
+        "clearScopePrefix": clear_scope,
+        "syncVersion": sync_version,
+    })
+}
+
+pub fn legacy_key_cleared(policy: &Value, legacy_key: &str, updated_at_ms: i64) -> bool {
+    let Some(clear_at) = policy.get("clearAtMs").and_then(Value::as_i64) else {
+        return false;
+    };
+    let prefix = policy.get("clearScopePrefix").and_then(Value::as_str).unwrap_or("");
+    updated_at_ms <= clear_at && (prefix.is_empty() || legacy_key.starts_with(prefix))
+}
+
 pub fn handle(q: &Value) -> Value {
     match s(q, "action") {
+        "parseClearPolicy" => parse_clear_policy(q.get("map").unwrap_or(&Value::Null)),
+        "legacyKeyCleared" => json!({ "cleared": legacy_key_cleared(
+            q.get("policy").unwrap_or(&Value::Null),
+            s(q, "legacyKey"),
+            q.get("updatedAtMs").and_then(Value::as_i64).unwrap_or(0),
+        ) }),
         "parseLegacyRecord" => match parse_legacy_record(q.get("record").unwrap_or(&Value::Null)) {
             Some(v) => json!({ "ok": true, "record": v }),
             None => json!({ "ok": false, "error": "旧记录字段非法" }),
@@ -235,5 +270,15 @@ mod tests {
         assert_eq!(out["memberWritesPaused"], true);
         assert_eq!(trusted_read(false, false, false, true, true, false)["source"], "recoveryCopy");
         assert_eq!(trusted_read(false, true, false, true, false, true)["failurePoint"], "crashBeforePointerSwitch");
+    }
+
+    #[test]
+    fn clear_policy_scopes_legacy_keys() {
+        let policy = parse_clear_policy(&json!({"clearAtMs": 1000, "clearScopePrefix": "ls:[\"fav\"", "syncVersion": "v2"}));
+        assert_eq!(policy["syncVersion"], "v2");
+        assert_eq!(policy["clearAtMs"], 1000);
+        assert!(legacy_key_cleared(&policy, "ls:[\"fav\",\"a\"]", 900));
+        assert!(!legacy_key_cleared(&policy, "ls:[\"hist\",\"a\"]", 900));
+        assert!(!legacy_key_cleared(&policy, "ls:[\"fav\",\"a\"]", 1001));
     }
 }

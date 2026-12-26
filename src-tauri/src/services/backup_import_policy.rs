@@ -314,7 +314,7 @@ fn valid_history_item(raw: &Value) -> bool {
         }
     }
     for field in [
-        "sourceKey", "sourceName", "vodId", "detailRequestId", "pic", "remarks",
+        "sourceKey", "sourceName", "vodId", "detailRequestId", "detailLookupId", "pic", "remarks",
         "flag", "episodeName", "url", "rawUrl",
     ] {
         if let Some(v) = m.get(field) {

@@ -46,9 +46,13 @@ pub fn filter_sidecars(sidecars: &[Value]) -> Vec<Value> {
 pub fn decode_payload(raw: &str) -> Option<Value> {
     let parsed: Value = serde_json::from_str(raw).ok()?;
     let kind = s(&parsed, "kind");
-    let session = parsed.get(kind).cloned()?;
+    let mut session = parsed.get(kind).cloned()?;
     if kind != "vod" && kind != "live" {
         return None;
+    }
+    // 上游 `PlayerWindowSession.fromJson`：缺省补 `initialGroup: ''`。
+    if let Some(obj) = session.as_object_mut() {
+        obj.entry("initialGroup".to_string()).or_insert_with(|| json!(""));
     }
     Some(json!({ "kind": kind, "session": session }))
 }
@@ -75,6 +79,7 @@ pub fn handle(q: &Value) -> Value {
                 "viewerId": s(sess, "viewerId"),
                 "viewerSessionId": s(sess, "viewerSessionId"),
                 "versionId": s(sess, "versionId"),
+                "initialGroup": s(sess, "initialGroup"),
                 "ephemeral": sess.get("ephemeral").and_then(Value::as_bool).unwrap_or(false),
                 "loadFullDetail": sess.get("loadFullDetail").and_then(Value::as_bool).unwrap_or(false),
             })
@@ -114,6 +119,9 @@ mod tests {
         let decoded = decode_payload(&raw).unwrap();
         assert_eq!(decoded["kind"], "vod");
         assert_eq!(decoded["session"]["viewerId"], "m1");
+        assert_eq!(decoded["session"]["initialGroup"], "");
         assert!(decode_payload(r#"{"kind":"other"}"#).is_none());
+        let with_group = decode_payload(&encode_payload("vod", &json!({"initialGroup": "分组A"}))).unwrap();
+        assert_eq!(with_group["session"]["initialGroup"], "分组A");
     }
 }

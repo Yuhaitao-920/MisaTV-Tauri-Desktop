@@ -76,7 +76,7 @@ pub fn parse_douban_explore_items(root: &Value, media_type: &str) -> Vec<Value> 
         let pic = raw.get("pic").unwrap_or(&Value::Null);
         let mut cover = if pic.is_object() {
             let large = s(pic, "large").to_string();
-            if large.is_empty() { s(pic, "normal").to_string() } else { large }
+            if large.is_empty() { s(pic, "normal").to_string() } else { large.to_string() }
         } else {
             String::new()
         };
@@ -125,7 +125,7 @@ pub fn parse_douban_collection_items(root: &Value, media_type: &str) -> Vec<Valu
         let pic = raw.get("pic").unwrap_or(&Value::Null);
         let mut cover = if pic.is_object() {
             let large = s(pic, "large").to_string();
-            if large.is_empty() { s(pic, "normal").to_string() } else { large }
+            if large.is_empty() { s(pic, "normal").to_string() } else { large.to_string() }
         } else {
             String::new()
         };
@@ -349,10 +349,97 @@ pub fn parse_douban_recommendations(root: &Value) -> Vec<Value> {
     out
 }
 
+/// 上游 `parseDoubanSearchItems`：`more_url` 与 `labels` 判定剧集/电影。
+pub fn parse_douban_search_items(root: &Value) -> Vec<Value> {
+    let rows = root.as_array().or_else(|| root.get("items").and_then(Value::as_array));
+    let Some(rows) = rows else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for raw in rows {
+        let url = s(raw, "url");
+        let mut id = s(raw, "id").trim().to_string();
+        if !(id.len() >= 5 && is_digits(&id)) {
+            if let Some(idx) = url.find("/subject/") {
+                let tail = &url[idx + "/subject/".len()..];
+                let digits: String = tail.chars().take_while(|c| c.is_ascii_digit()).collect();
+                id = digits;
+            }
+        }
+        if !(id.len() >= 5 && is_digits(&id)) || !seen.insert(id.clone()) {
+            continue;
+        }
+        let title = clean_douban_search_title(&s(raw, "title"));
+        if title.is_empty() {
+            continue;
+        }
+        let more_url = s(raw, "more_url");
+        let mut is_tv = more_url.contains("is_tv:'1'") || more_url.contains("is_tv: \"1\"");
+        if !is_tv {
+            if let Some(labels) = raw.get("labels").and_then(Value::as_array) {
+                is_tv = labels.iter().any(|l| {
+                    let text = s(l, "text");
+                    text.contains("剧集") || text.contains("综艺")
+                });
+            }
+        }
+        let pic = raw.get("pic").unwrap_or(&Value::Null);
+        let poster = if pic.is_object() {
+            let large = s(pic, "large");
+            if large.is_empty() { s(pic, "normal").to_string() } else { large.to_string() }
+        } else {
+            s(raw, "cover_url").to_string()
+        };
+        out.push(json!({
+            "id": id,
+            "title": title,
+            "year": year_from_card_subtitle(&s(raw, "card_subtitle")),
+            "poster": poster.trim(),
+            "mediaType": if is_tv { "tv" } else { "movie" },
+            "moreUrl": more_url,
+        }));
+    }
+    out
+}
+
+fn as_i64(v: Option<&Value>) -> i64 {
+    v.and_then(|x| x.as_i64().or_else(|| x.as_u64().map(|u| u as i64)))
+        .unwrap_or(0)
+}
+
+/// 上游 `parseDoubanReviews`：`abstract` 220 字单行、`useful_count`、`comments_count`、`create_time`。
+pub fn parse_douban_reviews(root: &Value) -> Vec<Value> {
+    let rows = root.as_array().or_else(|| root.get("reviews").and_then(Value::as_array));
+    let Some(rows) = rows else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for raw in rows {
+        let id = s(raw, "id").trim().to_string();
+        let title = s(raw, "title").trim().to_string();
+        if id.is_empty() || title.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let rating = raw.get("rating").and_then(|r| r.get("value").and_then(Value::as_f64));
+        let author = s(raw.get("user").unwrap_or(&Value::Null), "name").trim().to_string();
+        out.push(json!({
+            "id": id,
+            "title": title,
+            "abstract": one_line_text(&s(raw, "abstract"), 220),
+            "rating": rating,
+            "usefulCount": as_i64(raw.get("useful_count")),
+            "commentsCount": as_i64(raw.get("comments_count")),
+            "author": author,
+            "date": s(raw, "create_time").trim(),
+        }));
+    }
+    out
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let empty = json!({});
     match action {
+        "parseSearchItems" => json!({ "items": parse_douban_search_items(q.get("json").unwrap_or(&empty)) }),
+        "parseReviews" => json!({ "items": parse_douban_reviews(q.get("json").unwrap_or(&empty)) }),
         "buildExploreUrl" => json!({ "url": build_explore_url(s(q, "mediaType"), q.get("query").unwrap_or(&empty)) }),
         "parseExploreItems" => json!({ "items": parse_douban_explore_items(q.get("json").unwrap_or(&empty), s(q, "mediaType")) }),
         "parseCollectionItems" => json!({ "items": parse_douban_collection_items(q.get("json").unwrap_or(&empty), s(q, "mediaType")) }),
@@ -446,5 +533,37 @@ mod tests {
         ]}));
         assert_eq!(recs.len(), 1);
         assert_eq!(recs[0]["year"], 2025);
+    }
+
+    #[test]
+    fn search_items_use_more_url_and_labels() {
+        let raw = json!({"items": [
+            {"id": "1234567", "title": "庆余年 (2019)", "url": "https://movie.douban.com/subject/1234567/",
+             "more_url": "subject_collection/...?is_tv:'1'", "card_subtitle": "2019 / 剧情"},
+            {"id": "", "title": "跨越 subject", "url": "https://movie.douban.com/subject/7654321/",
+             "labels": [{"text": "剧集"}]}
+        ]});
+        let items = parse_douban_search_items(&raw);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["mediaType"], "tv");
+        assert_eq!(items[0]["moreUrl"], "subject_collection/...?is_tv:'1'");
+        assert_eq!(items[1]["id"], "7654321");
+        assert_eq!(items[1]["mediaType"], "tv");
+    }
+
+    #[test]
+    fn reviews_read_abstract_and_counts() {
+        let raw = json!({"reviews": [
+            {"id": "r1", "title": "好看", "abstract": " 第一行 \n 第二行 ",
+             "useful_count": 12, "comments_count": 3, "create_time": "2026-01-02",
+             "rating": {"value": 8.5}, "user": {"name": "影迷"}}
+        ]});
+        let items = parse_douban_reviews(&raw);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["abstract"], "第一行 第二行");
+        assert_eq!(items[0]["usefulCount"], 12);
+        assert_eq!(items[0]["commentsCount"], 3);
+        assert_eq!(items[0]["date"], "2026-01-02");
+        assert_eq!(items[0]["author"], "影迷");
     }
 }

@@ -132,6 +132,39 @@ pub struct DeleteOutcome {
     pub message: String,
 }
 
+/// 上游 `DownloadDeleteOutcome` / `DownloadCleanupSummary` 的 JSON 口径：
+/// `removedRecord` / `deletedFile` / `removedRecords` / `deletedFiles` /
+/// `cacheReclaimedBytes` / `activeTask`。
+/// `skipped = !removedRecord && !deletedFile && !retryable`。
+pub fn delete_outcome_view(outcome: &DeleteOutcome, retryable: bool) -> serde_json::Value {
+    let removed_record = outcome.allowed;
+    let deleted_file = outcome.deleted;
+    serde_json::json!({
+        "allowed": outcome.allowed,
+        "removedRecord": removed_record,
+        "deletedFile": deleted_file,
+        "reclaimedBytes": outcome.reclaimed_bytes,
+        "skipped": !removed_record && !deleted_file && !retryable,
+        "reason": outcome.reason,
+        "message": outcome.message,
+    })
+}
+
+pub fn cleanup_summary(active_task: bool, outcomes: &[serde_json::Value]) -> serde_json::Value {
+    let removed_records = outcomes.iter().filter(|o| o.get("removedRecord").and_then(serde_json::Value::as_bool).unwrap_or(false)).count();
+    let deleted_files = outcomes.iter().filter(|o| o.get("deletedFile").and_then(serde_json::Value::as_bool).unwrap_or(false)).count();
+    let cache_reclaimed_bytes: u64 = outcomes
+        .iter()
+        .map(|o| o.get("reclaimedBytes").and_then(serde_json::Value::as_u64).unwrap_or(0))
+        .sum();
+    serde_json::json!({
+        "activeTask": active_task,
+        "removedRecords": removed_records,
+        "deletedFiles": deleted_files,
+        "cacheReclaimedBytes": cache_reclaimed_bytes,
+    })
+}
+
 /// 删除判定所需的记录视图（与 `download.rs` 的任务元数据解耦，便于单测）。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -644,5 +677,20 @@ mod tests {
         assert!(snapshot_matches(Some(&a), &a));
         assert!(!snapshot_matches(Some(&a), &b));
         assert!(snapshot_matches(None, &b));
+    }
+
+    #[test]
+    fn delete_outcome_and_cleanup_summary_match_upstream() {
+        let ok = DeleteOutcome { allowed: true, deleted: true, reclaimed_bytes: 1024, reason: String::new(), message: String::new() };
+        let blocked = DeleteOutcome { allowed: false, deleted: false, reclaimed_bytes: 0, reason: "protectedRetained".into(), message: "保留".into() };
+        let views = vec![delete_outcome_view(&ok, false), delete_outcome_view(&blocked, false)];
+        assert_eq!(views[0]["removedRecord"], true);
+        assert_eq!(views[0]["deletedFile"], true);
+        assert_eq!(views[1]["skipped"], true);
+        let sum = cleanup_summary(true, &views);
+        assert_eq!(sum["activeTask"], true);
+        assert_eq!(sum["removedRecords"], 1);
+        assert_eq!(sum["deletedFiles"], 1);
+        assert_eq!(sum["cacheReclaimedBytes"], 1024);
     }
 }

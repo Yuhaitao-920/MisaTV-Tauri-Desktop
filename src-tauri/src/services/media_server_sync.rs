@@ -10,6 +10,7 @@
 //! - `origin = pull` 的报告是从服务器拉取后写回本地的，绝不再发回服务器。
 
 use std::collections::{HashMap, HashSet};
+use serde_json::Value;
 
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +113,50 @@ impl PlaybackReport {
             || self.server_id.is_empty()
             || self.server_user_id.is_empty()
             || self.item_id.is_empty())
+    }
+}
+
+/// 上游 `MediaServerPulledProgress`：从媒体服务器拉取的进度，`pulledAtMs` 标记本地拉取时间。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaServerPulledProgress {
+    #[serde(default)]
+    pub binding_id: String,
+    #[serde(default)]
+    pub item_id: String,
+    #[serde(default)]
+    pub position_ms: i64,
+    #[serde(default)]
+    pub played: bool,
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    #[serde(default)]
+    pub pulled_at_ms: i64,
+}
+
+impl MediaServerPulledProgress {
+    pub fn key(&self) -> String {
+        format!("{}|{}", self.binding_id, self.item_id)
+    }
+
+    pub fn try_from_json(raw: &Value) -> Option<Self> {
+        if !raw.is_object() {
+            return None;
+        }
+        let binding_id = raw.get("bindingId").and_then(Value::as_str).unwrap_or("").to_string();
+        let item_id = raw.get("itemId").and_then(Value::as_str).unwrap_or("").to_string();
+        if binding_id.is_empty() || item_id.is_empty() {
+            return None;
+        }
+        let num = |k: &str| raw.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64))).unwrap_or(0);
+        Some(Self {
+            binding_id,
+            item_id,
+            position_ms: num("positionMs"),
+            played: raw.get("played").and_then(Value::as_bool).unwrap_or(false),
+            updated_at_ms: num("updatedAtMs"),
+            pulled_at_ms: num("pulledAtMs"),
+        })
     }
 }
 
@@ -330,5 +375,17 @@ mod tests {
         assert_eq!(body["ItemId"], "item-1");
         assert_eq!(body["PositionTicks"], 123_450_000);
         assert_eq!(body["Played"], true);
+    }
+
+    #[test]
+    fn pulled_progress_requires_binding_and_item_and_reads_pulled_at_ms() {
+        let p = MediaServerPulledProgress::try_from_json(&serde_json::json!({
+            "bindingId": "b1", "itemId": "i1", "positionMs": 3000,
+            "played": true, "updatedAtMs": 100, "pulledAtMs": 200
+        })).unwrap();
+        assert_eq!(p.key(), "b1|i1");
+        assert_eq!(p.pulled_at_ms, 200);
+        assert_eq!(serde_json::to_value(&p).unwrap()["pulledAtMs"], 200);
+        assert!(MediaServerPulledProgress::try_from_json(&serde_json::json!({"itemId": "i1"})).is_none());
     }
 }

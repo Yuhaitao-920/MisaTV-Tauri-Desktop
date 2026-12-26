@@ -171,6 +171,21 @@ pub fn compress_scope(
 }
 
 /// 仅完整、允许保留、确认为整部资源且封装正确的条目可转离线副本。
+/// 上游 `stream_cache_io.dart` 的 `notConvertibleReason`：不可转离线时给出精确原因。
+pub fn not_convertible_reason(entry: &Value) -> String {
+    if !b(entry, "owned") {
+        "条目归属无法确认（旧版本路径归属记录），不能转为离线副本".into()
+    } else if !b(entry, "complete") || s(entry, "sha256").is_empty() {
+        "缓存条目不完整或缺少校验信息".into()
+    } else if !b(entry, "wholeResource") {
+        "仅完整视频资源可转离线（首片/分片不可转整集）".into()
+    } else if !b(entry, "convertible") {
+        "封装类型不支持转为离线影片".into()
+    } else {
+        String::new()
+    }
+}
+
 pub fn convert_to_offline(key: &str, target_path: &str) -> Value {
     if !stream_cache::is_valid_key(key) {
         return json!({ "ok": false, "bytes": 0, "sha256": "", "failure": "invalidKey", "message": "缓存 key 非法" });
@@ -180,9 +195,11 @@ pub fn convert_to_offline(key: &str, target_path: &str) -> Value {
         return json!({ "ok": false, "bytes": 0, "sha256": "", "failure": "missing", "message": "缓存条目不存在" });
     };
     if !b(entry, "convertible") {
+        let reason = not_convertible_reason(entry);
         return json!({
             "ok": false, "bytes": 0, "sha256": "", "failure": "notConvertible",
-            "message": if !b(entry, "wholeResource") { "仅完整整部资源可转离线" } else { "该缓存不允许转为离线副本" },
+            "notConvertibleReason": reason,
+            "message": if reason.is_empty() { "该缓存不允许转为离线副本" } else { &reason },
         });
     }
     let Some(src) = stream_cache::entry_file(key) else {
@@ -301,5 +318,14 @@ mod tests {
         let p = cache_scope::scope_preview(&e, "m1", true, false, false);
         assert_eq!(p["candidateEntries"], 2);
         assert_eq!(p["candidateBytes"], 300);
+    }
+
+    #[test]
+    fn not_convertible_reason_follows_upstream_priority() {
+        assert!(not_convertible_reason(&json!({"owned": false})).contains("归属无法确认"));
+        assert!(not_convertible_reason(&json!({"owned": true, "complete": false})).contains("不完整"));
+        assert!(not_convertible_reason(&json!({"owned": true, "complete": true, "sha256": "abc", "wholeResource": false})).contains("仅完整视频资源"));
+        assert!(not_convertible_reason(&json!({"owned": true, "complete": true, "sha256": "abc", "wholeResource": true, "convertible": false})).contains("封装类型"));
+        assert_eq!(not_convertible_reason(&json!({"owned": true, "complete": true, "sha256": "abc", "wholeResource": true, "convertible": true})), "");
     }
 }

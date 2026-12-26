@@ -596,6 +596,7 @@ pub fn record_history(store: State<'_, StateStore>, vod: Vod, progress: f64) -> 
             source_name: String::new(),
             vod_id: String::new(),
             detail_request_id: String::new(),
+            detail_lookup_id: String::new(),
             flag: String::new(),
             episode_name: String::new(),
             episode_index: 0,
@@ -3522,6 +3523,7 @@ pub fn update_history_progress(
             source_name,
             vod_id,
             detail_request_id,
+            detail_lookup_id: String::new(),
             flag,
             episode_name,
             episode_index,
@@ -7291,4 +7293,18 @@ pub fn v350_upstream_model_fields_ops_handle(input_json: String) -> Result<serde
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v350_upstream_model_fields_ops input: {e}"))?;
     Ok(services::v350_upstream_model_fields_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v351_upstream_json_parity_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v351_upstream_json_parity_ops input: {e}"))?;
+    Ok(services::v351_upstream_json_parity_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn artwork_json_parity_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid artwork_json_parity input: {e}"))?;
+    Ok(services::artwork_json_parity::handle(&q))
 }

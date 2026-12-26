@@ -114,11 +114,45 @@ pub fn pending_to_tv_json(op: &Value) -> Value {
     Value::Object(out)
 }
 
+/// 上游 `TvAssistMetrics.toJson()` 的 45 个脱敏计数键（不含 `events`）。
+pub const METRIC_KEYS: &[&str] = &[
+    "httpRequests", "httpRejected", "pairAttempts", "pairAccepted", "pairRejected",
+    "pairWrongCode", "pairRateLimited", "switchRequests", "approvals", "rejections",
+    "revokes", "expiries", "memberChanges", "permissionRevokes", "contextInvalidations",
+    "actionsReceived", "actionsExecuted", "actionsAccepted", "actionsRejected",
+    "actionsDeduplicated", "actionsBusy", "actionsUnauthorized", "actionsInvalid",
+    "actionsUnknown", "actionsTargetUnavailable", "actionsLocalConfirmBlocked",
+    "actionsRepeatLimited", "actionsSessionLostAfterAwait",
+    "operationRequests", "operationValidationRejected", "operationPendingCreated",
+    "operationPendingBusy", "operationApplied", "operationAccepted",
+    "operationReceiptUpdated", "operationRejectedByTv", "operationExpired",
+    "operationInvalidated", "operationDeduplicated", "operationSessionLostAfterApply",
+    "operationSubtitleBytesPeak", "operationSubtitleTempCleared",
+    "operationSubtitleTempHeldBytes",
+];
+
+pub fn is_known_metric(name: &str) -> bool {
+    METRIC_KEYS.contains(&name)
+}
+
+/// 上游 `TvAssistMetrics()` 初始全零快照（附 200 条上限事件队列）。
+pub fn default_metrics() -> Value {
+    let mut out = serde_json::Map::new();
+    for k in METRIC_KEYS {
+        out.insert((*k).to_string(), json!(0));
+    }
+    out.insert("events".to_string(), json!([]));
+    Value::Object(out)
+}
+
 /// 指标计数器：有界事件队列 + 显式允许清单。
 pub fn add_metric(metrics: &Value, name: &str, event: Option<&Value>) -> Value {
     let mut out = metrics.clone();
     if !out.is_object() {
         out = json!({});
+    }
+    if !is_known_metric(name) {
+        return out;
     }
     let count = out.get(name).and_then(Value::as_i64).unwrap_or(0) + 1;
     out[name] = json!(count);
@@ -156,6 +190,7 @@ pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     match action {
         "limits" => default_limits(),
+        "metricKeys" => json!({ "keys": METRIC_KEYS, "default": default_metrics() }),
         "pendingToTvJson" => pending_to_tv_json(q.get("operation").unwrap_or(q)),
         "addMetric" => add_metric(
             q.get("metrics").unwrap_or(&Value::Null),
@@ -255,5 +290,19 @@ mod tests {
             "existingReceipts": [first["receipt"]]
         }));
         assert_eq!(second["emitted"], false);
+    }
+
+    #[test]
+    fn metric_allowlist_covers_upstream_to_json_keys() {
+        assert_eq!(METRIC_KEYS.len(), 43);
+        assert!(is_known_metric("actionsSessionLostAfterAwait"));
+        assert!(is_known_metric("operationSubtitleTempHeldBytes"));
+        assert!(!is_known_metric("secret"));
+        let base = default_metrics();
+        assert_eq!(base["pairAccepted"], 0);
+        assert_eq!(base["events"].as_array().unwrap().len(), 0);
+        let m = add_metric(&base, "actionsAccepted", None);
+        assert_eq!(m["actionsAccepted"], 1);
+        assert_eq!(add_metric(&m, "secret", None)["actionsAccepted"], 1);
     }
 }

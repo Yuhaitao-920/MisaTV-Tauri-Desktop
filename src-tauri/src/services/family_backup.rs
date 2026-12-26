@@ -162,10 +162,54 @@ pub fn preview(q: &Value) -> Value {
     })
 }
 
+/// 上游 `member_backup.dart::MemberBackupOptions` 的序列化契约。
+/// `reminderSettings` 只允许嵌套 Map（与上游 `_safeNested` 一致），
+/// `statsStartAtMs` 必须是整数，坏值回退缺省而不是让整包导入失败。
+pub fn backup_options_from_json(root: &Value) -> Value {
+    let include_reminders = root.get("includeReminders").and_then(Value::as_bool).unwrap_or(false);
+    let reminder_settings = match root.get("reminderSettings") {
+        Some(Value::Object(m)) => Some(Value::Object(m.clone())),
+        _ => None,
+    };
+    let stats_start_at_ms = root.get("statsStartAtMs").and_then(Value::as_i64);
+    let list_of = |key: &str| -> Vec<Value> {
+        root.get(key)
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter(|x| x.is_object()).cloned().collect())
+            .unwrap_or_default()
+    };
+    let deleted_history = list_of("deletedHistory");
+    let episode_states = list_of("episodeStates");
+    json!({
+        "includeReminders": include_reminders,
+        "reminderSettings": reminder_settings,
+        "statsStartAtMs": stats_start_at_ms,
+        "hasStatsStart": stats_start_at_ms.is_some(),
+        "deletedHistory": deleted_history,
+        "episodeStates": episode_states,
+    })
+}
+
+pub fn backup_options_to_json(options: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    out.insert("includeReminders".into(), json!(options.get("includeReminders").and_then(Value::as_bool).unwrap_or(false)));
+    if let Some(settings) = options.get("reminderSettings").and_then(Value::as_object) {
+        out.insert("reminderSettings".into(), Value::Object(settings.clone()));
+    }
+    if let Some(ms) = options.get("statsStartAtMs").and_then(Value::as_i64) {
+        out.insert("statsStartAtMs".into(), json!(ms));
+    }
+    out.insert("deletedHistory".into(), options.get("deletedHistory").cloned().unwrap_or_else(|| json!([])));
+    out.insert("episodeStates".into(), options.get("episodeStates").cloned().unwrap_or_else(|| json!([])));
+    Value::Object(out)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("picker") {
         "confirmStatus" => confirm_status(q),
         "preview" => preview(q),
+        "backupOptionsFromJson" => json!(backup_options_from_json(q.get("json").unwrap_or(&Value::Null))),
+        "backupOptionsToJson" => json!(backup_options_to_json(q.get("options").unwrap_or(&Value::Null))),
         "limitsLine" => json!({ "line": limits_line(q.get("member").unwrap_or(&json!({})), q.get("familyRatingMax").and_then(Value::as_i64).unwrap_or(18)) }),
         _ => picker(q),
     }
@@ -221,5 +265,28 @@ mod tests {
         assert!(p["legacyWarning"].as_str().unwrap().contains("不是完整个人备份"));
         assert_eq!(confirm_status(&json!({"importing": true, "ok": true}))["message"],
             "已提交给主程序；恢复结果以主程序校验与写入为准。");
+    }
+
+    #[test]
+    fn backup_options_roundtrip_and_validate_nested() {
+        let raw = json!({
+            "includeReminders": true,
+            "reminderSettings": {"leadMin": 10},
+            "statsStartAtMs": 1700000000000_i64,
+            "deletedHistory": [{"key": "h1"}],
+            "episodeStates": [{"key": "e1"}]
+        });
+        let opts = backup_options_from_json(&raw);
+        assert_eq!(opts["includeReminders"], true);
+        assert_eq!(opts["reminderSettings"]["leadMin"], 10);
+        assert_eq!(opts["hasStatsStart"], true);
+        assert_eq!(opts["deletedHistory"].as_array().unwrap().len(), 1);
+        assert_eq!(opts["episodeStates"].as_array().unwrap().len(), 1);
+        let out = backup_options_to_json(&opts);
+        assert_eq!(out["statsStartAtMs"], 1700000000000_i64);
+        let bad = backup_options_from_json(&json!({"reminderSettings": "not-a-map", "statsStartAtMs": "bad"}));
+        assert!(bad["reminderSettings"].is_null());
+        assert!(bad["statsStartAtMs"].is_null());
+        assert_eq!(bad["hasStatsStart"], false);
     }
 }

@@ -462,6 +462,7 @@ mod tests {
             source_name: String::new(),
             vod_id: String::new(),
             detail_request_id: String::new(),
+            detail_lookup_id: String::new(),
             flag: String::new(),
             episode_name: String::new(),
             episode_index: 0,

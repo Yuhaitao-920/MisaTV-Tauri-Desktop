@@ -292,9 +292,25 @@ fn options_to_json(options: &BTreeMap<String, String>) -> Value {
     Value::Object(map)
 }
 
+/// 上游 `magnet.dart::firstFollowedBy`：aria2 1.37 返回数组，旧版返回字符串，取第一个非空 GID。
+pub fn first_followed_by(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    }
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = q.get("action").and_then(Value::as_str).unwrap_or("");
     match action {
+        "firstFollowedBy" => json!({ "gid": first_followed_by(q.get("followedBy")) }),
         "available" => json!({ "available": locate_exe(q.get("dataDir").and_then(Value::as_str).unwrap_or("")) }),
         _ => json!({ "error": "unknown aria2_sidecar action" }),
     }
@@ -325,5 +341,13 @@ mod tests {
     fn arguments_include_stop_with_process() {
         let args = aria2_args::aria2_args(6800, "tok", "C:/bt", Some(std::process::id()));
         assert!(args.contains(&format!("--stop-with-process={}", std::process::id())));
+    }
+
+    #[test]
+    fn followed_by_accepts_string_and_array() {
+        assert_eq!(first_followed_by(Some(&json!(" GID1 "))), "GID1");
+        assert_eq!(first_followed_by(Some(&json!(["", "GID2", "GID3"]))), "GID2");
+        assert_eq!(first_followed_by(Some(&json!([]))), "");
+        assert_eq!(first_followed_by(None), "");
     }
 }

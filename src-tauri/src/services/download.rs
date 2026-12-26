@@ -57,6 +57,9 @@ pub struct DownloadProgress {
     pub stage: String,
     #[serde(default)]
     pub sha256: String,
+    /// 上游 `VideoDownloadProgress.hlsFingerprint`：源站清单变化时用于安全丢弃旧 .part。
+    #[serde(default)]
+    pub hls_fingerprint: String,
 }
 
 pub(crate) fn report(
@@ -69,7 +72,7 @@ pub(crate) fn report(
     total: u64,
     path: &str,
 ) {
-    report_stage(app, id, title, status, code, received, total, path, "", "");
+    report_stage_fingerprint(app, id, title, status, code, received, total, path, "", "", "");
 }
 
 pub(crate) fn report_stage(
@@ -83,6 +86,23 @@ pub(crate) fn report_stage(
     path: &str,
     stage: &str,
     sha256: &str,
+) {
+    report_stage_fingerprint(app, id, title, status, code, received, total, path, stage, sha256, "");
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn report_stage_fingerprint(
+    app: &AppHandle,
+    id: &str,
+    title: &str,
+    status: &str,
+    code: &str,
+    received: u64,
+    total: u64,
+    path: &str,
+    stage: &str,
+    sha256: &str,
+    hls_fingerprint: &str,
 ) {
     let progress = if total > 0 {
         (received as f64 / total as f64).min(1.0)
@@ -100,6 +120,7 @@ pub(crate) fn report_stage(
         title: title.to_string(),
         stage: stage.to_string(),
         sha256: sha256.to_string(),
+        hls_fingerprint: hls_fingerprint.to_string(),
     };
     let _ = app.emit("download-progress", payload);
 }

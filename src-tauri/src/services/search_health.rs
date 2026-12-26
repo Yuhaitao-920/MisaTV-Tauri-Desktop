@@ -9,6 +9,10 @@
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
+fn s<'a>(v: &'a Value, key: &str) -> &'a str {
+    v.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
 /// 健康记录身份：`key\0api`，与上游 `healthKeyOf` 一致。
 pub fn health_key_of(key: &str, api: &str) -> String {
     format!("{key}\0{api}")
@@ -219,6 +223,47 @@ pub fn all_snapshot(source_items: &[Value], counts: &HashMap<String, i32>, query
     rank_items(&out, query, sites)
 }
 
+/// 上游 `SearchProgress.perSource` / `SearchPerSource`：
+/// 逐源 `{key, name, status, count, error, ms}`，status ∈ ok / empty / error。
+pub fn per_source_progress(
+    source_items: &[Value],
+    sites: &[Value],
+    timings: Option<&HashMap<String, i64>>,
+) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (idx, list) in source_items.iter().enumerate() {
+        let key = s(list, "key");
+        let name = s(list, "name");
+        let count = list.get("items").and_then(Value::as_array).map(|a| a.len() as i64).unwrap_or(0);
+        let error = s(list, "error");
+        let status = if !error.is_empty() {
+            "error"
+        } else if count > 0 {
+            "ok"
+        } else {
+            "empty"
+        };
+        let ms = timings
+            .and_then(|m| m.get(key).or_else(|| m.get(&(idx as i64).to_string())))
+            .copied()
+            .unwrap_or(0);
+        let site_name = sites
+            .iter()
+            .find(|site| s(site, "key") == key)
+            .map(|site| s(site, "name"))
+            .unwrap_or("");
+        out.push(json!({
+            "key": key,
+            "name": if name.is_empty() { site_name } else { name },
+            "status": status,
+            "count": count,
+            "error": error,
+            "ms": ms,
+        }));
+    }
+    out
+}
+
 /// 对齐 `SearchAccumulator.scheduleEmit`：全部完成时立即发射 finished，
 /// 否则按 `emitInterval` 节流，避免每来一个源都刷一次 UI。
 pub fn schedule_emit(
@@ -261,6 +306,14 @@ pub fn handle(args: &Value) -> Value {
                 args.get("nowMs").and_then(Value::as_i64).unwrap_or(0),
             )
         }),
+        "perSource" => {
+            let sites = args.get("sites").and_then(Value::as_array).cloned().unwrap_or_default();
+            let source_items = args.get("sourceItems").and_then(Value::as_array).cloned().unwrap_or_default();
+            let timings = args.get("timings").and_then(Value::as_object).map(|m| {
+                m.iter().filter_map(|(k, v)| v.as_i64().map(|n| (k.clone(), n))).collect::<HashMap<_, _>>()
+            });
+            json!({ "perSource": per_source_progress(&source_items, &sites, timings.as_ref()) })
+        }
         "tier" => json!({ "tier": tier_of(args.get("site")) }),
         "score" => json!({
             "score": search_title_score(
@@ -361,5 +414,26 @@ mod tests {
         assert_eq!(ranked[0]["id"], "3");
         assert_eq!(ranked[1]["id"], "1");
         assert_eq!(ranked[2]["id"], "2");
+    }
+
+    #[test]
+    fn per_source_progress_emits_upstream_search_per_source() {
+        let sites = vec![json!({"key": "s1", "name": "站点一"})];
+        let source_items = vec![
+            json!({"key": "s1", "name": "", "items": [{"name": "A"}]}),
+            json!({"key": "s2", "name": "站点二", "items": []}),
+            json!({"key": "s3", "name": "站点三", "error": "timeout", "items": []}),
+        ];
+        let mut timings = HashMap::new();
+        timings.insert("s1".to_string(), 320);
+        let rows = per_source_progress(&source_items, &sites, Some(&timings));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["name"], "站点一");
+        assert_eq!(rows[0]["status"], "ok");
+        assert_eq!(rows[0]["count"], 1);
+        assert_eq!(rows[0]["ms"], 320);
+        assert_eq!(rows[1]["status"], "empty");
+        assert_eq!(rows[2]["status"], "error");
+        assert_eq!(rows[2]["error"], "timeout");
     }
 }

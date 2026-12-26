@@ -36,7 +36,18 @@ struct CaptchaState {
     running: bool,
     done: bool,
     page_url: String,
+    /// 上游 `hyms_captcha_dialog.dart` do_v2 载荷的 `sceneId`，用于日志定位。
+    scene_id: String,
     session: Option<VerifySession>,
+}
+
+/// 上游 `do_v2` 载荷 `sceneId` 读取与诊断行拼接。
+pub fn scene_id_of(payload: &Value) -> String {
+    payload.get("sceneId").and_then(Value::as_str).unwrap_or("").trim().to_string()
+}
+
+pub fn diagnostic_line(payload: &Value) -> String {
+    format!(" scene={}", scene_id_of(payload))
 }
 
 fn state() -> &'static Mutex<CaptchaState> {
@@ -108,6 +119,9 @@ pub fn protocol_handler(
             reply(StatusCode::OK, r#"{"ok":true}"#)
         }
         "/verify" => {
+            if let Ok(mut guard) = state().lock() {
+                guard.scene_id = scene_id_of(&json);
+            }
             let mut params = json.clone();
             if let Some(obj) = params.as_object_mut() {
                 obj.remove("pageUrl");
@@ -210,10 +224,10 @@ pub fn close(app: &AppHandle) {
 /// 供前端轮询：idle / running / done / cancelled。
 pub fn status() -> serde_json::Value {
     let guard = state().lock().ok();
-    let (running, done, has_session) = guard
+    let (running, done, has_session, scene_id) = guard
         .as_ref()
-        .map(|g| (g.running, g.done, g.session.as_ref().map(|s| s.is_usable()).unwrap_or(false)))
-        .unwrap_or((false, false, false));
+        .map(|g| (g.running, g.done, g.session.as_ref().map(|s| s.is_usable()).unwrap_or(false), g.scene_id.clone()))
+        .unwrap_or((false, false, false, String::new()));
     let state_name = if done && has_session {
         "done"
     } else if running {
@@ -221,7 +235,7 @@ pub fn status() -> serde_json::Value {
     } else {
         "idle"
     };
-    serde_json::json!({ "state": state_name, "cookie": has_session })
+    serde_json::json!({ "state": state_name, "cookie": has_session, "sceneId": scene_id })
 }
 
 #[cfg(test)]
@@ -240,5 +254,12 @@ mod tests_hyms_captcha {
         assert!(INSTALL_SCRIPT.contains("/api/check/do_v2"));
         assert!(INSTALL_SCRIPT.contains("getSlideVerifyData"));
         assert!(!INSTALL_SCRIPT.contains("flutter_inappwebview"));
+    }
+
+    #[test]
+    fn scene_id_diagnostic_line_matches_upstream() {
+        assert_eq!(scene_id_of(&serde_json::json!({"sceneId": " SC-1 "})), "SC-1");
+        assert_eq!(diagnostic_line(&serde_json::json!({"sceneId": "SC-1"})), " scene=SC-1");
+        assert_eq!(diagnostic_line(&serde_json::json!({})), " scene=");
     }
 }

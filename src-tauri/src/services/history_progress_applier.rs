@@ -126,6 +126,7 @@ pub fn apply_progress(input: &Value) -> Value {
             ("episodeName", "episodeName"),
             ("sourceName", "sourceName"),
             ("detailRequestId", "detailRequestId"),
+            ("detailLookupId", "detailLookupId"),
             ("remarks", "remarks"),
         ] {
             let val = s(&meta, from);
@@ -154,6 +155,7 @@ pub fn apply_progress(input: &Value) -> Value {
             "sourceName": s(&meta, "sourceName"),
             "vodId": vod_id,
             "detailRequestId": s(&meta, "detailRequestId"),
+            "detailLookupId": s(&meta, "detailLookupId"),
             "remarks": s(&meta, "remarks"),
             "flag": s(&meta, "flag"),
             "episodeName": s(&meta, "episodeName"),

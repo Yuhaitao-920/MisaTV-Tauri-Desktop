@@ -265,6 +265,26 @@ export interface AppSettings {
   jvmJarLimit?: number;
   /** 播放器音量 0–100（对齐上游 PlayerSettings.volume，起播时恢复）。 */
   volume?: number;
+  /** 自动连播下一集（对齐上游 PlayerSettings.autoPlayNext，默认开）。 */
+  autoPlayNext?: boolean;
+  /** 使用 FFmpeg 解码（对齐上游 PlayerSettings.useFfmpeg，默认开）。 */
+  useFfmpeg?: boolean;
+  /** TV 渲染高度档位：0 自动 / 720 / 1080（对齐上游 PlayerSettings.tvRenderHeight）。 */
+  tvRenderHeight?: number;
+  /** 记住播放进度（对齐上游 PlayerSettings.rememberProgress，默认开）。 */
+  rememberProgress?: boolean;
+  /** 弹出独立播放窗口（对齐上游 PlayerSettings.popOutPlayer；沉浸观影模式下不生效）。 */
+  popOutPlayer?: boolean;
+  /** 鼠标移动唤出控制栏（对齐上游 PlayerSettings.chromeOnMouseMove，默认开）。 */
+  chromeOnMouseMove?: boolean;
+  /** 小窗任意位置可拖动（对齐上游 PlayerSettings.miniWindowDragAnywhere）。 */
+  miniWindowDragAnywhere?: boolean;
+  /** 允许网盘访客分享链接（对齐上游 PlayerSettings.driveGuestLinks）。 */
+  driveGuestLinks?: boolean;
+  /** 音频响度标准化（对齐上游 PlayerSettings.audioNormalize）。 */
+  audioNormalize?: boolean;
+  /** 用户是否手动调过播放缓冲（对齐上游 PlayerSettings.bufferTuned）。 */
+  bufferTuned?: boolean;
 }
 
 /** 一条「接口 → UA」规则（对齐上游 LiveUaRule）。 */
@@ -4684,4 +4704,10 @@ export async function V349UpstreamModelContractOpsHandle(args: Record<string, un
 
 export async function V350UpstreamModelFieldsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v350_upstream_model_fields_ops_handle', { inputJson: JSON.stringify(args) });
+}
+export async function V351UpstreamJsonParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v351_upstream_json_parity_ops_handle', { inputJson: JSON.stringify(args) });
+}
+export async function ArtworkJsonParityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('artwork_json_parity_handle', { inputJson: JSON.stringify(args) });
 }

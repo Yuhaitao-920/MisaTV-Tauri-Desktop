@@ -266,6 +266,11 @@ pub fn session_to_phone_json(state: &Value) -> Value {
             out[key] = json!(val);
         }
     }
+    // 上游 `TvAssistSessionState.toJson`：pendingSinceMs > 0 才写入。
+    let pending_since_ms = i(state, "pendingSinceMs");
+    if pending_since_ms > 0 {
+        out["pendingSinceMs"] = json!(pending_since_ms);
+    }
     out
 }
 
@@ -351,5 +356,12 @@ mod tests {
         let qr = pairing_to_qr_payload(&json!({"sessionId": "s1", "secret": "SECRET", "pairingUrl": "http://x"}));
         assert_eq!(qr, "misatv://assist?session=s1&secret=SECRET");
         assert!(!qr.contains("http://x"));
+    }
+
+    #[test]
+    fn phone_state_includes_pending_since_ms_only_when_positive() {
+        let state = json!({"phase": "connected", "pendingSinceMs": 1750000000000_i64});
+        assert_eq!(session_to_phone_json(&state)["pendingSinceMs"], 1750000000000_i64);
+        assert!(session_to_phone_json(&json!({"phase": "connected"})).get("pendingSinceMs").is_none());
     }
 }

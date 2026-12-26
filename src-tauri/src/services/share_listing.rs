@@ -186,9 +186,16 @@ pub fn cloud_directory_query(q: &Value) -> Value {
     })
 }
 
+/// 上游 `share_listing.dart`：`obj_category == 'video'` 或 `format_type` 以 `video/` 开头。
+pub fn is_video_share_object(raw: &Value) -> bool {
+    s(raw, "obj_category") == "video"
+        || s(raw, "format_type").to_lowercase().starts_with("video/")
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     match action {
+        "isVideoShareObject" => json!({ "isVideo": is_video_share_object(q.get("raw").unwrap_or(&Value::Null)) }),
         "compareNames" => json!({ "order": compare_drive_names(s(q, "a"), s(q, "b")) as i32 }),
         "readShareTree" => read_share_tree(q),
         "cloudDirectoryQuery" => cloud_directory_query(q),
@@ -236,5 +243,12 @@ mod tests {
         let mut q2 = q;
         q2["page"] = json!(2);
         assert_eq!(handle(&q2)["_fetch_share"], "0");
+    }
+
+    #[test]
+    fn video_object_accepts_category_or_mime() {
+        assert!(is_video_share_object(&json!({"obj_category": "video"})));
+        assert!(is_video_share_object(&json!({"format_type": "VIDEO/MP4"})));
+        assert!(!is_video_share_object(&json!({"obj_category": "file", "format_type": "image/png"})));
     }
 }

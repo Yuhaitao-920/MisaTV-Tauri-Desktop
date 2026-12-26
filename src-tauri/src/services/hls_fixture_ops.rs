@@ -44,6 +44,12 @@ pub struct HlsEpisodeCounters {
     pub segment_bytes_served: i64,
     pub bytes_served: i64,
     pub aborted_segments: i64,
+    /// 上游 `HlsEpisodeCounters.segmentCount`：清单中分片总数。
+    pub segment_count: i64,
+    /// 上游 `HlsEpisodeCounters.playlistRequests`。
+    pub playlist_requests: i64,
+    /// 上游 `HlsEpisodeCounters.playlistBytesServed`。
+    pub playlist_bytes_served: i64,
 }
 
 impl HlsEpisodeCounters {
@@ -60,6 +66,9 @@ impl HlsEpisodeCounters {
         self.segment_bytes_served = 0;
         self.bytes_served = 0;
         self.aborted_segments = 0;
+        self.segment_count = 0;
+        self.playlist_requests = 0;
+        self.playlist_bytes_served = 0;
     }
     pub fn to_json(&self) -> Value {
         json!({
@@ -70,6 +79,9 @@ impl HlsEpisodeCounters {
             "segmentBytesServed": self.segment_bytes_served,
             "bytesServed": self.bytes_served,
             "abortedSegments": self.aborted_segments,
+            "segmentCount": self.segment_count,
+            "playlistRequests": self.playlist_requests,
+            "playlistBytesServed": self.playlist_bytes_served,
         })
     }
 }
@@ -211,8 +223,12 @@ impl HlsFixtureServerOps {
         let seg_bytes = self.segment_bytes;
         let mut requests = 1i64; // playlist
         let mut bytes = 0i64;
+        let playlist_bytes = 64 + segments * 48;
         if let Some(c) = self.counters.get_mut(&ep) {
             c.requests += 1;
+            c.segment_count = segments;
+            c.playlist_requests += 1;
+            c.playlist_bytes_served += playlist_bytes;
         }
         for _ in 0..segments {
             requests += 1;
@@ -652,6 +668,11 @@ mod tests {
         assert_eq!(r["bytes"], 3072);
         assert_eq!(r["firstFrameMs"], 9);
         assert_eq!(f.episode(2).unwrap().segment_requests, 3);
+        let c = f.episode(2).unwrap();
+        assert_eq!(c.segment_count, 3);
+        assert_eq!(c.playlist_requests, 1);
+        assert_eq!(c.playlist_bytes_served, 64 + 3 * 48);
+        assert_eq!(c.to_json()["segmentCount"], 3);
     }
 
     #[test]
