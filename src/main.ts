@@ -154,6 +154,7 @@ import { openV348ImmersiveInteractionPanel } from './v348-immersive-interaction'
 import { openV349UpstreamModelsPanel } from './v349-upstream-models';
 import { openV350ModelFieldsPanel } from './v350-upstream-model-fields';
 import { openV351JsonParityPanel } from './v351-upstream-json-parity';
+import { openV352AlgorithmsPanel } from './v352-upstream-algorithms';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4540,6 +4541,9 @@ function openFeatureFromSettings(feature: string) {
     case 'v349-upstream-models':
       openV349UpstreamModelsPanel();
       return;
+    case 'v352-upstream-algorithms':
+      openV352AlgorithmsPanel();
+      break;
     case 'v351-upstream-json-parity':
       openV351JsonParityPanel();
       return;

@@ -4708,6 +4708,9 @@ export async function V350UpstreamModelFieldsOpsHandle(args: Record<string, unkn
 export async function V351UpstreamJsonParityOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v351_upstream_json_parity_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V352UpstreamAlgorithmOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v352_upstream_algorithm_ops_handle', { inputJson: JSON.stringify(args) });
+}
 export async function ArtworkJsonParityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('artwork_json_parity_handle', { inputJson: JSON.stringify(args) });
 }

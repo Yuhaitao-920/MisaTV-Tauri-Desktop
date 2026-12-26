@@ -704,6 +704,7 @@ pub fn run() {
             commands::v349_upstream_model_contract_ops_handle,
             commands::v350_upstream_model_fields_ops_handle,
             commands::v351_upstream_json_parity_ops_handle,
+            commands::v352_upstream_algorithm_ops_handle,
             commands::artwork_json_parity_handle,
         ])
         .run(tauri::generate_context!())
