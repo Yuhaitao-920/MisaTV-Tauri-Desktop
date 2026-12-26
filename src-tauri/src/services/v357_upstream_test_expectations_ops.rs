@@ -24,7 +24,6 @@ pub const VERIFY_COUNT: usize = 48;
 
 // v3.57 上游测试断言 1:1 纯函数实现（与 yagami-hue/MisaTV@0c69b91d 同口径）
 use regex::Regex;
-use serde_json::Value;
 
 pub fn sanitize_download_file_name(raw: &str) -> String {
     let bad = Regex::new(r#"[\\/:*?"<>|\x00-\x1f]"#).unwrap();
