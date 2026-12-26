@@ -160,6 +160,7 @@ import { openV354UpstreamFinalPanel } from './v354-upstream-final';
 import { openV355PlatformParityPanel } from './v355-platform-parity';
 import { openV356SupplyChainPanel } from './v356-build-supply-chain';
 import { openV357UpstreamTestsPanel } from './v357-upstream-tests';
+import { openV358AssetsTestsPanel } from './v358-assets-tests';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4563,6 +4564,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v357-upstream-tests':
       openV357UpstreamTestsPanel();
+      return;
+    case 'v358-assets-tests':
+      openV358AssetsTestsPanel();
       return;
     case 'v351-upstream-json-parity':
       openV351JsonParityPanel();

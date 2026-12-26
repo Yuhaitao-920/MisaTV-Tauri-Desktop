@@ -2705,3 +2705,19 @@ html[data-view="immersive"] .im-hero__overline { color: var(--im-title-tint, var
 .v349-row small { font-size: 10px; color: var(--text-dim); word-break: break-all; }
 .v349-row.is-miss { border-color: rgba(224,72,61,.35); }
 .v349-row.is-miss code { color: #e0483d; }
+/* ===== v3.58：上游全仓资产 / 依赖 / 平台 / 测试行为契约面板 ===== */
+.v358-panel { width: min(1080px, 96vw); max-height: 90vh; display: flex; flex-direction: column; }
+.v358-panel .modal__head small { display: block; margin-top: 4px; font-size: 11px; font-weight: 400; color: var(--text-dim); }
+.v358-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 18px; border-bottom: 1px solid var(--divider); max-height: 116px; overflow: auto; }
+.v358-tabs .btn-ghost.is-active { border-color: var(--accent); color: var(--accent); }
+.v358-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--divider); }
+.v358-tools .input { flex: 1; min-width: 220px; }
+.v358-check { font-size: 12px; color: var(--text-dim); display: inline-flex; align-items: center; gap: 4px; }
+.v358-audit { font-size: 11px; color: var(--text-dim); flex-basis: 100%; }
+.v358-table-wrap { flex: 1; min-height: 0; overflow: auto; padding: 0 18px; }
+.v358-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.v358-table th, .v358-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider); vertical-align: top; word-break: break-word; }
+.v358-table th { color: var(--text-dim); font-weight: 600; font-size: 11px; position: sticky; top: 0; background: var(--card); }
+.v358-table td:first-child { color: var(--accent); }
+.v358-miss { color: #e0483d; font-size: 11px; }
+.v358-pager { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 10px 18px; font-size: 12px; color: var(--text-dim); }

@@ -30,13 +30,40 @@ function Fetch([string[]]$urls, [string]$out, [int]$minBytes = 100) {
 }
 
 # ── 1) 10 个 shim jar（上游仓库）───────────────────────────────
-$shimNames = @(
-  'stubs.jar','spider-host.jar','shell-shim.jar','native-bridge.jar','aowu-shim.jar',
-  'prefs-shim.jar','okhttp4-compat.jar','proxy-bridge.jar','bigstr-repair.jar','go-proxy-shim.jar'
-)
+# 字节数与 SHA-256 钉住上游 0c69b91d5dfe 的 assets/jvm/*.jar 契约（v3.58）。
+# 缓存命中也必须逐字节校验；不匹配立即重下并二次校验，避免代理返回错误页/旧包。
+$shimDigests = @{
+  'stubs.jar'           = @{ bytes = 317134; sha256 = 'e971bc37fd26f1fa1f95f2a71ff98d5c1e837283f90f99219124beacf6e8370f' }
+  'spider-host.jar'     = @{ bytes = 50484;  sha256 = 'cf5de3d0ebb7b3e91e470c9df22197b83273bd6b41331481a7767b50976b8d88' }
+  'native-bridge.jar'   = @{ bytes = 82155;  sha256 = '36909d77c639e4d300b2d948bc5cf1814967d94b98007f2b0778a9d4e645a4e3' }
+  'shell-shim.jar'      = @{ bytes = 8003;   sha256 = 'b6f1ee105c8469606dee0b6d6afb4f16b55c7dddae46c607e7c6633a699d4da1' }
+  'aowu-shim.jar'       = @{ bytes = 7403;   sha256 = '5e5dcb1015fc30cfb3b8b0a38f032a1a647a0dc65bf2a486683d53d84c1bed56' }
+  'prefs-shim.jar'      = @{ bytes = 7820;   sha256 = 'e74054022cfcf6b0ca2be24870bf45841b33bb290207bba59e13c8cc77f0d3ca' }
+  'okhttp4-compat.jar'  = @{ bytes = 1545;   sha256 = '59dd51a358c40887e498d6f567c8d259ce01a7afff5d352727f85c767e957b9c' }
+  'proxy-bridge.jar'    = @{ bytes = 952;    sha256 = '317821ae65517e5cfc0b9953f47eb2f499a5ade5ba55b81b8be519e88dd46cc3' }
+  'bigstr-repair.jar'   = @{ bytes = 5587;   sha256 = '499be7b6baebc5bfea61fa45910a79684769df1a78a1de22c81f98de78bd6bfc' }
+  'go-proxy-shim.jar'   = @{ bytes = 8174;   sha256 = '4213aaf1209a85396693e801d046a1d37b61ad191c27e3fd5dd42dd267ebed58' }
+}
+function VerifyShim([string]$out, $expect) {
+  if (-not (Test-Path $out)) { return $false }
+  if ((Get-Item $out).Length -ne [int]$expect.bytes) { return $false }
+  $hash = (Get-FileHash -Algorithm SHA256 -Path $out).Hash.ToLowerInvariant()
+  return ($hash -eq $expect.sha256)
+}
+$shimNames = @($shimDigests.Keys | Sort-Object)
 foreach ($n in $shimNames) {
   $urls = $ghRaw | ForEach-Object { "$_/$n" }
-  Fetch $urls "$shims/$n" 100
+  $target = "$shims/$n"
+  if (VerifyShim $target $shimDigests[$n]) {
+    Write-Host "verified $n ($($shimDigests[$n].bytes) B, SHA256 ok)"
+    continue
+  }
+  if (Test-Path $target) { Remove-Item -LiteralPath $target -Force }
+  Fetch $urls $target $shimDigests[$n].bytes
+  if (-not (VerifyShim $target $shimDigests[$n])) {
+    throw "shim digest mismatch: $n (expected $($shimDigests[$n].sha256))"
+  }
+  Write-Host "verified $n ($($shimDigests[$n].bytes) B, SHA256 ok)"
 }
 
 # ── 2) Maven 宿主库（9）────────────────────────────────────────

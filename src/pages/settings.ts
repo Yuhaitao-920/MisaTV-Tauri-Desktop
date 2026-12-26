@@ -40,6 +40,7 @@ import { v354UpstreamSummary } from '../v354-upstream-final';
 import { v355PlatformSummary } from '../v355-platform-parity';
 import { v356SupplySummary } from '../v356-build-supply-chain';
 import { v357TestSummary } from '../v357-upstream-tests';
+import { v358AssetsSummary } from '../v358-assets-tests';
 
 export const WINDOWS_DECODER_LABELS: Record<string, string> = {
   automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
@@ -55,7 +56,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.57';
+export const APP_VERSION = 'v3.58';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -602,6 +603,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v355-platform-parity', 'Android · Web · Flutter 平台层全量补齐（v3.55）', v355PlatformSummary())}
         ${actionRow('v356-supply-chain', '构建与运行时供应链全量补齐（v3.56）', v356SupplySummary())}
         ${actionRow('v357-upstream-tests', '上游测试断言全量契约（v3.57）', v357TestSummary())}
+        ${actionRow('v358-assets-tests', '上游资产与测试行为契约（v3.58）', v358AssetsSummary())}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}
