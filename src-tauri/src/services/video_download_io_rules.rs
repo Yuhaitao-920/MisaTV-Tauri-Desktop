@@ -42,13 +42,9 @@ pub fn download_extension_for_content_type(content_type: &str, fallback: &str) -
     else { fallback.into() }
 }
 
+/// 与上游 `models/video_download.dart::sanitizeDownloadFileName` 1:1 对齐（v3.57 上游测试断言基准）。
 pub fn sanitize_file_name(title: &str) -> String {
-    let cleaned: String = title
-        .chars()
-        .map(|c| if "\\/:*?\"<>|\r\n".contains(c) { '_' } else { c })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.').trim();
-    if trimmed.is_empty() { "download".into() } else { trimmed.to_string() }
+    super::v357_upstream_test_expectations_ops::sanitize_download_file_name(title)
 }
 
 /// 按已占用路径集合分配不覆盖的文件路径；`occupied` 同时包含目标文件与 `.part`。
@@ -133,6 +129,14 @@ mod tests {
         assert_eq!(download_extension_for_content_type("video/x-matroska; codecs=h264", "mp4"), "mkv");
         assert_eq!(download_extension_for_content_type("application/vnd.apple.mpegurl", "mp4"), "mp4");
         assert_eq!(download_extension_for_content_type("video/webm", "mp4"), "webm");
+    }
+
+    #[test]
+    fn sanitize_file_name_matches_upstream_test_expectations() {
+        assert_eq!(sanitize_file_name(" 名侦探柯南/第1集: 测试? "), "名侦探柯南_第1集_ 测试_");
+        assert_eq!(sanitize_file_name("name..."), "name");
+        assert_eq!(sanitize_file_name(" "), "video");
+        assert_eq!(sanitize_file_name("a\u{0}b"), "a_b");
     }
 
     #[test]

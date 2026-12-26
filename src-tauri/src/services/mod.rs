@@ -372,4 +372,5 @@ pub mod v353_upstream_sync_ops;
 pub mod v354_upstream_final_ops;
 pub mod v355_platform_parity_ops;
 pub mod v356_build_supply_chain_ops;
+pub mod v357_upstream_test_expectations_ops;
 pub mod artwork_json_parity;

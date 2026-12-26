@@ -7338,6 +7338,13 @@ pub fn v356_build_supply_chain_ops_handle(input_json: String) -> Result<serde_js
 }
 
 #[tauri::command]
+pub fn v357_upstream_test_expectations_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v357_upstream_test_expectations_ops input: {e}"))?;
+    Ok(services::v357_upstream_test_expectations_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn artwork_json_parity_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid artwork_json_parity input: {e}"))?;

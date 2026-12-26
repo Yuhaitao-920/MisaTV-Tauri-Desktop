@@ -4723,6 +4723,9 @@ export async function V355PlatformParityOpsHandle(args: Record<string, unknown>)
 export async function V356BuildSupplyChainOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v356_build_supply_chain_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V357UpstreamTestExpectationsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v357_upstream_test_expectations_ops_handle', { inputJson: JSON.stringify(args) });
+}
 export async function ArtworkJsonParityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('artwork_json_parity_handle', { inputJson: JSON.stringify(args) });
 }
