@@ -83,6 +83,7 @@ mod tests {
             timeout: 0,
             style: String::new(),
             name_updated_at: None,
+            home_page: String::new(),
         }
     }
 

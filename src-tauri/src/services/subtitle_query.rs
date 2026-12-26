@@ -254,9 +254,10 @@ pub fn title_variants(title: &str) -> Vec<String> {
             }
         }
     }
-    out.sort();
-    out.dedup();
-    out.into_iter().take(4).collect()
+    // 对齐上游 Dart `out.toSet().take(4)`：LinkedHashSet 保持插入顺序去重，
+    // 不能 sort（否则「奥德赛2026」的去掉年份变体会被排到第一位）。
+    let mut seen = std::collections::HashSet::new();
+    out.into_iter().filter(|x| seen.insert(x.clone())).take(4).collect()
 }
 
 pub fn build_search_query(name: &str) -> String {
@@ -374,8 +375,10 @@ mod tests {
         let q = normalize_subtitle_query("奥德赛2026（臻彩）");
         assert_eq!(q.title, "奥德赛2026");
         assert_eq!(extract_ep("奥德赛2026 S01E03"), "3");
+        // 对齐 Dart LinkedHashSet 插入顺序：主标题在前，去年份变体在后。
+        assert_eq!(title_variants(&q.title), vec!["奥德赛2026", "奥德赛"]);
         let ks = candidate_keywords(&q, &[]);
-        assert!(ks[0].contains("奥德赛"));
+        assert_eq!(ks[0], "奥德赛2026");
         assert!(ks.contains(&"奥德赛".to_string()));
     }
 }

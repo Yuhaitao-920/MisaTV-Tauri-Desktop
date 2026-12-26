@@ -2588,6 +2588,8 @@ pub fn media_server_image_url(server: MediaServer, item_id: String) -> String {
             position_ms: 0,
             is_series: false,
             is_playable: true,
+            series_id: String::new(),
+            date_last_media_added: 0,
         },
     );
     if raw.is_empty() {
@@ -2623,6 +2625,8 @@ pub fn media_server_stream_url(server: MediaServer, item_id: String) -> String {
             position_ms: 0,
             is_series: false,
             is_playable: true,
+            series_id: String::new(),
+            date_last_media_added: 0,
         },
     )
 }
@@ -7271,4 +7275,11 @@ pub fn v348_immersive_interaction_ops_handle(input_json: String) -> Result<serde
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v348_immersive_interaction_ops input: {e}"))?;
     Ok(services::v348_immersive_interaction_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v349_upstream_model_contract_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v349_upstream_model_contract_ops input: {e}"))?;
+    Ok(services::v349_upstream_model_contract_ops::handle(&q))
 }

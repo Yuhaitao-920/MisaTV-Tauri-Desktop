@@ -1034,6 +1034,9 @@ pub struct SiteConfig {
     /// 用户显式命名订阅的时间戳（毫秒），用于跨端同步 last-write-wins。
     #[serde(default)]
     pub name_updated_at: Option<i64>,
+    /// 上游 SourceBean.homePage：站点自定义首页地址（对齐 models/site_config.dart）。
+    #[serde(default)]
+    pub home_page: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

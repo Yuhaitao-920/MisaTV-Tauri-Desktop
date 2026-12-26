@@ -2692,3 +2692,16 @@ html[data-view="immersive"] .im-page { zoom: var(--im-font-scale, 1); }
 .im-hero__title { transition: color 260ms ease; }
 html[data-view="immersive"] .im-hero__title[data-tint] { text-shadow: 0 2px 24px rgba(0,0,0,.35); }
 html[data-view="immersive"] .im-hero__overline { color: var(--im-title-tint, var(--accent)); transition: color 260ms ease; }
+
+/* ===== v3.49：上游 JSON 字段与端点全量契约面板 ===== */
+.v349-panel h2 small { display: block; margin-top: 4px; font-size: 11px; font-weight: 400; color: var(--text-dim); }
+.v349-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.v349-tabs .btn-ghost.is-active { border-color: var(--accent); color: var(--accent); }
+.v349-filter { width: min(380px, 100%); margin-bottom: 8px; }
+.v349-count { font-size: 11px; color: var(--text-dim); margin-bottom: 8px; }
+.v349-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; max-height: 48vh; overflow: auto; }
+.v349-row { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--divider); border-radius: 8px; background: var(--card); font-size: 12px; }
+.v349-row code { color: var(--accent); word-break: break-all; }
+.v349-row small { font-size: 10px; color: var(--text-dim); word-break: break-all; }
+.v349-row.is-miss { border-color: rgba(224,72,61,.35); }
+.v349-row.is-miss code { color: #e0483d; }

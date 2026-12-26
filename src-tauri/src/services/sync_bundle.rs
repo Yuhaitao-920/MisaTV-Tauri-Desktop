@@ -647,6 +647,7 @@ mod tests {
             timeout: 0,
             style: String::new(),
             name_updated_at: Some(2000),
+            home_page: String::new(),
         });
         let mut incoming = std::collections::HashMap::new();
         incoming.insert(

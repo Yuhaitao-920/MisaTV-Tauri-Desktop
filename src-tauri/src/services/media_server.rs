@@ -25,6 +25,9 @@ pub struct ServerInfo {
 pub struct MediaLibrary {
     pub id: String,
     pub name: String,
+    /// 上游 models/media_server.dart：CollectionType（movies / tvshows / music…）。
+    #[serde(default)]
+    pub collection_type: String,
 }
 
 /// `open_libraries` 的返回值：可能把误填的用户名纠正为服务器真实用户 ID。
@@ -58,6 +61,12 @@ pub struct MediaItem {
     pub is_series: bool,
     #[serde(default)]
     pub is_playable: bool,
+    /// 上游 models/media_server.dart：SeriesId（剧集归属）。
+    #[serde(default)]
+    pub series_id: String,
+    /// 上游 models/media_server.dart：DateLastMediaAdded（Unix 毫秒）。
+    #[serde(default)]
+    pub date_last_media_added: i64,
 }
 
 /// 带 HTTP 状态码的 API 失败，供 `open_libraries` 判定是否需要纠正用户 ID。
@@ -206,6 +215,11 @@ fn parse_library(v: &serde_json::Value) -> MediaLibrary {
     MediaLibrary {
         id: strv(v.get("Id")),
         name: strv(v.get("Name")),
+        collection_type: v.get("CollectionType")
+            .or_else(|| v.get("collectionType"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
     }
 }
 
@@ -220,8 +234,15 @@ fn parse_item(v: &serde_json::Value) -> MediaItem {
         name: strv(v.get("Name")),
         subtitle,
         series_name: strv(v.get("SeriesName")),
-        season_number: v.get("SeasonNumber").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
-        episode_number: v.get("EpisodeNumber").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+        // 上游 models/media_server.dart：ParentIndexNumber / IndexNumber 优先回退口径。
+        season_number: v.get("SeasonNumber")
+            .or_else(|| v.get("ParentIndexNumber"))
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0) as i32,
+        episode_number: v.get("EpisodeNumber")
+            .or_else(|| v.get("IndexNumber"))
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0) as i32,
         played: v.get("UserData").and_then(|u| u.get("Played")).and_then(|x| x.as_bool()).unwrap_or(false),
         position_ms: v
             .get("UserData")
@@ -232,6 +253,10 @@ fn parse_item(v: &serde_json::Value) -> MediaItem {
         kind,
         is_series,
         is_playable,
+        series_id: strv(v.get("SeriesId")),
+        date_last_media_added: v.get("DateLastMediaAdded")
+            .and_then(|x| x.as_i64())
+            .unwrap_or(0),
     }
 }
 
@@ -677,6 +702,24 @@ mod tests {
     }
 
     #[test]
+    fn upstream_emby_fields_parity() {
+        let lib = parse_library(&serde_json::json!(
+            {"Id":"l1","Name":"电影","CollectionType":"movies"}
+        ));
+        assert_eq!(lib.collection_type, "movies");
+        let v = serde_json::json!({
+            "Id":"e1","Name":"第3集","Type":"Episode",
+            "SeriesId":"s9","ParentIndexNumber":2,"IndexNumber":3,
+            "DateLastMediaAdded":1730000000000_i64
+        });
+        let item = parse_item(&v);
+        assert_eq!(item.series_id, "s9");
+        assert_eq!(item.season_number, 2);
+        assert_eq!(item.episode_number, 3);
+        assert_eq!(item.date_last_media_added, 1730000000000);
+    }
+
+    #[test]
     fn authorization_header_format() {
         let server = sample("jellyfin");
         let auth = authorization(&server, "abcdef0123456789abcdef0123456789").unwrap();
@@ -756,6 +799,7 @@ mod tests {
             id: String::new(), name: String::new(), subtitle: String::new(), kind: String::new(),
             series_name: String::new(), season_number: 0, episode_number: 0,
             played: false, position_ms: 0, is_series: false, is_playable: false,
+            series_id: String::new(), date_last_media_added: 0,
         }
     }
 }

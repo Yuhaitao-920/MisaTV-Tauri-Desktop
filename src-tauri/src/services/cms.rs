@@ -122,6 +122,7 @@ pub fn parse_subscription_with_base(text: &str, base_url: &str) -> Result<Vec<Si
             timeout: item.get("timeout").and_then(Value::as_i64).unwrap_or(0),
             style: as_string(item.get("style")).unwrap_or_default(),
             name_updated_at: None,
+            home_page: as_string(item.get("homePage")).unwrap_or_default(),
         });
     }
     // 只有 live 别名的纯直播配置也接受（sites 为空但不报错，由调用方看 lives）。

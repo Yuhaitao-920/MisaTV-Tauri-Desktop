@@ -150,6 +150,8 @@ import { openV344StructPanel } from './v344-upstream-structure';
 import { openV345CallsPanel } from './v345-upstream-calls';
 import { openV346SettingsErrorPanel } from './v346-settings-error';
 import { openV347PageInteractionPanel } from './v347-page-interaction';
+import { openV348ImmersiveInteractionPanel } from './v348-immersive-interaction';
+import { openV349UpstreamModelsPanel } from './v349-upstream-models';
 import { describeAppError } from './app-error';
 import { PREFETCH_MODE_LABELS, parseDownloadSettings } from './prefetch-settings';
 import { lookupPlaybackProgress, playbackProgressKey } from './playback-progress';
@@ -4529,6 +4531,12 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v347-page-interaction':
       openV347PageInteractionPanel();
+      return;
+    case 'v348-immersive-interaction':
+      openV348ImmersiveInteractionPanel();
+      return;
+    case 'v349-upstream-models':
+      openV349UpstreamModelsPanel();
       return;
     case 'player-chrome':
       openPlayerChromeDialog();
