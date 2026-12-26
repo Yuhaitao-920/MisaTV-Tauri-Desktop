@@ -4711,6 +4711,9 @@ export async function V351UpstreamJsonParityOpsHandle(args: Record<string, unkno
 export async function V352UpstreamAlgorithmOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v352_upstream_algorithm_ops_handle', { inputJson: JSON.stringify(args) });
 }
+export async function V353UpstreamSyncOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v353_upstream_sync_ops_handle', { inputJson: JSON.stringify(args) });
+}
 export async function ArtworkJsonParityHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('artwork_json_parity_handle', { inputJson: JSON.stringify(args) });
 }

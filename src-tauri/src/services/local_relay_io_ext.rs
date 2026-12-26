@@ -107,6 +107,15 @@ impl RelayExtState {
         self.dead_targets.remove(key).is_some()
     }
 
+    /// 对齐上游 `LocalRelay._handlePlay`：直播清单反复刷新，不能被新增分片挤出地址表。
+    pub fn re_touch_live_token(&mut self, url: &str, token: &str) {
+        if token.is_empty() || !self.play_targets.contains_key(token) {
+            return;
+        }
+        self.play_targets.remove(token);
+        self.play_targets.insert(token.to_string(), url.to_string());
+    }
+
     pub fn remember_play_target(&mut self, url: &str) -> String {
         let token = format!("pt{}", self.play_targets.len() + 1);
         self.play_targets.insert(token.clone(), url.to_string());
@@ -187,6 +196,94 @@ impl RelayExtState {
     }
 }
 
+pub const BILI_READ_BYTES: i64 = 8 * 1024 * 1024;
+pub const BILI_FIRST_READ_BYTES: i64 = 1024 * 1024;
+
+/// 对齐上游 `LocalRelay._biliRange`（8cbbe638）：B 站长 MP4 先取小块，
+/// 允许内核立刻另开尾部请求读 moov；对下游仍返回完整请求的区间。
+pub fn bili_range_of(range: Option<&str>, total: Option<i64>) -> Option<String> {
+    let raw = range.unwrap_or("bytes=0-");
+    let body = raw.trim().strip_prefix("bytes=")?.trim();
+    let (start_s, end_s) = body.split_once('-')?;
+    let start: i64 = start_s.parse().ok()?;
+    if start < 0 {
+        return None;
+    }
+    let end = if end_s.is_empty() {
+        None
+    } else {
+        let e: i64 = end_s.parse().ok()?;
+        if e < start {
+            return None;
+        }
+        Some(e)
+    };
+    let span = if start == 0 {
+        BILI_FIRST_READ_BYTES
+    } else {
+        BILI_READ_BYTES
+    };
+    let mut last = start.saturating_add(span).saturating_sub(1);
+    if let Some(t) = total {
+        if t > 0 {
+            last = last.min(t - 1);
+        }
+    }
+    if let Some(e) = end {
+        last = last.min(e);
+    }
+    if last >= start {
+        Some(format!("bytes={start}-{last}"))
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RelayResumeDecision {
+    NextPiece,
+    Retry,
+    Done,
+}
+
+/// 对齐上游 `_pumpPlayBody::finish` 与 `joinedLength`：分片拼接时不把第一块长度当影片总长。
+pub fn joined_length_resume(
+    written: i64,
+    piece_end: i64,
+    expected: i64,
+    joined_length: Option<i64>,
+    error: bool,
+    retried: bool,
+) -> RelayResumeDecision {
+    let next_piece = joined_length.is_some() && !error && written == piece_end;
+    if written < expected && (next_piece || !retried) {
+        if next_piece {
+            RelayResumeDecision::NextPiece
+        } else {
+            RelayResumeDecision::Retry
+        }
+    } else {
+        RelayResumeDecision::Done
+    }
+}
+
+/// 对齐上游 `LocalRelay._handle` liveOnly 分支：直播独立中继只接受登记过的 /play 请求。
+pub fn live_only_allow_request(
+    path: &str,
+    method: &str,
+    params: &BTreeMap<String, String>,
+    known_token: bool,
+) -> bool {
+    if path != "/play" || (method != "GET" && method != "HEAD") {
+        return false;
+    }
+    if !known_token || params.get("ng").map(String::as_str) != Some("1") {
+        return false;
+    }
+    const ALLOWED: &[&str] = &["p", "ng", "hk", "hls", "nocache"];
+    !params.keys().any(|k| !ALLOWED.contains(&k.as_str()))
+}
+
 fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
@@ -219,6 +316,18 @@ pub fn handle(q: &Value) -> Value {
         "releasePlaySessions" => json!({ "released": st.release_play_sessions() }),
         "clearPlaySession" => json!({ "cleared": st.clear_play_session(q.get("provider").and_then(Value::as_str)) }),
         "stop" => { st.stop(); json!({ "stopped": true }) }
+        "biliRange" => json!({ "range": bili_range_of(q.get("range").and_then(Value::as_str), q.get("total").and_then(Value::as_i64)) }),
+        "liveOnlyAllowRequest" => {
+            let mut params = BTreeMap::new();
+            if let Some(obj) = q.get("params").and_then(Value::as_object) {
+                for (k, v) in obj {
+                    if let Some(sv) = v.as_str() {
+                        params.insert(k.clone(), sv.to_string());
+                    }
+                }
+            }
+            json!({ "allowed": live_only_allow_request(s(q, "path"), s(q, "method"), &params, b(q, "knownToken")) })
+        }
         _ => json!({ "error": "unknown local_relay_io_ext action" }),
     }
 }
@@ -255,5 +364,29 @@ mod tests {
         assert!(!st.is_dead_play_target("https://example.com/video.mp4", 122000));
         st.mark_dead("https://example.com/video.mp4", 3000);
         assert!(st.revive_play_target("https://example.com/video.mp4"));
+    }
+
+    #[test]
+    fn upstream_8cbbe638_live_only_relay_and_bili_range() {
+        assert_eq!(bili_range_of(Some("bytes=0-"), None), Some("bytes=0-1048575".into()));
+        assert_eq!(bili_range_of(Some("bytes=1048576-"), Some(5000000)), Some("bytes=1048576-4999999".into()));
+        assert_eq!(bili_range_of(Some("bytes=2000000-"), Some(5000000)), Some("bytes=2000000-4999999".into()));
+        assert_eq!(bili_range_of(Some("bytes=10-5"), None), None);
+        assert_eq!(joined_length_resume(1048576, 1048576, 5000000, Some(5000000), false, false), RelayResumeDecision::NextPiece);
+        assert_eq!(joined_length_resume(100, 1048576, 5000000, Some(5000000), false, false), RelayResumeDecision::Retry);
+        assert_eq!(joined_length_resume(100, 1048576, 5000000, Some(5000000), false, true), RelayResumeDecision::Done);
+        let mut params = BTreeMap::new();
+        params.insert("p".into(), "tok".into());
+        params.insert("ng".into(), "1".into());
+        assert!(live_only_allow_request("/play", "GET", &params, true));
+        assert!(!live_only_allow_request("/file", "GET", &params, true));
+        assert!(!live_only_allow_request("/play", "POST", &params, true));
+        assert!(!live_only_allow_request("/play", "GET", &params, false));
+        params.insert("url".into(), "http://evil/".into());
+        assert!(!live_only_allow_request("/play", "GET", &params, true));
+        let mut st = RelayExtState::new(9978);
+        let tok = st.remember_play_target("http://video.example.org/a.m3u8");
+        st.re_touch_live_token("http://video.example.org/a.m3u8", &tok);
+        assert_eq!(st.play_targets.get(&tok).map(String::as_str), Some("http://video.example.org/a.m3u8"));
     }
 }

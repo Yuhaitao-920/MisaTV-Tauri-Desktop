@@ -2832,6 +2832,7 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     const rows = [
       ['空格 / Enter', '播放 / 暂停'],
       ['↑ / ↓', '音量 +5% / -5%'],
+      ['音量键（硬件 / TV）', '系统音量 / 静音'],
       ['← / →', '快退 / 快进 10 秒'],
       ['F', '全屏 / 退出全屏'],
       ['M', '静音 / 恢复'],

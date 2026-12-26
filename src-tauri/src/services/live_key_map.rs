@@ -101,9 +101,8 @@ pub fn live_key_action_of(code: &str, key: &str, tv_semantics: bool, layer: Live
         Stop => return "stop",
         Next => return "channelDown",
         Previous => return "channelUp",
-        VolumeUp => return "volumeUp",
-        VolumeDown => return "volumeDown",
-        Mute => return "toggleMute",
+        // 对齐上游 8bce432f：专用音量键与静音键交给系统，避免同时改变系统和播放器音量。
+        VolumeUp | VolumeDown | Mute => return "none",
         _ => {}
     }
     match intent {
@@ -173,6 +172,17 @@ mod tests {
         assert_eq!(live_key_action_of("Space", " ", false, LiveKeyLayer::Root), "none");
         assert_eq!(live_key_action_of("Digit3", "3", false, LiveKeyLayer::Root), "digit");
         assert_eq!(live_key_action_of("KeyH", "h", false, LiveKeyLayer::Root), "showHelp");
+    }
+
+    #[test]
+    fn dedicated_volume_keys_delegate_to_system() {
+        for tv in [false, true] {
+            for layer in [LiveKeyLayer::Panel, LiveKeyLayer::Chrome, LiveKeyLayer::Root] {
+                for code in ["AudioVolumeUp", "AudioVolumeDown", "AudioVolumeMute"] {
+                    assert_eq!(live_key_action_of(code, "", tv, layer), "none");
+                }
+            }
+        }
     }
 
     #[test]

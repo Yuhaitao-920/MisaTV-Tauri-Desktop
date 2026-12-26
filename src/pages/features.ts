@@ -38,6 +38,7 @@ import { openV349UpstreamModelsPanel, v349UpstreamSummary } from '../v349-upstre
 import { openV350ModelFieldsPanel, v350UpstreamSummary } from '../v350-upstream-model-fields';
 import { openV351JsonParityPanel, v351UpstreamSummary } from '../v351-upstream-json-parity';
 import { openV352AlgorithmsPanel, v352UpstreamSummary } from '../v352-upstream-algorithms';
+import { openV353UpstreamSyncPanel, v353UpstreamSummary } from '../v353-upstream-sync';
 
 /** 关闭密码校验：优先用 Rust 常量时间比较（对齐上游 content_filter.dart），失败回退本地实现。 */
 async function verifyFilterPasswordStable(password: string, stored: string): Promise<boolean> {
@@ -254,6 +255,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游模型字段与协议键全量契约（v3.50）<small>${v350UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v350-upstream-model-fields">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游 JSON 序列化契约全量对照（v3.51）<small>${v351UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v351-upstream-json-parity">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游全维度总账与 58 项纯算法落地（v3.52）<small>${v352UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v352-upstream-algorithms">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游 4 新提交全量同步与直接消费点落地（v3.53）<small>${v353UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v353-upstream-sync">进入 ›</button></div>
         </div>
       </section>
 
@@ -1191,6 +1193,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v350-upstream-model-fields') openV350ModelFieldsPanel();
           else if (feat === 'v351-upstream-json-parity') openV351JsonParityPanel();
           else if (feat === 'v352-upstream-algorithms') openV352AlgorithmsPanel();
+          else if (feat === 'v353-upstream-sync') openV353UpstreamSyncPanel();
           else if (feat.startsWith('v336-')) openV336Panel(feat.slice(5));
           break;
         }
@@ -1267,6 +1270,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v350-upstream-model-fields') openV350ModelFieldsPanel();
       else if (feature === 'v351-upstream-json-parity') openV351JsonParityPanel();
       else if (feature === 'v352-upstream-algorithms') openV352AlgorithmsPanel();
+      else if (feature === 'v353-upstream-sync') openV353UpstreamSyncPanel();
       else if (feature.startsWith('v336-')) openV336Panel(feature.slice(5));
       break;
   }

@@ -111,6 +111,71 @@ pub fn drive_provider_from_flag(flag: &str) -> Option<&'static str> {
     None
 }
 
+/// 对齐上游 `jar_cache_spec.dart::JarCacheEntry`（8cbbe638）：
+/// 版本化 JAR 键 `<32位md5>[.<32位revision>]`，新包换路径避免覆盖 JVM 正在读的文件。
+pub fn is_jar_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    let is_hex32 = |s: &[u8]| s.len() == 32 && s.iter().all(|b| b.is_ascii_hexdigit());
+    if is_hex32(bytes) {
+        return true;
+    }
+    bytes.len() == 65 && bytes[32] == b'.' && is_hex32(&bytes[..32]) && is_hex32(&bytes[33..])
+}
+
+pub fn jar_version_key(key: &str, revision: &str) -> String {
+    if revision.trim().is_empty() {
+        key.to_string()
+    } else {
+        format!("{key}.{}", revision.trim())
+    }
+}
+
+pub fn jar_converted_key_of(base: &str) -> String {
+    let stripped = base
+        .rsplit_once(".v")
+        .filter(|(_, suffix)| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(head, _)| head)
+        .unwrap_or(base);
+    if is_jar_key(stripped) {
+        stripped.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// 解析 `<key>.jar.checked` 的内容；旧版只写时间戳或 revision 非法时回退旧路径。
+pub fn jar_stamp_read(content: &str) -> Option<(String, String)> {
+    let obj: Value = serde_json::from_str(content).ok()?;
+    let revision = obj.get("revision")?.as_str()?.to_string();
+    let etag = obj.get("etag")?.as_str()?.to_string();
+    if !revision.is_empty() && !is_hex32_lower(&revision) {
+        return None;
+    }
+    Some((revision, etag))
+}
+
+fn is_hex32_lower(s: &str) -> bool {
+    s.len() == 32
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JarRefreshOutcome {
+    NotModified,
+    PublishNew { changed: bool },
+}
+
+/// 对齐上游 `_readOrDownload`：304 只更新日期戳，内容变化才切换 revision 并作废池。
+pub fn jar_refresh_decision(cached: bool, etag: Option<&str>, old_digest: &str, new_digest: &str) -> JarRefreshOutcome {
+    if etag.is_none() {
+        return JarRefreshOutcome::NotModified;
+    }
+    JarRefreshOutcome::PublishNew {
+        changed: cached && old_digest != new_digest,
+    }
+}
+
 pub fn handle(q: &Value) -> Value {
     let text = q.get("text").and_then(Value::as_str).unwrap_or("");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
@@ -123,6 +188,10 @@ pub fn handle(q: &Value) -> Value {
         "looksLikeBiliFlag" => json!({ "value": looks_like_bili_flag(text) }),
         "isJarShimMissMessage" => json!({ "value": is_jar_shim_miss_message(text) }),
         "driveProvider" => json!({ "provider": drive_provider_from_flag(text) }),
+        "isJarKey" => json!({ "value": is_jar_key(text) }),
+        "jarVersionKey" => json!({ "versionKey": jar_version_key(text, q.get("revision").and_then(Value::as_str).unwrap_or("")) }),
+        "jarConvertedKeyOf" => json!({ "key": jar_converted_key_of(text) }),
+        "jarStampRead" => json!({ "stamp": jar_stamp_read(text) }),
         _ => json!({ "error": "unknown action" }),
     }
 }
@@ -155,5 +224,24 @@ mod tests {
         // 最小 ZIP：仅 EOCD，无中央目录条目
         let minimal = [b'P', b'K', 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert!(!is_spider_jar_bytes(&minimal));
+    }
+
+    #[test]
+    fn upstream_8cbbe638_versioned_jar_cache_entry() {
+        let key = "a".repeat(32);
+        let rev = "b".repeat(32);
+        assert!(is_jar_key(&key));
+        assert!(is_jar_key(&format!("{key}.{rev}")));
+        assert!(!is_jar_key("not-a-key"));
+        assert_eq!(jar_version_key(&key, ""), key);
+        assert_eq!(jar_version_key(&key, &rev), format!("{key}.{rev}"));
+        assert_eq!(jar_converted_key_of(&format!("{key}.v1")), key);
+        assert_eq!(jar_converted_key_of(&format!("{key}.{rev}.v2")), format!("{key}.{rev}"));
+        assert_eq!(jar_stamp_read(&format!(r#"{{"revision":"{rev}","etag":"\"v1\""}}"#)), Some((rev.clone(), "\"v1\"".into())));
+        assert_eq!(jar_stamp_read("2026-12-26T00:00:00"), None);
+        assert_eq!(jar_stamp_read(r#"{"revision":"bad","etag":""}"#), None);
+        assert_eq!(jar_refresh_decision(true, None, "old", "new"), JarRefreshOutcome::NotModified);
+        assert_eq!(jar_refresh_decision(true, Some("\"v2\""), "old", "new"), JarRefreshOutcome::PublishNew { changed: true });
+        assert_eq!(jar_refresh_decision(false, Some("\"v2\""), "", "new"), JarRefreshOutcome::PublishNew { changed: false });
     }
 }

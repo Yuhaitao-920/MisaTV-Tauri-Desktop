@@ -51,6 +51,8 @@ pub fn normalize_group_name(name: Option<&str>) -> String {
 pub fn is_live_url(url: &str) -> bool {
     !url.is_empty()
         && (url.starts_with("http")
+            || url.starts_with("webview://http://")
+            || url.starts_with("webview://https://")
             || url.starts_with("rtp")
             || url.starts_with("rtsp")
             || url.starts_with("rtmp")
@@ -227,7 +229,7 @@ pub fn split_url_headers(raw: &str) -> Value {
 }
 
 /// 判断下标处的 `#` 是否为井号键帽（`#️⃣` / `#⃣`）。
-fn is_keycap_at(chars: &[char], idx: usize) -> bool {
+pub fn is_keycap_at(chars: &[char], idx: usize) -> bool {
     let rest = &chars[idx + 1..];
     if rest.first() == Some(&'\u{FE0F}') {
         rest.get(1) == Some(&'\u{20E3}')

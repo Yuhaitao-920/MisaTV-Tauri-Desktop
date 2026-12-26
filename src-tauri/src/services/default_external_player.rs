@@ -33,13 +33,17 @@ pub fn decide(q: &Value) -> Value {
     let setting = q.get("setting").and_then(Value::as_str).unwrap_or("");
     let normalized = normalize_default_player(setting);
     let incognito = q.get("incognito").and_then(Value::as_bool).unwrap_or(false);
+    let ephemeral = q.get("ephemeral").and_then(Value::as_bool).unwrap_or(false);
+    // 对齐上游 8cbbe638：全局无痕与临时会话一致，不套用跳过片头片尾、不写历史。
+    let private = ephemeral || incognito;
     if normalized == BUILTIN {
-        return decision(false, "builtin", "设置为内置播放器，跳过外部播放器", 0, false, incognito);
+        return decision(false, "builtin", "设置为内置播放器，跳过外部播放器", 0, false, private);
     }
     let playable = q.get("playable").and_then(Value::as_bool).unwrap_or(false);
     let parse = q.get("parse").and_then(Value::as_i64).unwrap_or(0);
-    if !playable || parse != 0 {
-        return decision(false, "unparsedPlay", "未解析的播放页需要内置页面的嗅探/交互", 0, false, incognito);
+    let url = q.get("url").and_then(Value::as_str).unwrap_or("");
+    if !playable || parse != 0 || super::play_page_unwrap::looks_like_image_media_url(url) {
+        return decision(false, "unparsedPlay", "未解析的播放页需要内置页面的嗅探/交互", 0, false, private);
     }
     let server_media = q.get("serverMedia").and_then(Value::as_bool).unwrap_or(false);
     let has_headers = q
@@ -48,54 +52,100 @@ pub fn decide(q: &Value) -> Value {
         .map(|m| !m.is_empty())
         .unwrap_or(false);
     if server_media && has_headers {
-        return decision(false, "serverMediaHeaders", "媒体服务器取流带请求头，改用内置播放器", 0, false, incognito);
+        return decision(false, "serverMediaHeaders", "媒体服务器取流带请求头，改用内置播放器", 0, false, private);
     }
-    let intro_sec = if incognito {
+    let intro_sec = if private {
         0
     } else {
         q.get("introSec").and_then(Value::as_i64).unwrap_or(0).max(0)
     };
     let start_ms = q.get("startMs").and_then(Value::as_i64).unwrap_or(0).max(0);
     let seconds = if start_ms > 0 { start_ms / 1000 } else { intro_sec };
-    let url = q.get("url").and_then(Value::as_str).unwrap_or("");
     let needs_warmup = url.contains("/chunk") && url.contains("127.0.0.1");
+    let mpv = normalized == MPV;
+    let custom_path = q.get("customPath").and_then(Value::as_str).unwrap_or("").trim();
+    let seek_args = if mpv {
+        super::external_players::external_seek_args("mpv", seconds)
+    } else if !custom_path.is_empty() {
+        let kind = super::external_players::external_player_kind(custom_path);
+        super::external_players::external_seek_args(&kind, seconds)
+    } else {
+        Vec::new()
+    };
+    // 对支持指定起播位置的播放器，续播时只交当前集，避免定位参数影响后续集。
+    let multi_episode = q.get("episodeCount").and_then(Value::as_i64).unwrap_or(1) >= 2;
+    let has_playlist = q.get("hasPlaylist").and_then(Value::as_bool).unwrap_or(multi_episode)
+        && !(start_ms > 0 && (mpv || !seek_args.is_empty()))
+        && multi_episode
+        && !server_media
+        && !has_headers;
+    let legacy_direct_url = q.get("legacyDirectUrl").and_then(Value::as_bool).unwrap_or(false);
+    let raw_url_for_history = if legacy_direct_url {
+        ""
+    } else {
+        q.get("rawUrl").and_then(Value::as_str).unwrap_or(url)
+    };
 
-    if normalized == MPV {
+    let mut out = if mpv {
         let exe = q.get("mpvExe").and_then(Value::as_str).unwrap_or("").trim();
         if exe.is_empty() {
-            return decision(false, "mpvMissing", "Yaozhi MPV 未安装，已改用内置播放器", 0, false, incognito);
+            decision(false, "mpvMissing", "Yaozhi MPV 未安装，已改用内置播放器", 0, false, private)
+        } else {
+            decision(true, "mpv", "MPV 已拉起", seconds, needs_warmup, private)
         }
-        return decision(true, "mpv", "MPV 已拉起", seconds, needs_warmup, incognito);
-    }
-    let custom_path = q.get("customPath").and_then(Value::as_str).unwrap_or("").trim();
-    if custom_path.is_empty() {
-        return decision(false, "customMissing", "默认第三方播放器路径为空，回退内置播放器", 0, false, incognito);
-    }
-    let custom_exists = q
-        .get("customExists")
-        .and_then(Value::as_bool)
-        .unwrap_or_else(|| std::path::Path::new(custom_path).exists());
-    if !custom_exists {
-        return decision(false, "customNotFound", "默认第三方播放器文件不存在，已改用内置播放器", 0, false, incognito);
-    }
-    decision(true, "custom", "自定义播放器启动指令已发出", seconds, needs_warmup, incognito)
+    } else {
+        if custom_path.is_empty() {
+            return decision(false, "customMissing", "默认第三方播放器路径为空，回退内置播放器", 0, false, private);
+        }
+        let custom_exists = q
+            .get("customExists")
+            .and_then(Value::as_bool)
+            .unwrap_or_else(|| std::path::Path::new(custom_path).exists());
+        if !custom_exists {
+            decision(false, "customNotFound", "默认第三方播放器文件不存在，已改用内置播放器", 0, false, private)
+        } else {
+            decision(true, "custom", "自定义播放器启动指令已发出", seconds, needs_warmup, private)
+        }
+    };
+    out["private"] = json!(private);
+    out["ephemeral"] = json!(ephemeral);
+    out["hasPlaylist"] = json!(has_playlist);
+    out["seekArgs"] = json!(seek_args);
+    out["rawUrlForHistory"] = json!(raw_url_for_history);
+    out["initialFromEpisode"] = json!(q.get("initialFromEpisode").and_then(Value::as_bool).unwrap_or(false));
+    out
 }
 
-fn decision(use_external: bool, reason: &str, message: &str, start_seconds: i64, needs_warmup: bool, incognito: bool) -> Value {
+fn decision(use_external: bool, reason: &str, message: &str, start_seconds: i64, needs_warmup: bool, private: bool) -> Value {
     json!({
         "useExternal": use_external,
         "reason": reason,
         "message": message,
         "startSeconds": start_seconds,
         "needsWarmup": needs_warmup,
-        "recordHistory": use_external && !incognito,
+        "recordHistory": use_external && !private,
         "playBuiltin": !use_external,
     })
+}
+
+/// 对齐上游 `openVodPlayer`：观众房间内强制内嵌，非内嵌时按默认播放器判定。
+pub fn should_use_external(q: &Value) -> bool {
+    if q.get("forceEmbedded").and_then(Value::as_bool).unwrap_or(false) {
+        return false;
+    }
+    if q.get("watchPartyAudience").and_then(Value::as_bool).unwrap_or(false) {
+        return false;
+    }
+    let setting = q.get("setting").and_then(Value::as_str).unwrap_or("");
+    let active = q.get("active").and_then(Value::as_bool).unwrap_or(true);
+    active && !q.get("attempted").and_then(Value::as_bool).unwrap_or(false)
+        && normalize_default_player(setting) != BUILTIN
 }
 
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
         "normalize" => json!(normalize_default_player(q.get("setting").and_then(Value::as_str).unwrap_or(""))),
+        "shouldUseExternal" => json!({ "useExternal": should_use_external(q) }),
         "decide" => decide(q),
         _ => json!({ "error": "unknown default_external_player action" }),
     }
@@ -133,5 +183,35 @@ mod tests {
         assert_eq!(d["needsWarmup"], true);
         assert_eq!(d["startSeconds"], 0);
         assert_eq!(d["playBuiltin"], false);
+    }
+
+    #[test]
+    fn upstream_8cbbe638_resume_external_contract() {
+        let q = json!({
+            "setting": "mpv", "mpvExe": "C:\\mpv.exe", "playable": true,
+            "url": "https://cdn.example.com/v.m3u8", "rawUrl": "https://site.example/play/1",
+            "startMs": 125000, "introSec": 90, "episodeCount": 12
+        });
+        let d = decide(&q);
+        assert_eq!(d["useExternal"], true);
+        assert_eq!(d["startSeconds"], 125);
+        assert_eq!(d["hasPlaylist"], false, "续播时只交当前集");
+        assert_eq!(d["seekArgs"], json!(["--start=125"]));
+        assert_eq!(d["rawUrlForHistory"], "https://site.example/play/1");
+        assert_eq!(d["recordHistory"], true);
+
+        let mut ep = q.clone();
+        ep["ephemeral"] = json!(true);
+        ep["legacyDirectUrl"] = json!(true);
+        let d2 = decide(&ep);
+        assert_eq!(d2["private"], true);
+        assert_eq!(d2["recordHistory"], false);
+        assert_eq!(d2["rawUrlForHistory"], "");
+        assert_eq!(d2["startSeconds"], 125, "显式 startMs 不受无痕影响，只跳过片头");
+
+        assert!(!should_use_external(&json!({"setting": "mpv", "forceEmbedded": true})));
+        assert!(!should_use_external(&json!({"setting": "mpv", "watchPartyAudience": true})));
+        assert!(should_use_external(&json!({"setting": "mpv"})));
+        assert!(!should_use_external(&json!({"setting": "builtin"})));
     }
 }

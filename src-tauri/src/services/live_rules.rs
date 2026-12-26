@@ -446,6 +446,42 @@ fn parse_m3u(raw: &str) -> Vec<Value> {
     to_groups(result)
 }
 
+/// 对齐上游 `live_parser.dart`：`#(?=\s*[a-zA-Z][a-zA-Z0-9+.-]*://)`。
+/// 网页台地址中的 `#/live?id=8` 是前端路由，不能被当作线路分隔符。
+pub fn split_webview_playlist_entries(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '#' && !super::text_utils::is_keycap_at(&chars, i) {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && chars[j].is_ascii_alphabetic() {
+                // 扫出 [a-zA-Z][a-zA-Z0-9+.-]*://
+                let mut k = j + 1;
+                while k < chars.len()
+                    && (chars[k].is_ascii_alphanumeric()
+                        || chars[k] == '+'
+                        || chars[k] == '.'
+                        || chars[k] == '-')
+                {
+                    k += 1;
+                }
+                if k + 2 < chars.len() && chars[k] == ':' && chars[k + 1] == '/' && chars[k + 2] == '/' {
+                    out.push(chars[start..i].iter().collect());
+                    start = i + 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    out.push(chars[start..].iter().collect());
+    out
+}
+
 fn parse_txt(raw: &str) -> Vec<Value> {
     let mut result = Vec::new();
     let text = raw.replace("\r\n", "\n").replace('\r', "");
@@ -473,7 +509,15 @@ fn parse_txt(raw: &str) -> Vec<Value> {
         let mut channel = json!({ "name": line[..comma].trim(), "urls": [] });
         merge_meta_to_channel(&mut channel, &pending_meta);
         let mut urls: Vec<String> = Vec::new();
-        for part in split_playlist_entries(line[comma + 1..].trim()) {
+        let value = line[comma + 1..].trim();
+        // 对齐上游 live_parser.dart：网页台的 #/path、#?id= 是前端路由，
+        // 只有下一条线路（# 后紧跟 scheme://）才开始分隔。
+        let entries = if value.contains("webview://") {
+            split_webview_playlist_entries(value)
+        } else {
+            split_playlist_entries(value)
+        };
+        for part in entries {
             let url = escape_keycap_hash(part.trim());
             if is_live_url(&url) && !urls.contains(&url) {
                 urls.push(url);
@@ -534,6 +578,22 @@ mod tests {
         assert_eq!(default_ua_live_host("LIVE.OTTIPTV.CC"), Some("qqlive"));
         assert!(is_spider_proxy_url("http://127.0.0.1:9978/proxy?do=py&id=1"));
         assert!(!is_spider_proxy_url("http://example.com/proxy?do=py"));
+    }
+
+    #[test]
+    fn webview_playlist_keeps_fragment_routes() {
+        let raw = "电视台,webview://https://example.org/#/live?id=8#https://backup.example.org/a.m3u8";
+        let groups = parse_to_groups(raw);
+        let urls = groups[0]["channels"][0]["urls"].as_array().unwrap();
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[0], "webview://https://example.org/#/live?id=8");
+        assert_eq!(urls[1], "https://backup.example.org/a.m3u8");
+        let mixed = "频道,https://example.org/first.m3u8# webview://https://example.org/#/live";
+        let groups = parse_to_groups(mixed);
+        let urls = groups[0]["channels"][0]["urls"].as_array().unwrap();
+        assert_eq!(urls.len(), 2);
+        assert_eq!(urls[1], "webview://https://example.org/#/live");
+        assert!(parse_to_groups("频道,webview://file:///etc/passwd").is_empty());
     }
 
     #[test]
