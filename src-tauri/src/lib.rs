@@ -707,6 +707,7 @@ pub fn run() {
             commands::v352_upstream_algorithm_ops_handle,
             commands::v353_upstream_sync_ops_handle,
             commands::v354_upstream_final_ops_handle,
+            commands::v355_platform_parity_ops_handle,
             commands::artwork_json_parity_handle,
         ])
         .run(tauri::generate_context!())

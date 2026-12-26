@@ -37,6 +37,7 @@ import { v351UpstreamSummary, v351PatchTarget } from '../v351-upstream-json-pari
 import { v352UpstreamSummary } from '../v352-upstream-algorithms';
 import { v353UpstreamSummary } from '../v353-upstream-sync';
 import { v354UpstreamSummary } from '../v354-upstream-final';
+import { v355PlatformSummary } from '../v355-platform-parity';
 
 export const WINDOWS_DECODER_LABELS: Record<string, string> = {
   automatic: '自动', d3d11: 'D3D11 优先', mft: 'MFT 优先', dxva: 'DXVA 优先', software: '软件解码',
@@ -52,7 +53,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.54';
+export const APP_VERSION = 'v3.55';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -596,6 +597,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v352-upstream-algorithms', '上游全维度总账与 58 项纯算法落地（v3.52）', v352UpstreamSummary())}
         ${actionRow('v353-upstream-sync', '上游 4 新提交全量同步与直接消费点落地（v3.53）', v353UpstreamSummary())}
         ${actionRow('v354-upstream-final', 'TV #115 海报行焦点与最后 6 符号清零（v3.54）', v354UpstreamSummary())}
+        ${actionRow('v355-platform-parity', 'Android · Web · Flutter 平台层全量补齐（v3.55）', v355PlatformSummary())}
         ${actionRow('export-skip-segments', '导出片头片尾', '合并 JSON 记录；同键以导入文件为准')}
         ${actionRow('restore-all', '全部恢复', '恢复默认设置与内置数据')}
         ${actionRow('clear-history', '清空观看历史', `当前 ${handlers.historyCount ?? 0} 条`)}

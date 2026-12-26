@@ -139,6 +139,7 @@ pub fn handle(q: &Value) -> Value {
                 .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<String>>()).as_deref(),
         ).to_json(),
         "matches" => json!({ "matched": st.matches(s(q, "field")) }),
+        "adPromotion" => json!({ "matched": ad_promotion_matches(Some(s(q, "field"))) }),
         "matchesAny" => {
             let fields: Vec<&str> = q.get("fields").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -154,9 +155,21 @@ pub fn handle(q: &Value) -> Value {
     }
 }
 
+/// 对齐上游 Android `AdTextMatcher`：只识别明确推广语义，与用户自定义关键词过滤相互独立。
+pub fn ad_promotion_matches(text: Option<&str>) -> bool {
+    super::v355_platform_parity_ops::ad_text_matches(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ad_promotion_matches_upstream_android_semantics() {
+        assert!(ad_promotion_matches(Some("一定要记得关注我的TG频道 https://t.me/example")));
+        assert!(!ad_promotion_matches(Some("CCTV-1 新闻频道")));
+        assert_eq!(handle(&json!({"action": "adPromotion", "field": "扫码关注微信群"}))["matched"], true);
+    }
 
     #[test]
     fn inactive_is_passthrough_and_genre_stem_blocks() {

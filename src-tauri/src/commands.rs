@@ -7324,6 +7324,13 @@ pub fn v354_upstream_final_ops_handle(input_json: String) -> Result<serde_json::
 }
 
 #[tauri::command]
+pub fn v355_platform_parity_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v355_platform_parity_ops input: {e}"))?;
+    Ok(services::v355_platform_parity_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn artwork_json_parity_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid artwork_json_parity input: {e}"))?;

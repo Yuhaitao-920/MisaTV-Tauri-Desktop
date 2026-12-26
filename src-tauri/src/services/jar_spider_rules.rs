@@ -192,6 +192,21 @@ pub fn handle(q: &Value) -> Value {
         "jarVersionKey" => json!({ "versionKey": jar_version_key(text, q.get("revision").and_then(Value::as_str).unwrap_or("")) }),
         "jarConvertedKeyOf" => json!({ "key": jar_converted_key_of(text) }),
         "jarStampRead" => json!({ "stamp": jar_stamp_read(text) }),
+        "driveLoginGuard" => super::v355_platform_parity_ops::drive_login_guard_plan(
+            q.get("flag").and_then(Value::as_str).unwrap_or(text),
+            &q.get("visibleClasses").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>())
+                .unwrap_or_else(|| {
+                    let mut all: Vec<String> = super::v355_platform_parity_ops::DRIVE_SWITCH_CLASSES
+                        .iter().map(|s| (*s).to_string()).collect();
+                    for (owner, _) in super::v355_platform_parity_ops::DRIVE_LINE_FIELDS {
+                        if !all.iter().any(|x| x == owner) {
+                            all.push((*owner).to_string());
+                        }
+                    }
+                    all
+                }),
+        ),
         _ => json!({ "error": "unknown action" }),
     }
 }
@@ -243,5 +258,14 @@ mod tests {
         assert_eq!(jar_refresh_decision(true, None, "old", "new"), JarRefreshOutcome::NotModified);
         assert_eq!(jar_refresh_decision(true, Some("\"v2\""), "old", "new"), JarRefreshOutcome::PublishNew { changed: true });
         assert_eq!(jar_refresh_decision(false, Some("\"v2\""), "", "new"), JarRefreshOutcome::PublishNew { changed: false });
+    }
+
+    #[test]
+    fn drive_login_guard_action_aligns_android_shell_contract() {
+        let r = handle(&json!({"action": "driveLoginGuard", "flag": "夸父原"}));
+        assert_eq!(r["flipped"], true);
+        assert_eq!(r["tF"], true);
+        assert_eq!(r["lineFields"].as_array().unwrap().len(), 5);
+        assert_eq!(r["maxLoaderHops"], 16);
     }
 }
