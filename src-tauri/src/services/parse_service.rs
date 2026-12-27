@@ -60,21 +60,12 @@ fn is_http(url: &str) -> bool {
 
 /// error.mp4 之类的占位视频不是解析结果。
 pub fn is_error_video_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    lower.contains("error.mp4") || lower.contains("/mizhicdn/video/error")
+    super::v370_upstream_final_ops::parse_service_is_error_video_url(url)
 }
 
-/// 对齐上游 `ParseService.isMediaUrl`。
+/// 对齐上游 `ParseService.isMediaUrl`（委托 v3.70 上游 1:1 实现）。
 pub fn is_media_url(url: &str) -> bool {
-    let value = url.trim();
-    if value.is_empty() || is_error_video_url(value) {
-        return false;
-    }
-    let lower = value.to_ascii_lowercase();
-    let path = lower.split(['?', '#']).next().unwrap_or(&lower);
-    [".m3u8", ".mp4", ".flv", ".mkv", ".mov", ".m4v", ".mp2t", ".ts", ".m4s", ".webm"]
-        .iter()
-        .any(|ext| path.ends_with(ext))
+    super::v370_upstream_final_ops::parse_service_is_media_url(url)
 }
 
 fn is_junk_url(url: &str) -> bool {
@@ -124,6 +115,7 @@ pub fn build_parse_url(parse_url: &str, target: &str) -> String {
     format!("{base}{sep}url={}", utf8_percent_encode(value, URL_ENCODE))
 }
 
+#[allow(dead_code)]
 fn collect_urls(value: &Value, key: &str, depth: usize, hits: &mut Vec<(String, i32)>) {
     if depth > 6 {
         return;
@@ -177,6 +169,7 @@ fn collect_urls(value: &Value, key: &str, depth: usize, hits: &mut Vec<(String, 
     }
 }
 
+#[allow(dead_code)]
 fn collect_headers(value: &Value, depth: usize, out: &mut HashMap<String, String>) {
     if depth > 6 {
         return;
@@ -232,19 +225,16 @@ pub fn extract_parse_result(text: &str) -> Option<ParseResolution> {
         }
     };
     let root = decoded?;
-    let mut hits = Vec::new();
-    collect_urls(&root, "", 0, &mut hits);
-    hits.sort_by(|a, b| b.1.cmp(&a.1));
-    let url = hits.into_iter().find(|(_, score)| *score >= 0)?.0;
+    // 委托 v3.70 上游 1:1 URL 打分与请求头白名单提取。
+    let url = super::v370_upstream_final_ops::parse_service_collect_urls(&root).into_iter().next()?;
 
-    let mut all_headers = HashMap::new();
-    collect_headers(&root, 0, &mut all_headers);
     let mut headers = HashMap::new();
-    for (k, v) in all_headers {
-        let lower = k.to_ascii_lowercase();
-        if ["cookie", "ua", "user-agent", "referer"].contains(&lower.as_str()) {
+    if let Value::Object(all_headers) = super::v370_upstream_final_ops::parse_service_extract_headers(&root) {
+        for (k, v) in all_headers {
+            let text = v.as_str().unwrap_or("").to_string();
+            let lower = k.to_ascii_lowercase();
             let key = if lower == "ua" { "User-Agent" } else { &k };
-            headers.insert(key.to_string(), v);
+            headers.insert(key.to_string(), text);
         }
     }
     Some(ParseResolution {

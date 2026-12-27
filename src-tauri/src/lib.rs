@@ -718,6 +718,7 @@ pub fn run() {
             commands::v364_stateful_replay_ops_handle,
             commands::v365_upstream_assertion_ops_handle,
             commands::v366_full_assertions_ops_handle,
+            commands::v370_upstream_final_ops_handle,
             commands::v369_production_algorithm_batch_ops_handle,
             commands::v368_production_algorithm_batch_ops_handle,
             commands::v367_production_algorithm_ops_handle,

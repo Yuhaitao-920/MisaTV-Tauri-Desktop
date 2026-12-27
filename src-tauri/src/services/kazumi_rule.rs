@@ -88,18 +88,7 @@ pub fn stable_hash(text: &str) -> String {
 }
 
 pub fn rule_key(name: &str) -> String {
-    let slug: String = name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect::<String>()
-        .trim_matches('_')
-        .to_string();
-    if slug.is_empty() {
-        format!("kazumi_{}", stable_hash(name))
-    } else {
-        format!("kazumi_{slug}")
-    }
+    super::v370_upstream_final_ops::kazumi_rule_key(name)
 }
 
 pub fn parse_rule(raw: &Value) -> Value {
