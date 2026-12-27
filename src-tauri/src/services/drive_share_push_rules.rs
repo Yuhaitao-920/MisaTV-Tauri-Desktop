@@ -286,6 +286,12 @@ pub fn handle(args: &Value) -> Value {
             None => Value::Null,
         },
         "providers" => json!({ "providers": drive_share_push_providers(&tokens) }),
+        "providersOfClasses" => json!({ "providers": super::v367_production_algorithm_ops::drive_providers_of_classes(
+            &args.get("classNames").and_then(Value::as_array)
+                .map(|a| a.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect::<Vec<String>>())
+                .unwrap_or_default()) }),
+        "pickPlayUrl" => json!({ "url": super::v367_production_algorithm_ops::pick_play_url(
+            args.get("rawJson").and_then(Value::as_str).unwrap_or("")) }),
         "status" => json!({ "status": drive_share_push_status(&tokens) }),
         _ => match args.get("input").and_then(Value::as_str).and_then(parse_push_input) {
             Some(v) => json!({ "ok": true, "link": v["link"], "provider": v["provider"], "headers": v["headers"] }),

@@ -383,4 +383,5 @@ pub mod v363_pure_assertions_final_ops;
 pub mod v364_stateful_replay_ops;
 pub mod v365_upstream_assertion_ops;
 pub mod v366_full_assertions_ops;
+pub mod v367_production_algorithm_ops;
 pub mod artwork_json_parity;

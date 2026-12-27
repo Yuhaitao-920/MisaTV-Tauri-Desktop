@@ -102,6 +102,7 @@ pub fn handle(q: &Value) -> Value {
             "extension": download_extension_for_content_type(s(q, "contentType"), s(q, "fallback"))
         }),
         "scanFiles" => scan_files(q.get("files").and_then(Value::as_array).unwrap_or(&Vec::new())),
+        "videoDownloadStatusFromName" => json!({ "status": super::v367_production_algorithm_ops::video_download_status_from_name(s(q, "name")) }),
         _ => {
             let occupied: Vec<String> = q
                 .get("occupied")

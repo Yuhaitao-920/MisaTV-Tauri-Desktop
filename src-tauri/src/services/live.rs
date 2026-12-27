@@ -131,6 +131,13 @@ fn extract_attr(attrs: &str, key: &str) -> Option<String> {
 }
 
 /// 解析直播订阅：M3U（#EXTINF / #EXTGRP）与 TXT（名称,URL）。
+/// 对齐上游 `models/live.dart::channelLines`：`url$线路名` 拆分与缺省「源N」命名。
+pub fn channel_lines(q: &serde_json::Value) -> serde_json::Value {
+    let empty: Vec<serde_json::Value> = Vec::new();
+    let urls = q.get("urls").and_then(serde_json::Value::as_array).unwrap_or(&empty);
+    serde_json::Value::Array(super::v367_production_algorithm_ops::channel_lines(urls))
+}
+
 pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     let mut channels = Vec::new();
     let mut pending_name: Option<String> = None;

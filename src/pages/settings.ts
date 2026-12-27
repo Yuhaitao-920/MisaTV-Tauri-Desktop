@@ -43,6 +43,7 @@ import { v357TestSummary } from '../v357-upstream-tests';
 import { v358AssetsSummary } from '../v358-assets-tests';
 import { v362FixturesSummary } from '../v362-upstream-fixtures';
 import { v363FixturesSummary } from '../v363-upstream-fixtures';
+import { v367ProdSummary } from '../v367-production-algorithms';
 import { v366FullSummary } from '../v366-full-assertions';
 import { v365UpstreamSummary } from '../v365-upstream-parity';
 import { v364ReplaySummary } from '../v364-stateful-replay';
@@ -64,7 +65,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.66';
+export const APP_VERSION = 'v3.67';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -614,6 +615,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v358-assets-tests', '上游资产与测试行为契约（v3.58）', v358AssetsSummary())}
         ${actionRow('v362-upstream-fixtures', '上游确定性夹具断言核对（v3.62）', v362FixturesSummary())}
         ${actionRow('v363-upstream-fixtures', '上游确定性夹具断言核对（v3.63）', v363FixturesSummary())}
+        ${actionRow('v367-production-algorithms', '上游生产算法 18 项 1:1 落地核对（v3.67）', v367ProdSummary())}
         ${actionRow('v366-full-assertions', '上游可执行断言全量收口在线核对（v3.66）', v366FullSummary())}
         ${actionRow('v365-upstream-parity', '上游目录态断言升级在线核对（v3.65）', v365UpstreamSummary())}
         ${actionRow('v364-stateful-replay', '上游有状态 / IO 断言回放核对（v3.64）', v364ReplaySummary())}

@@ -150,6 +150,11 @@ pub fn handle(q: &Value) -> Value {
             json!({ "entry": apply_correction(entry, corr) })
         }
         "indexEntryFromJson" => index_entry_from_json(q.get("entry").unwrap_or(q)),
+        "buildEpisodeToken" => json!({ "token": super::v367_production_algorithm_ops::build_episode_token(
+            q.get("season").and_then(Value::as_i64).unwrap_or(0),
+            q.get("episode").and_then(Value::as_i64).unwrap_or(0)) }),
+        "normalizeRelativePath" => json!({ "relative": super::v367_production_algorithm_ops::normalize_relative_path(
+            q.get("raw").and_then(Value::as_str).unwrap_or("")) }),
         _ => json!({ "error": "unknown media_library_index action" }),
     }
 }
