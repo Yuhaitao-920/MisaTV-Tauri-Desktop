@@ -713,6 +713,7 @@ pub fn run() {
             commands::v358_assets_tests_parity_ops_handle,
             commands::v360_upstream_executable_assertions_ops_handle,
             commands::v361_upstream_assertion_upgrade_ops_handle,
+            commands::v362_upstream_assertion_fixtures_ops_handle,
             commands::v359_upstream_literals_ops_handle,
             commands::artwork_json_parity_handle,
         ])

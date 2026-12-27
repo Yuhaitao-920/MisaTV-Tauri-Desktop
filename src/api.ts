@@ -4738,6 +4738,10 @@ export async function V361UpstreamAssertionUpgradeOpsHandle(args: Record<string,
   return invoke('v361_upstream_assertion_upgrade_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
+export async function V362UpstreamAssertionFixturesOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v362_upstream_assertion_fixtures_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
 export async function V359UpstreamLiteralsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v359_upstream_literals_ops_handle', { inputJson: JSON.stringify(args) });
 }

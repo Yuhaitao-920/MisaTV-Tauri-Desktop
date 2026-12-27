@@ -161,6 +161,7 @@ import { openV355PlatformParityPanel } from './v355-platform-parity';
 import { openV356SupplyChainPanel } from './v356-build-supply-chain';
 import { openV357UpstreamTestsPanel } from './v357-upstream-tests';
 import { openV358AssetsTestsPanel } from './v358-assets-tests';
+import { openV362FixturesPanel } from './v362-upstream-fixtures';
 import { openV361UpgradePanel } from './v361-upstream-upgrade';
 import { openV360AssertionsPanel } from './v360-upstream-assertions';
 import { openV359LiteralsPanel } from './v359-upstream-literals';
@@ -240,7 +241,7 @@ import {
 import { installHoverMarquee } from './hover-marquee';
 import { openAssociationPanel, emptyAssociationStore, type AssociationStoreData } from './association-panel';
 import { applyChildPreset, validateMemberDraft, FAMILY_NAME_MAX_LENGTH } from './family-member-editor';
-import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, playDiagnosisRulesHandle, playPageUnwrapHandle, type ConfigProfile } from './api';
+import { tvAssistGuardSet, tvAssistIntentDispatch, externalPlaylistCreate, persistentPlaybackCheck, driveGuestPlan, driveGuestResolve, catConfigImportCookies, webSnifferScripts, webSnifferParseResult, spiderActionInvoke, kazumiFetchIndex, kazumiFetchRule, kazumiMergeRules, configProfilesList, configProfileExportToFile, followNotificationClickHandle, systemNotificationShow, windowsRenderDecide, playDiagnosisRulesHandle, playPageUnwrapHandle, V362UpstreamAssertionFixturesOpsHandle, type ConfigProfile } from './api';
 import { decideSpiderAction } from './spider-action';
 import { defaultMergeSelection, toggleMergeSelection, toggleAllMergeSelection, mergeToggleAllLabel, mergeProfileSubtitle, mergeExportIds, profileHasContent } from './merge-export';
 import { showRepoPicker } from './repo-picker';
@@ -4571,6 +4572,9 @@ function openFeatureFromSettings(feature: string) {
     case 'v358-assets-tests':
       openV358AssetsTestsPanel();
       return;
+    case 'v362-upstream-fixtures':
+      openV362FixturesPanel();
+      break;
     case 'v361-upstream-upgrade':
       openV361UpgradePanel();
       break;
@@ -5938,13 +5942,23 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
   const key = siteKeyOf(currentVod.source)
     || ((currentVod as Vod & { sourceKeyFallback?: string }).sourceKeyFallback ?? '');
   const hasEps = playableEpisodes(currentVod).length > 0;
-  const consumeFollowResume = () => {
+  const consumeFollowResume = async () => {
     const target = pendingFollowEpisode;
     if (!target) return;
     pendingFollowEpisode = null;
-    // v2.72：对齐上游 episode_target —— 先按精确名称/可信季+集号定位，
-    // 再按稳定集 token / url 精确匹配；数组下标仅作旧存档兜底，不再优先。
-    let idx = resolveEpisodeIndexForTarget({
+    // v3.62：上游 episode_target.dart 的 Rust 1:1 实现作为权威定位，
+    // 失败回退本地同口径解析；再按稳定集 token / url 精确匹配，数组下标仅作旧存档兜底。
+    let idx = -1;
+    try {
+      const r = await V362UpstreamAssertionFixturesOpsHandle({
+        op: 'resolveEpisodeTarget',
+        episodes: currentEpisodes.map((e) => e.name),
+        name: target.name ?? '',
+        number: target.number ?? -1,
+      });
+      if (typeof r.index === 'number' && r.index >= 0) idx = r.index;
+    } catch { /* 后端不可用时回退前端同口径解析 */ }
+    if (idx < 0) idx = resolveEpisodeIndexForTarget({
       episodes: currentEpisodes,
       name: target.name,
       number: target.number,
@@ -6026,7 +6040,7 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
     } : {});
     pendingResumeAt = Math.max(0, verdict.positionMs / 1000);
     pendingFollowEpisode = { key: ep.url, index: -1, name: ep.name };
-    consumeFollowResume();
+    void consumeFollowResume();
     return true;
   };
   if (key && !hasEps) {
@@ -6036,12 +6050,12 @@ function openDetail(id: string, title: string, vod: Vod | null = null) {
         currentVod = full;
         currentEpisodes = playableEpisodes(full);
         void renderTab();
-        if (!consumeHistoryResume()) consumeFollowResume();
+        if (!consumeHistoryResume()) void consumeFollowResume();
       })
       .catch(() => { pendingFollowEpisode = null; pendingHistoryResume = null; });
   } else if (hasEps) {
     // 首页已带选集：直接消费续播目标。
-    if (!consumeHistoryResume()) consumeFollowResume();
+    if (!consumeHistoryResume()) void consumeFollowResume();
   } else {
     // 无选集且无蜘蛛源：目标无法定位，留详情提示。
     pendingFollowEpisode = null;
@@ -6284,7 +6298,14 @@ async function doEnterPlayer(
         if (resp.ok) {
           const html = await resp.text();
           const unwrapped = await playPageUnwrapHandle({ action: 'extractMediaFromHtml', html });
-          const first = unwrapped.first;
+          let first = unwrapped.first;
+          // v3.62：上游 PlayPageUnwrap.extractMediaUrl 1:1 回退（带 pageUrl 补全相对清单）
+          if (typeof first !== 'string' || !first) {
+            const up = await V362UpstreamAssertionFixturesOpsHandle({
+              op: 'extractMediaUrl', html, pageUrl: play.url,
+            });
+            if (typeof up.url === 'string' && up.url) first = up.url;
+          }
           if (typeof first === 'string' && first) {
             play = { ...play, url: first };
           }

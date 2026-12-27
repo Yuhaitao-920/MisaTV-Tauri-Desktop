@@ -7366,6 +7366,13 @@ pub fn v361_upstream_assertion_upgrade_ops_handle(input_json: String) -> Result<
 }
 
 #[tauri::command]
+pub fn v362_upstream_assertion_fixtures_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v362_upstream_assertion_fixtures_ops input: {e}"))?;
+    Ok(services::v362_upstream_assertion_fixtures_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn v359_upstream_literals_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v359_upstream_literals_ops input: {e}"))?;

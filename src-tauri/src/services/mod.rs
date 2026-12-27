@@ -378,4 +378,5 @@ pub mod upstream_contract_keys;
 pub mod v359_upstream_literals_ops;
 pub mod v360_upstream_executable_assertions_ops;
 pub mod v361_upstream_assertion_upgrade_ops;
+pub mod v362_upstream_assertion_fixtures_ops;
 pub mod artwork_json_parity;
