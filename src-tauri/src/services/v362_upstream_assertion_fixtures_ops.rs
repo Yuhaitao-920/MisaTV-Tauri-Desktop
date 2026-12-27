@@ -581,11 +581,8 @@ pub fn upstream_persistent_episode_index(same_identity: bool, index: i64, histor
 
 /// 对齐 `lib/ui/widgets/follow_center/follow_format.dart::extOf` 同名文件名后缀提取
 pub fn upstream_ext_of(name: &str) -> String {
-    let base = name.rsplit(['/', '\\']).next().unwrap_or(name);
-    match base.rsplit_once('.') {
-        Some((_, ext)) if !ext.is_empty() && !ext.contains(['/', '\\']) => ext.to_ascii_lowercase(),
-        _ => String::new(),
-    }
+    // 对齐 `torrent_test.dart::extOf`：`.gitignore` 这类以点开头的隐藏文件不算扩展名。
+    crate::services::magnet_rules::ext_of(name)
 }
 
 pub fn dispatch_v362(file: &str, line: i64, fn_name: &str, a: &[&str]) -> Option<String> {

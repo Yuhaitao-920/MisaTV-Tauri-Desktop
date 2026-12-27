@@ -94,7 +94,8 @@ fn parse_name(name: &str) -> NameInfo {
         return info;
     }
     if let Some(c) = DATE_COMPACT_RE.captures(name) {
-        info.date_ordinal = Some(c[1].to_string());
+        // 紧凑日期 `20261218` 必须取年+月+日三段，不能只取年份。
+        info.date_ordinal = Some(format!("{}{}{}", &c[1], &c[2], &c[3]));
         return info;
     }
     if let Some(c) = SPECIAL_RE.captures(name) {

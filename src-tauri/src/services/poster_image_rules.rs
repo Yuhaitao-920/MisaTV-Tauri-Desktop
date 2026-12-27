@@ -22,6 +22,27 @@ pub fn douban_image_display_url(url: &str) -> String {
     url.to_string()
 }
 
+/// 对齐 `lib/services/discover/cover_images.dart::doubanCoverUrl` 与
+/// `discover_models.dart::relayImageUrl`：只接受 http(s) 地址；本机中继未启动时原样返回，
+/// 启动时统一包成本机 `/img?u=...&ref=https://m.douban.com/`，由中继补齐 Referer。
+pub fn douban_cover_url(raw: &str, relay_running: bool) -> Option<String> {
+    let url = raw.trim();
+    if url.is_empty() {
+        return None;
+    }
+    let lower = url.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return None;
+    }
+    if !relay_running {
+        return Some(url.to_string());
+    }
+    Some(crate::services::image_proxy::relay_image_url(
+        url,
+        "https://m.douban.com/",
+    ))
+}
+
 pub fn is_douban_image_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     lower.contains("doubanio.com") || lower.contains("douban.com")

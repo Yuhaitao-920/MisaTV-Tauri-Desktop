@@ -153,6 +153,22 @@ pub fn spider_class_name(api: &str) -> String {
     }
 }
 
+/// 对齐 `test/shell_class_suffix_test.dart::stripped`：加固壳类名 → payload 真实类名后缀剥离。
+/// 剥离失败返回空串，表示不是加固壳（`_payloadCandidates` 据此拒绝普通类）。
+pub fn shell_class_suffix_stripped(class_name: &str) -> String {
+    let full = class_name.replace('/', ".");
+    let simple = full.rsplit('.').next().unwrap_or("");
+    for suffix in ["Guard", "Amns", "CAT", "DexNative"] {
+        if let Some(head) = simple.strip_suffix(suffix) {
+            if suffix == "CAT" && simple.len() <= suffix.len() {
+                continue;
+            }
+            return head.to_string();
+        }
+    }
+    String::new()
+}
+
 /// 加载一个蜘蛛站点（csp_* 类名），复用已加载实例。
 async fn load_site<R: Runtime>(
     app: &impl Manager<R>,
@@ -267,6 +283,17 @@ fn is_spider_site(site: &SiteConfig) -> bool {
 #[cfg(test)]
 mod tests {
     use super::spider_class_name;
+
+    #[test]
+    fn shell_class_suffix_matches_upstream() {
+        use super::shell_class_suffix_stripped;
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.WoGGGuard"), "WoGG");
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.WoggAmns"), "Wogg");
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.MoggCAT"), "Mogg");
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.CAT"), "");
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.FooDexNative"), "Foo");
+        assert_eq!(shell_class_suffix_stripped("com.github.catvod.spider.Douban"), "");
+    }
 
     #[test]
     fn maps_tvbox_aliases() {

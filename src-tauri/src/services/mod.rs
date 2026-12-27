@@ -381,4 +381,5 @@ pub mod v361_upstream_assertion_upgrade_ops;
 pub mod v362_upstream_assertion_fixtures_ops;
 pub mod v363_pure_assertions_final_ops;
 pub mod v364_stateful_replay_ops;
+pub mod v365_upstream_assertion_ops;
 pub mod artwork_json_parity;

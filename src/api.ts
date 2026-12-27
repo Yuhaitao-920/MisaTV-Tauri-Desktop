@@ -4751,6 +4751,10 @@ export async function V364StatefulReplayOpsHandle(args: Record<string, unknown>)
   return invoke('v364_stateful_replay_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
+export async function V365UpstreamAssertionOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v365_upstream_assertion_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
 export async function V359UpstreamLiteralsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v359_upstream_literals_ops_handle', { inputJson: JSON.stringify(args) });
 }

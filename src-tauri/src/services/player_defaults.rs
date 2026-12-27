@@ -33,6 +33,23 @@ pub fn normalize_default_player(raw: &str) -> String {
     DEFAULT_PLAYER_BUILTIN.to_string()
 }
 
+/// 长按画面加速的可选倍率，对齐 `models/user_data.dart::kHoldToSpeedRateChoices`。
+pub const HOLD_TO_SPEED_RATE_CHOICES: &[f64] = &[0.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+pub const DEFAULT_HOLD_TO_SPEED_RATE: f64 = 1.5;
+
+/// 坏值/旧值安全回退：只接受档位表内的值，其余回到 1.5。
+pub fn normalize_hold_to_speed_rate(raw: f64) -> f64 {
+    if !raw.is_finite() {
+        return DEFAULT_HOLD_TO_SPEED_RATE;
+    }
+    for choice in HOLD_TO_SPEED_RATE_CHOICES {
+        if (choice - raw).abs() < 0.001 {
+            return *choice;
+        }
+    }
+    DEFAULT_HOLD_TO_SPEED_RATE
+}
+
 /// 档位展示文案：`关闭` / `1.5×`（去掉多余尾随 0）。
 pub fn hold_to_speed_rate_label(rate: f64) -> String {
     if rate <= 0.0 {
@@ -55,6 +72,9 @@ pub fn handle(args: &Value) -> Value {
         "holdToSpeedRateLabel" => json!({
             "label": hold_to_speed_rate_label(args.get("rate").and_then(Value::as_f64).unwrap_or(0.0))
         }),
+        "normalizeHoldToSpeedRate" => json!({
+            "rate": normalize_hold_to_speed_rate(args.get("rate").and_then(Value::as_f64).unwrap_or(0.0))
+        }),
         _ => json!({
             "player": normalize_default_player(args.get("raw").and_then(Value::as_str).unwrap_or(""))
         }),
@@ -74,6 +94,15 @@ mod tests {
         assert_eq!(default_custom_player_path(&id), r"C:\Program Files\VLC\vlc.exe");
         assert_eq!(normalize_default_player("custom:  "), "builtin");
         assert_eq!(normalize_default_player("unknown"), "builtin");
+    }
+
+    #[test]
+    fn normalizes_hold_to_speed_rate_choices() {
+        assert_eq!(normalize_hold_to_speed_rate(2.5), 2.5);
+        assert_eq!(normalize_hold_to_speed_rate(-1.0), 1.5);
+        assert_eq!(normalize_hold_to_speed_rate(f64::NAN), 1.5);
+        assert_eq!(normalize_hold_to_speed_rate(0.0), 0.0);
+        assert_eq!(normalize_hold_to_speed_rate(1.75), 1.75);
     }
 
     #[test]

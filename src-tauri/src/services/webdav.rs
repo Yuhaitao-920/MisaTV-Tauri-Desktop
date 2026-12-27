@@ -7,6 +7,7 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <d:propfind xmlns:d="DAV:"><d:prop><d:displayname/><d:getcontentlength/><d:getlastmodified/><d:resourcetype/><d:getcontenttype/></d:prop></d:propfind>"#;
@@ -122,6 +123,16 @@ pub fn dav_basic_auth(username: &str, password: &str) -> String {
     format!(
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    )
+}
+
+/// 对齐 `lib/services/webdav/dav_service.dart::DavService.authHeader`：
+/// 服务器不存在返回空串，否则由用户名/密码生成 Basic 头。
+pub fn dav_auth_header(server: Option<&Value>) -> String {
+    let Some(s) = server else { return String::new() };
+    dav_basic_auth(
+        s.get("username").and_then(Value::as_str).unwrap_or(""),
+        s.get("password").and_then(Value::as_str).unwrap_or(""),
     )
 }
 

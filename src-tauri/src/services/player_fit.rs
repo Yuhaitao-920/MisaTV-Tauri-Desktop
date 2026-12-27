@@ -121,6 +121,19 @@ pub fn options() -> Value {
         .collect::<Vec<_>>())
 }
 
+/// 对齐 `lib/models/player_fit.dart::playerFitLabel`：按枚举名归一后取中文标签。
+pub fn player_fit_label(raw: &str) -> &'static str {
+    match raw.trim() {
+        "contain" => PlayerFit::Contain.label(),
+        "fill" => PlayerFit::Fill.label(),
+        "cover" => PlayerFit::Cover.label(),
+        "ratio169" => PlayerFit::Ratio169.label(),
+        "ratio43" => PlayerFit::Ratio43.label(),
+        "original" => PlayerFit::Original.label(),
+        _ => PlayerFit::Contain.label(),
+    }
+}
+
 /// 命令入口：`{ fit?, windowWidth?, windowHeight? }`。
 pub fn decide(args: &Value) -> Value {
     let fit = PlayerFit::normalize(
@@ -151,6 +164,9 @@ mod tests {
         assert_eq!(PlayerFit::normalize(Some("4:3")), PlayerFit::Ratio43);
         assert_eq!(PlayerFit::normalize(Some("原始尺寸")), PlayerFit::Original);
         assert_eq!(PlayerFit::normalize(None), PlayerFit::Contain);
+        assert_eq!(player_fit_label("ratio169"), "强制 16:9");
+        assert_eq!(player_fit_label("ratio43"), "强制 4:3");
+        assert_eq!(player_fit_label("unknown"), "适应（保持比例）");
     }
 
     #[test]

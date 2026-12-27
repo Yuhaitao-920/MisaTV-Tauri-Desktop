@@ -6,6 +6,64 @@
 
 use serde_json::{json, Value};
 
+/// 对齐 `lib/services/update/update_service.dart::UpdateService.normalizeVersion`：
+/// 去掉 `v` 前缀与 `+构建号`，保留预发布后缀。
+pub fn normalize_version(raw: &str) -> String {
+    let mut text = raw.trim().to_string();
+    if text.to_ascii_lowercase().starts_with('v') {
+        text = text[1..].to_string();
+    }
+    if let Some(cut) = text.find('+') {
+        text = text[..cut].to_string();
+    }
+    text.trim().to_string()
+}
+
+/// 对齐 `UpdateService.compareVersions`：按点分逐段数值比较，
+/// 段数不同时短的一方补 0；同号时带预发布后缀（`-beta`）更低。
+pub fn compare_versions(a: &str, b: &str) -> i32 {
+    fn split(raw: &str) -> (Vec<i64>, String) {
+        let text = normalize_version(raw);
+        let (core, pre) = match text.find('-') {
+            Some(d) => (text[..d].to_string(), text[d + 1..].to_string()),
+            None => (text, String::new()),
+        };
+        let parts = core
+            .split('.')
+            .map(|piece| {
+                let digits: String = piece.chars().filter(|c| c.is_ascii_digit()).collect();
+                digits.parse::<i64>().unwrap_or(0)
+            })
+            .collect();
+        (parts, pre)
+    }
+    let (left, left_pre) = split(a);
+    let (right, right_pre) = split(b);
+    let depth = left.len().max(right.len());
+    for idx in 0..depth {
+        let l = left.get(idx).copied().unwrap_or(0);
+        let r = right.get(idx).copied().unwrap_or(0);
+        if l != r {
+            return if l > r { 1 } else { -1 };
+        }
+    }
+    if left_pre == right_pre {
+        0
+    } else if left_pre.is_empty() {
+        1
+    } else if right_pre.is_empty() {
+        -1
+    } else if left_pre < right_pre {
+        -1
+    } else {
+        1
+    }
+}
+
+pub fn is_newer_version(remote: &str, local: &str) -> bool {
+    compare_versions(remote, local) > 0
+}
+
 fn has_token(name: &str, tokens: &[&str]) -> bool {
     let lower = name.to_ascii_lowercase();
     let re = regex::Regex::new(r"[_\-.+ ]").unwrap();
@@ -101,6 +159,24 @@ pub fn handle(q: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn version_normalize_and_compare_match_upstream() {
+        assert_eq!(normalize_version("v0.9.1"), "0.9.1");
+        assert_eq!(normalize_version(" V1.2.3 "), "1.2.3");
+        assert_eq!(normalize_version("1.2.3+45"), "1.2.3");
+        assert_eq!(compare_versions("0.9.0", "0.9.0"), 0);
+        assert_eq!(compare_versions("v0.9.0+10", "0.9.0"), 0);
+        assert_eq!(compare_versions("1.2", "1.2.0"), 0);
+        assert_eq!(compare_versions("1", "1.0.0"), 0);
+        assert_eq!(compare_versions("", "0.0.0"), 0);
+        assert_eq!(compare_versions("0.10.0", "0.9.9"), 1);
+        assert_eq!(compare_versions("1.2.1000", "1.2.3"), 1);
+        assert_eq!(compare_versions("1.2.3.4", "1.2.3"), 1);
+        assert_eq!(compare_versions("1.0.0-beta", "1.0.0"), -1);
+        assert_eq!(compare_versions("1.0.0-alpha", "1.0.0-beta"), -1);
+        assert!(is_newer_version("v3.65", "v3.64"));
+    }
 
     #[test]
     fn tv_and_full_tokens() {

@@ -17,6 +17,7 @@ pub struct FollowBookState {
     pub entries: BTreeMap<String, Value>,
     pub baselines: BTreeMap<String, Value>,
     pub deleted_works: BTreeMap<String, i64>,
+    pub deleted_groups: BTreeMap<String, i64>,
     pub events: BTreeMap<String, Value>,
     pub preferences: Value,
 }
@@ -33,8 +34,16 @@ fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// 对齐上游 `follow_book.dart::_nextStamp`：仅当 `stamp <= value` 时才加 1，
+/// 否则直接取请求时间戳；统一时间戳口径后 undo/restoreGroup 才能按墓碑恢复成员。
 fn next_stamp(base: i64, others: &[i64]) -> i64 {
-    base.max(others.iter().copied().max().unwrap_or(-1)) + 1
+    let mut stamp = base.max(0);
+    for &value in others {
+        if stamp <= value {
+            stamp = value + 1;
+        }
+    }
+    stamp
 }
 
 fn event_key(work_id: &str, episode_id: &str) -> String {
@@ -55,6 +64,7 @@ impl FollowBookState {
             "entries": self.entries,
             "baselines": self.baselines,
             "deletedWorks": self.deleted_works,
+            "deletedGroups": self.deleted_groups,
             "events": self.events.values().collect::<Vec<_>>(),
             "preferences": self.preferences,
         })
@@ -76,6 +86,11 @@ impl FollowBookState {
                 if let Some(n) = val.as_i64() { st.deleted_works.insert(k.clone(), n); }
             }
         }
+        if let Some(m) = v.get("deletedGroups").and_then(Value::as_object) {
+            for (k, val) in m {
+                if let Some(n) = val.as_i64() { st.deleted_groups.insert(k.clone(), n); }
+            }
+        }
         if let Some(arr) = v.get("events").and_then(Value::as_array) {
             for ev in arr {
                 let k = event_key(s(ev, "workId"), s(ev, "episodeId"));
@@ -90,6 +105,18 @@ impl FollowBookState {
 
     pub fn group_by_id(&self, group_id: &str) -> Value {
         self.groups.get(group_id).cloned().unwrap_or(Value::Null)
+    }
+
+    pub fn group_id_for(&self, work_id: &str) -> Option<String> {
+        let entry = self.entries.get(work_id)?;
+        let gid = s(entry, "groupId");
+        if gid.is_empty() { None } else { Some(gid.to_string()) }
+    }
+
+    pub fn explicit_status_for(&self, work_id: &str) -> Option<String> {
+        let entry = self.entries.get(work_id)?;
+        let status = s(entry, "status");
+        if status.is_empty() { None } else { Some(status.to_string()) }
     }
 
     pub fn create_group(&mut self, group_id: &str, name: &str, at: i64) -> Result<Value, String> {
@@ -113,6 +140,82 @@ impl FollowBookState {
         } else {
             false
         }
+    }
+
+    /// 对齐 `FollowBook.deleteGroup`：仅删分组与成员关系，作品状态/基线/事件全部保留；
+    /// 写分组删除墓碑，防止旧快照合并在已删分组上复活。
+    pub fn delete_group(&mut self, group_id: &str, at: i64) -> bool {
+        let Some(existing) = self.groups.get(group_id).cloned() else {
+            return false;
+        };
+        let tomb = self.deleted_groups.get(group_id).copied().unwrap_or(-1);
+        let stamp = next_stamp(at, &[i(&existing, "updatedAt"), tomb]);
+        self.groups.remove(group_id);
+        self.deleted_groups.insert(group_id.to_string(), stamp);
+        let ids: Vec<String> = self.entries.keys().cloned().collect();
+        for id in ids {
+            let entry = self.entries.get(&id).cloned().unwrap_or(Value::Null);
+            if s(&entry, "groupId") == group_id {
+                let mut next = entry;
+                if let Some(obj) = next.as_object_mut() {
+                    let old_stamp = obj.get("groupUpdatedAt")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(-1);
+                    obj.remove("groupId");
+                    obj.insert("groupUpdatedAt".into(), json!(next_stamp(stamp, &[old_stamp])));
+                }
+                self.entries.insert(id, next);
+            }
+        }
+        true
+    }
+
+    /// 对齐 `FollowBook.restoreGroup`：以晚于墓碑的时间戳复活同 id 分组，
+    /// 只恢复删除后未移动且未改组的成员关系。
+    pub fn restore_group_full(
+        &mut self,
+        group_id: &str,
+        name: &str,
+        created_at: i64,
+        work_ids: &[String],
+        at: i64,
+    ) -> Result<bool, String> {
+        let clean_id = group_id.trim();
+        if clean_id.is_empty() || clean_id != group_id {
+            return Err("分组标识不能为空".into());
+        }
+        if self.groups.contains_key(clean_id) {
+            return Err("分组已存在".into());
+        }
+        let name = crate::services::follow_group_rules::validate_follow_group_name(name)?;
+        let tomb = self.deleted_groups.get(clean_id).copied().unwrap_or(-1);
+        let stamp = next_stamp(at, &[tomb]);
+        let created = if created_at > 0 && created_at <= stamp { created_at } else { stamp };
+        self.groups.insert(
+            clean_id.to_string(),
+            json!({ "groupId": clean_id, "name": name, "createdAt": created, "updatedAt": stamp }),
+        );
+        self.deleted_groups.remove(clean_id);
+        for raw_id in work_ids {
+            let work_id = raw_id.trim();
+            if work_id.is_empty() { continue; }
+            let entry = self.entries.get(work_id).cloned().unwrap_or(json!({}));
+            if !s(&entry, "groupId").is_empty() || i(&entry, "groupUpdatedAt") > tomb {
+                continue;
+            }
+            let work_tomb = self.deleted_works.get(work_id).copied().unwrap_or(-1);
+            if work_tomb >= stamp {
+                continue;
+            }
+            let group_stamp = next_stamp(stamp, &[i(&entry, "groupUpdatedAt"), work_tomb]);
+            let mut next = entry;
+            if let Some(obj) = next.as_object_mut() {
+                obj.insert("groupId".into(), json!(clean_id));
+                obj.insert("groupUpdatedAt".into(), json!(group_stamp));
+            }
+            self.entries.insert(work_id.to_string(), next);
+        }
+        Ok(true)
     }
 
     pub fn set_work_status(&mut self, work_id: &str, status: Option<&str>, at: i64) -> bool {
@@ -287,6 +390,18 @@ pub fn handle(q: &Value) -> Value {
         "groupById" => st.group_by_id(s(q, "groupId")),
         "createGroup" => st.create_group(s(q, "groupId"), s(q, "name"), at).unwrap_or_else(|e| json!({ "error": e })),
         "restoreGroup" => json!({ "restored": st.restore_group(s(q, "groupId"), at) }),
+        "deleteGroup" => json!({ "deleted": st.delete_group(s(q, "groupId"), at) }),
+        "restoreGroupFull" => {
+            let ids: Vec<String> = q.get("workIds").and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default();
+            st.restore_group_full(
+                s(q, "groupId"), s(q, "name"),
+                q.get("createdAt").and_then(Value::as_i64).unwrap_or(0),
+                &ids, at,
+            ).map(|restored| json!({ "restored": restored }))
+             .unwrap_or_else(|e| json!({ "error": e }))
+        }
         "setWorkStatus" => json!({ "changed": st.set_work_status(s(q, "workId"), q.get("status").and_then(Value::as_str), at) }),
         "setWorksStatus" => json!({ "changed": st.set_works_status(&ids, q.get("status").and_then(Value::as_str), at) }),
         "setWorkGroup" => st.set_work_group(s(q, "workId"), q.get("groupId").and_then(Value::as_str), at)
@@ -319,8 +434,28 @@ mod tests {
         assert!(st.create_group("g1", "追更", 100).is_ok());
         assert!(st.set_work_group("w1", Some("missing"), 100).is_err());
         assert_eq!(st.set_work_group("w1", Some("g1"), 100), Ok(true));
-        assert_eq!(st.entries["w1"]["groupUpdatedAt"], 101);
+        // 对齐上游 `_nextStamp`：请求时间戳已经大于所有旧时间戳时直接取请求值。
+        assert_eq!(st.entries["w1"]["groupUpdatedAt"], 100);
         assert_eq!(st.set_work_group("w1", Some("g1"), 50), Ok(false));
+    }
+
+    #[test]
+    fn delete_group_keeps_work_status_and_undo_restores_members() {
+        let mut st = FollowBookState::new();
+        assert!(st.create_group("g1", "周末", 100).is_ok());
+        assert_eq!(st.set_work_group("w1", Some("g1"), 110), Ok(true));
+        assert!(st.set_work_status("w1", Some("watching"), 120));
+        assert!(st.update_baseline("w1", &["e1".into()], 130));
+        let snapshot = st.to_json();
+        assert!(st.delete_group("g1", 140));
+        assert_eq!(st.group_id_for("w1"), None);
+        assert_eq!(st.explicit_status_for("w1"), Some("watching".into()));
+        assert_eq!(st.baseline_for("w1").len(), 1);
+        let mut undone = FollowBookState::try_parse(&snapshot);
+        assert_eq!(undone.group_id_for("w1").as_deref(), Some("g1"));
+        // 墓碑晚于删除时刻的复活（上游 undo 旧快照路径）
+        assert_eq!(st.restore_group_full("g1", "周末", 100, &["w1".into()], 150), Ok(true));
+        assert_eq!(st.group_id_for("w1").as_deref(), Some("g1"));
     }
 
     #[test]

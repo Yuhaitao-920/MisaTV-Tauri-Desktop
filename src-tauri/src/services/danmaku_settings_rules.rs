@@ -46,13 +46,32 @@ pub fn legacy_region_ratio(region: &str) -> f64 {
     }
 }
 
+/// 对齐 `lib/services/danmaku/danmaku_endpoints.dart::normalizeEndpointBase`：
+/// 无 scheme 补 https://、去尾斜杠、仅允许 http(s) 且主机为 ASCII 合法字符。
 pub fn normalize_endpoint_base(raw: &str) -> String {
-    let t = raw.trim().trim_end_matches('/');
-    if t.starts_with("https://") || t.starts_with("http://") {
-        t.to_string()
-    } else {
-        String::new()
+    crate::services::v360_upstream_executable_assertions_ops::upstream_normalize_endpoint_base(raw)
+}
+
+/// 显示名兜底：host（去 www. 前缀），对齐 `endpointLabel`。
+pub fn endpoint_label(raw: &str) -> String {
+    let base = normalize_endpoint_base(raw);
+    if base.is_empty() {
+        return String::new();
     }
+    base.split("://")
+        .nth(1)
+        .unwrap_or("")
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .trim_start_matches("www.")
+        .to_string()
+}
+
+/// 拼接口路径（base 先归一；path 以 / 开头），对齐 `joinApi`。
+pub fn join_api(base: &str, path: &str) -> String {
+    format!("{}{}", normalize_endpoint_base(base), path)
 }
 
 pub fn normalize_block_words(raw: &str) -> Vec<String> {
@@ -186,6 +205,8 @@ pub fn handle(q: &Value) -> Value {
     match action {
         "legacyRegionRatio" => json!({ "ratio": legacy_region_ratio(s(q, "region")) }),
         "normalizeEndpointBase" => json!({ "url": normalize_endpoint_base(s(q, "url")) }),
+        "endpointLabel" => json!({ "label": endpoint_label(s(q, "url")) }),
+        "joinApi" => json!({ "url": join_api(s(q, "base"), s(q, "path")) }),
         "normalizeBlockWords" => json!({ "words": normalize_block_words(s(q, "raw")) }),
         "isBlocked" => {
             let words: Vec<String> = q
@@ -225,6 +246,15 @@ mod tests {
         let eps = r["endpoints"].as_array().unwrap();
         assert_eq!(eps[0]["enabled"], true);
         assert_eq!(eps[1]["enabled"], false);
+    }
+
+    #[test]
+    fn endpoint_label_and_join_api_match_upstream() {
+        assert_eq!(endpoint_label("https://www.a.test/x"), "a.test");
+        assert_eq!(join_api("a.test/", "/api/v2/x"), "https://a.test/api/v2/x");
+        assert_eq!(normalize_endpoint_base(" https://a.test/x/// "), "https://a.test/x");
+        assert_eq!(normalize_endpoint_base("ftp://a.test"), "");
+        assert_eq!(normalize_endpoint_base("不是地址"), "");
     }
 
     #[test]

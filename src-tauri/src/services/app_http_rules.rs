@@ -211,6 +211,27 @@ pub fn parse_set_cookie_header(raw: &str) -> String {
     out.join("; ")
 }
 
+/// 对齐 `core/net/app_http.dart::AppHttp._captureCookies`：
+/// 同名 Cookie 后值覆盖前值（按出现顺序保留首次位置），避免 `sid=old; sid=new` 同时发给服务端。
+pub fn capture_cookies(existing: &str, fresh: &str) -> String {
+    let mut values: Vec<(String, String)> = Vec::new();
+    for source in [existing, fresh] {
+        for part in source.split(';') {
+            let Some(idx) = part.find('=') else { continue };
+            if idx == 0 { continue; }
+            let key = part[..idx].trim().to_string();
+            let value = part[idx + 1..].trim().to_string();
+            if key.is_empty() { continue; }
+            if let Some(slot) = values.iter_mut().find(|(k, _)| *k == key) {
+                slot.1 = value;
+            } else {
+                values.push((key, value));
+            }
+        }
+    }
+    values.into_iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("; ")
+}
+
 pub fn cookies_for(store: &BTreeMap<String, String>, url: &str) -> String {
     let Ok(parsed) = url::Url::parse(&normalize_host_url(url)) else {
         return String::new();
@@ -265,6 +286,12 @@ pub fn handle(q: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_cookies_overrides_same_name() {
+        assert_eq!(capture_cookies("sid=abc", "sid=new"), "sid=new");
+        assert_eq!(capture_cookies("sid=abc; a=1", "b=2; sid=new"), "sid=new; a=1; b=2");
+    }
 
     #[test]
     fn punycode_chinese_domain() {
