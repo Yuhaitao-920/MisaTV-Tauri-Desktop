@@ -25,6 +25,63 @@ fn b(v: &Value, key: &str) -> bool {
     v.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// 对齐 `lib/ui/immersive/focus_memory.dart::FocusMemory`：
+/// 维护有效 key 集合与最后聚焦项，列表变化时安全退回 fallback 而不是乱塞焦点。
+#[derive(Clone, Debug, Default)]
+pub struct FocusMemory {
+    valid_keys: std::collections::BTreeSet<String>,
+    last_focused: Option<String>,
+}
+
+impl FocusMemory {
+    pub fn new() -> Self { Self::default() }
+
+    pub fn last_focused(&self) -> Option<&str> {
+        self.last_focused.as_deref()
+    }
+    pub fn length(&self) -> usize { self.valid_keys.len() }
+    pub fn has(&self, key: &str) -> bool { self.valid_keys.contains(key) }
+
+    /// 同步当前列表的 key 集合，返回被移除的 key 供调用方释放 FocusNode。
+    pub fn sync(&mut self, keys: &[String], fallback: Option<&str>) -> Vec<String> {
+        let next: std::collections::BTreeSet<String> = keys.iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
+        let removed: Vec<String> = self.valid_keys.difference(&next).cloned().collect();
+        self.valid_keys = next;
+        if let Some(prev) = self.last_focused.clone() {
+            if !self.valid_keys.contains(&prev) {
+                self.last_focused = fallback
+                    .map(str::trim)
+                    .filter(|fb| !fb.is_empty() && self.valid_keys.contains(*fb))
+                    .map(str::to_string);
+            }
+        }
+        removed
+    }
+
+    pub fn remember(&mut self, key: &str) {
+        if key.is_empty() || !self.valid_keys.contains(key) { return; }
+        self.last_focused = Some(key.to_string());
+    }
+
+    pub fn restore_target(&self, fallback: Option<&str>) -> Option<String> {
+        if let Some(last) = &self.last_focused {
+            if self.valid_keys.contains(last) { return Some(last.clone()); }
+        }
+        fallback
+            .map(str::trim)
+            .filter(|fb| self.valid_keys.contains(*fb))
+            .map(str::to_string)
+    }
+
+    pub fn clear(&mut self) {
+        self.valid_keys.clear();
+        self.last_focused = None;
+    }
+}
+
 /// 对齐 `FocusMemory.syncKeys`：过滤空键、去重并保留 fallback。
 pub fn sync_keys(keys: &[String], fallback: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
@@ -453,5 +510,28 @@ mod tests {
         ));
         assert_eq!(queue_row(true, true, true)["handled"], true);
         assert_eq!(queue_focus("shelf", 3), "focus::shelf::3");
+    }
+
+    #[test]
+    fn focus_memory_restores_and_falls_back_safely() {
+        let mut m = FocusMemory::new();
+        let strs = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        m.sync(&strs(&["a", "b", "c"]), None);
+        m.remember("b");
+        assert_eq!(m.last_focused(), Some("b"));
+        assert_eq!(m.restore_target(None).as_deref(), Some("b"));
+        m.remember("ghost");
+        assert_eq!(m.last_focused(), Some("b"));
+        m.sync(&strs(&["a", "b"]), Some("a"));
+        assert_eq!(m.last_focused(), Some("b"));
+        m.sync(&strs(&["a"]), Some("a"));
+        assert_eq!(m.last_focused(), Some("a"));
+        assert_eq!(m.restore_target(None).as_deref(), Some("a"));
+        assert_eq!(m.restore_target(Some("zzz")).as_deref(), Some("a"));
+        m.sync(&strs(&["a", "b"]), None);
+        m.remember("b");
+        assert_eq!(m.restore_target(Some("a")).as_deref(), Some("b"));
+        m.clear();
+        assert_eq!(m.restore_target(None), None);
     }
 }

@@ -717,6 +717,7 @@ pub fn run() {
             commands::v363_pure_assertions_final_ops_handle,
             commands::v364_stateful_replay_ops_handle,
             commands::v365_upstream_assertion_ops_handle,
+            commands::v366_full_assertions_ops_handle,
             commands::v359_upstream_literals_ops_handle,
             commands::artwork_json_parity_handle,
         ])

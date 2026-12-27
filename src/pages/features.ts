@@ -46,6 +46,7 @@ import { openV357UpstreamTestsPanel, v357TestSummary } from '../v357-upstream-te
 import { openV358AssetsTestsPanel, v358AssetsSummary } from '../v358-assets-tests';
 import { openV362FixturesPanel, v362FixturesSummary } from '../v362-upstream-fixtures';
 import { openV363FixturesPanel, v363FixturesSummary } from '../v363-upstream-fixtures';
+import { openV366FullPanel, v366FullSummary } from '../v366-full-assertions';
 import { openV365UpstreamPanel, v365UpstreamSummary } from '../v365-upstream-parity';
 import { openV364ReplayPanel, v364ReplaySummary } from '../v364-stateful-replay';
 import { openV361UpgradePanel, v361UpgradeSummary } from '../v361-upstream-upgrade';
@@ -275,6 +276,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游资产与测试行为契约（v3.58）<small>${v358AssetsSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v358-assets-tests">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游确定性夹具断言核对（v3.62）<small>${v362FixturesSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v362-upstream-fixtures">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游确定性夹具断言核对（v3.63）<small>${v363FixturesSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v363-upstream-fixtures">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游可执行断言全量收口在线核对（v3.66）<small>${v366FullSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v366-full-assertions">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游目录态断言升级在线核对（v3.65）<small>${v365UpstreamSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v365-upstream-parity">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游有状态 / IO 断言回放核对（v3.64）<small>${v364ReplaySummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v364-stateful-replay">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游断言升级与真缺口算法（v3.61）<small>${v361UpgradeSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v361-upstream-upgrade">进入 ›</button></div>
@@ -1225,6 +1227,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v358-assets-tests') openV358AssetsTestsPanel();
           else if (feat === 'v362-upstream-fixtures') openV362FixturesPanel();
           else if (feat === 'v363-upstream-fixtures') openV363FixturesPanel();
+          else if (feat === 'v366-full-assertions') openV366FullPanel();
           else if (feat === 'v365-upstream-parity') openV365UpstreamPanel();
           else if (feat === 'v364-stateful-replay') openV364ReplayPanel();
           else if (feat === 'v361-upstream-upgrade') openV361UpgradePanel();
@@ -1314,6 +1317,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v358-assets-tests') openV358AssetsTestsPanel();
       else if (feature === 'v362-upstream-fixtures') openV362FixturesPanel();
       else if (feature === 'v363-upstream-fixtures') openV363FixturesPanel();
+      else if (feature === 'v366-full-assertions') openV366FullPanel();
       else if (feature === 'v365-upstream-parity') openV365UpstreamPanel();
       else if (feature === 'v364-stateful-replay') openV364ReplayPanel();
       else if (feature === 'v361-upstream-upgrade') openV361UpgradePanel();
