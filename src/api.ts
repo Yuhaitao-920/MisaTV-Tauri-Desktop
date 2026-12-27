@@ -4730,6 +4730,10 @@ export async function V358AssetsTestsOpsHandle(args: Record<string, unknown>): P
   return invoke('v358_assets_tests_parity_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
+export async function V360UpstreamExecutableAssertionsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v360_upstream_executable_assertions_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
 export async function V359UpstreamLiteralsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v359_upstream_literals_ops_handle', { inputJson: JSON.stringify(args) });
 }

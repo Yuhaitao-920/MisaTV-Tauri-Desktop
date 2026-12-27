@@ -7352,6 +7352,13 @@ pub fn v358_assets_tests_parity_ops_handle(input_json: String) -> Result<serde_j
 }
 
 #[tauri::command]
+pub fn v360_upstream_executable_assertions_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v360_upstream_executable_assertions_ops input: {e}"))?;
+    Ok(services::v360_upstream_executable_assertions_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn v359_upstream_literals_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v359_upstream_literals_ops input: {e}"))?;

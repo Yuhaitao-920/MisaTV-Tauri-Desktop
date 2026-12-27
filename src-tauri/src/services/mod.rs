@@ -376,4 +376,5 @@ pub mod v357_upstream_test_expectations_ops;
 pub mod v358_assets_tests_parity_ops;
 pub mod upstream_contract_keys;
 pub mod v359_upstream_literals_ops;
+pub mod v360_upstream_executable_assertions_ops;
 pub mod artwork_json_parity;
