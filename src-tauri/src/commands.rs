@@ -7388,6 +7388,13 @@ pub fn v363_pure_assertions_final_ops_handle(input_json: String) -> Result<serde
 }
 
 #[tauri::command]
+pub fn v364_stateful_replay_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v364_stateful_replay_ops input: {e}"))?;
+    Ok(services::v364_stateful_replay_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn v359_upstream_literals_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v359_upstream_literals_ops input: {e}"))?;

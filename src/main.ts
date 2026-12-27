@@ -164,6 +164,7 @@ import { openV357UpstreamTestsPanel } from './v357-upstream-tests';
 import { openV358AssetsTestsPanel } from './v358-assets-tests';
 import { openV362FixturesPanel } from './v362-upstream-fixtures';
 import { openV363FixturesPanel } from './v363-upstream-fixtures';
+import { openV364ReplayPanel } from './v364-stateful-replay';
 import { openV361UpgradePanel } from './v361-upstream-upgrade';
 import { openV360AssertionsPanel } from './v360-upstream-assertions';
 import { openV359LiteralsPanel } from './v359-upstream-literals';
@@ -4593,6 +4594,9 @@ function openFeatureFromSettings(feature: string) {
       break;
     case 'v363-upstream-fixtures':
       openV363FixturesPanel();
+      break;
+    case 'v364-stateful-replay':
+      openV364ReplayPanel();
       break;
     case 'v361-upstream-upgrade':
       openV361UpgradePanel();

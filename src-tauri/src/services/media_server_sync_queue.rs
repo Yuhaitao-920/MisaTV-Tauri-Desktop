@@ -250,10 +250,22 @@ impl SyncDocument {
         let failed_count = i(q, "failed").max(0) as usize;
         let sent = ack_count.min(batch.len());
         let failed = failed_count.min(batch.len() - sent);
-        let remaining = (queue.len() - sent - failed) as i64;
+        // 对齐上游 `MediaServerSyncQueue.drain`：只移除已成功上报的条目，
+        // 失败条目保留在队列中待重试（不可 drain 掉 failed）。
+        let acked_events: Vec<String> = batch.iter().take(sent)
+            .map(|e| s(e, "eventId").to_string()).collect();
         if let Some(list) = self.queues.get_mut(binding_id) {
-            list.drain(0..(sent + failed));
+            let mut left = sent;
+            list.retain(|e| {
+                if left > 0 && (acked_events.contains(&s(e, "eventId").to_string()) || s(e, "eventId").is_empty()) {
+                    left -= 1;
+                    false
+                } else {
+                    true
+                }
+            });
         }
+        let remaining = self.pending_count(binding_id);
         self.statuses.insert(binding_id.to_string(), json!({
             "bindingId": binding_id,
             "lastSent": sent,
