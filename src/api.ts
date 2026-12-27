@@ -4759,6 +4759,10 @@ export async function V366FullAssertionsOpsHandle(args: Record<string, unknown>)
   return invoke('v366_full_assertions_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
+export async function V369ProductionAlgorithmBatchOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v369_production_algorithm_batch_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
 export async function V368ProductionAlgorithmBatchOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v368_production_algorithm_batch_ops_handle', { inputJson: JSON.stringify(args) });
 }

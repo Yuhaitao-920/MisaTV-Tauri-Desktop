@@ -7409,6 +7409,13 @@ pub fn v366_full_assertions_ops_handle(input_json: String) -> Result<serde_json:
 }
 
 #[tauri::command]
+pub fn v369_production_algorithm_batch_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v369_production_algorithm_batch_ops input: {e}"))?;
+    Ok(services::v369_production_algorithm_batch_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn v368_production_algorithm_batch_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v368_production_algorithm_batch_ops input: {e}"))?;

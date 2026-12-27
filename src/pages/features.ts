@@ -47,6 +47,7 @@ import { openV358AssetsTestsPanel, v358AssetsSummary } from '../v358-assets-test
 import { openV362FixturesPanel, v362FixturesSummary } from '../v362-upstream-fixtures';
 import { openV363FixturesPanel, v363FixturesSummary } from '../v363-upstream-fixtures';
 import { openV368ProdPanel, v368ProdSummary } from '../v368-production-algorithms';
+import { openV369ProdPanel, v369ProdSummary } from '../v369-production-algorithms';
 import { openV367ProdPanel, v367ProdSummary } from '../v367-production-algorithms';
 import { openV366FullPanel, v366FullSummary } from '../v366-full-assertions';
 import { openV365UpstreamPanel, v365UpstreamSummary } from '../v365-upstream-parity';
@@ -1231,6 +1232,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v358-assets-tests') openV358AssetsTestsPanel();
           else if (feat === 'v362-upstream-fixtures') openV362FixturesPanel();
           else if (feat === 'v363-upstream-fixtures') openV363FixturesPanel();
+          else if (feat === 'v369-production-algorithms') openV369ProdPanel();
           else if (feat === 'v368-production-algorithms') openV368ProdPanel();
           else if (feat === 'v367-production-algorithms') openV367ProdPanel();
           else if (feat === 'v366-full-assertions') openV366FullPanel();
@@ -1323,6 +1325,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v358-assets-tests') openV358AssetsTestsPanel();
       else if (feature === 'v362-upstream-fixtures') openV362FixturesPanel();
       else if (feature === 'v363-upstream-fixtures') openV363FixturesPanel();
+      else if (feature === 'v369-production-algorithms') openV369ProdPanel();
       else if (feature === 'v368-production-algorithms') openV368ProdPanel();
       else if (feature === 'v367-production-algorithms') openV367ProdPanel();
       else if (feature === 'v366-full-assertions') openV366FullPanel();

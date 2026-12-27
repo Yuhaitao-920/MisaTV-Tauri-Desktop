@@ -13,6 +13,11 @@ static HEADER_SENSITIVE_RE: Lazy<Regex> = Lazy::new(|| {
 static URL_IN_TEXT_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)https?://[^\s]+").unwrap());
 
+/// 对齐上游 `node_cat_vod.dart::catVodScriptUrl` 的 `.js.md5` 校验后缀剥离。
+pub fn cat_vod_script_url(input: &str) -> Option<String> {
+    super::v369_production_algorithm_batch_ops::cat_vod_script_url(input)
+}
+
 pub const FAILURE_CURL_UNAVAILABLE: &str = "curl_unavailable";
 pub const FAILURE_SPAWN_ERROR: &str = "spawn_error";
 pub const FAILURE_TIMEOUT: &str = "timeout";
