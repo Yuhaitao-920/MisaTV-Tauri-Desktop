@@ -1,5 +1,5 @@
 import { icons } from '../components/icons';
-import { liveCatchupUrl, type AppState, type LiveChannel, type Programme } from '../api';
+import { liveCatchupUrl, V361UpstreamAssertionUpgradeOpsHandle, type AppState, type LiveChannel, type Programme } from '../api';
 import { escapeHtml } from './home';
 
 /**
@@ -221,6 +221,33 @@ function openEpgDialog(
   })();
 }
 
+/**
+ * 真实消费点：按上游 `channelGridColumns` 的 `ceil(width/(170+8))` 实时计算换台网格列数。
+ * 由 Rust 后端 1:1 计算，替换原先固定 2/3 列的 CSS 媒体查询，窗口变化时重算。
+ */
+function applyLiveChannelGrid(body: HTMLElement): void {
+  const wrap = body.querySelector<HTMLElement>('.live-grid-wrap');
+  if (!wrap) return;
+  const apply = async () => {
+    const width = wrap.clientWidth || 960;
+    try {
+      const r = await V361UpstreamAssertionUpgradeOpsHandle({
+        op: 'gridGeometry', gridWidth: width, maxCrossAxisExtent: 170, crossAxisSpacing: 8,
+      });
+      const cols = Number(r.columns ?? 2);
+      body.querySelectorAll<HTMLElement>('.live-grid').forEach((g) => {
+        g.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+      });
+    } catch {
+      // 后端不可用时保留 CSS 默认列数
+    }
+  };
+  void apply();
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => void apply()).observe(wrap);
+  }
+}
+
 /** 渲染展开后的分组 + 频道网格（对齐上游 _DesktopBody）。 */
 function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHandlers, allSources: LiveChannel[], sourceName = ''): void {
   const groups = groupChannels(channels);
@@ -282,6 +309,7 @@ function renderBody(body: HTMLElement, channels: LiveChannel[], handlers: LiveHa
       btn.title = added ? '取消收藏' : '收藏频道';
     });
   });
+  applyLiveChannelGrid(body);
 }
 
 export function bindLive(
