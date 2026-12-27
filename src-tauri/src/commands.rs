@@ -2912,10 +2912,17 @@ pub fn open_download_folder(app: tauri::AppHandle) -> Result<String, String> {
     Ok(dir.to_string_lossy().into_owned())
 }
 
-/// 备份导入决策预览（对齐上游 `backup_import_policy.dart::decideBackupImport`）。
+/// 备份导入决策预览（对齐上游 `backup_import_policy.dart::decideBackupImport` +
+/// `applyBackupImportDecision`：传入 localData 时返回应用决策后的本地分类预览）。
 #[tauri::command]
-pub fn backup_import_preview(json: String, confirm: Option<bool>) -> serde_json::Value {
+pub fn backup_import_preview(
+    json: String,
+    confirm: Option<bool>,
+    local_data: Option<String>,
+) -> serde_json::Value {
     let decision = services::backup_import_policy::decide_backup_import(&json, confirm.unwrap_or(false));
+    let applied_local = local_data.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .map(|local| services::backup_import_policy::apply_backup_import_decision(&local, &decision));
     serde_json::json!({
         "format": decision.format.wire(),
         "hasCorrupted": decision.has_corrupted(),
@@ -2928,6 +2935,7 @@ pub fn backup_import_preview(json: String, confirm: Option<bool>) -> serde_json:
             "count": c.imported_value.len(),
             "reason": c.reason,
         })).collect::<Vec<_>>(),
+        "appliedLocal": applied_local,
     })
 }
 
@@ -7370,6 +7378,13 @@ pub fn v362_upstream_assertion_fixtures_ops_handle(input_json: String) -> Result
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v362_upstream_assertion_fixtures_ops input: {e}"))?;
     Ok(services::v362_upstream_assertion_fixtures_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v363_pure_assertions_final_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v363_pure_assertions_final_ops input: {e}"))?;
+    Ok(services::v363_pure_assertions_final_ops::handle(&q))
 }
 
 #[tauri::command]

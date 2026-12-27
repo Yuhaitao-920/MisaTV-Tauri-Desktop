@@ -1250,14 +1250,15 @@ export async function importBackup(json: string, confirm?: boolean): Promise<num
 }
 
 /** 备份导入四类个人数据决策预览（对齐上游 backup_import_policy.dart）。 */
-export async function backupImportPreview(json: string, confirm = false): Promise<{
+export async function backupImportPreview(json: string, confirm = false, localData?: string): Promise<{
   format: string;
   hasCorrupted: boolean;
   needsConfirmation: boolean;
   previewLines: string[];
   categories: Array<{ category: string; presence: string; action: string; count: number; reason: string }>;
+  appliedLocal?: Record<string, unknown> | null;
 }> {
-  return invoke('backup_import_preview', { json, confirm });
+  return invoke('backup_import_preview', { json, confirm, localData });
 }
 
 /** 保存片头片尾设置（对齐上游 putResourceSkipRecord：资源级清理旧记录后写入当前一条）。 */
@@ -4740,6 +4741,10 @@ export async function V361UpstreamAssertionUpgradeOpsHandle(args: Record<string,
 
 export async function V362UpstreamAssertionFixturesOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v362_upstream_assertion_fixtures_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V363PureAssertionsFinalOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v363_pure_assertions_final_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
 export async function V359UpstreamLiteralsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {

@@ -498,6 +498,30 @@ pub fn decide_backup_import(raw_backup_text: &str, overwrite_confirmed: bool) ->
     }
 }
 
+/// 把决策应用到本地合成数据；未确认 / 缺失 / 损坏一律保留本地，重复应用结果一致。
+/// 对齐 `lib/services/viewer/backup_import_policy.dart::applyBackupImportDecision`。
+pub fn apply_backup_import_decision(local_data: &Value, decision: &BackupImportDecision) -> Value {
+    let mut next = local_data.clone();
+    let Some(map) = next.as_object_mut() else {
+        return next;
+    };
+    for c in &decision.categories {
+        let key = if c.category == "driveAccounts" { "netdisks" } else { c.category };
+        match c.action {
+            BackupImportAction::KeepLocal
+            | BackupImportAction::RejectCorrupted
+            | BackupImportAction::NeedsConfirmation => {}
+            BackupImportAction::ClearLocal => {
+                map.insert(key.to_string(), Value::Array(Vec::new()));
+            }
+            BackupImportAction::ReplaceWithImported => {
+                map.insert(key.to_string(), Value::Array(c.imported_value.clone()));
+            }
+        }
+    }
+    next
+}
+
 /// 生成交给真实恢复函数的数据：缺失 / 损坏 / 未确认的分类从 payload 中移除（保留本地），
 /// 合法显式空且已确认的分类写入空列表（清空），确认后的替换写入导入值。
 /// 桌面 `AppState` 中网盘账号字段为 `netdisks`，这里同步映射 `driveAccounts` → `netdisks`。
@@ -578,5 +602,8 @@ mod tests {
         let confirmed = decide_backup_import(&json, true);
         let patch = prepare_backup_restore_data(&serde_json::json!({"favorites": [{"key":"x"}]}), &confirmed);
         assert_eq!(patch["favorites"], serde_json::json!([]));
+        let applied = apply_backup_import_decision(&serde_json::json!({"favorites": [{"key":"x"}]}), &confirmed);
+        assert_eq!(applied["favorites"], serde_json::json!([]));
+        assert_eq!(apply_backup_import_decision(&applied, &confirmed), applied);
     }
 }

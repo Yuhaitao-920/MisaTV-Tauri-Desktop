@@ -20,6 +20,7 @@ import {
   homeCacheAge,
   importBackup,
   validateBackup,
+  backupImportPreview,
   backupRestoreFlowHandle,
   defaultExternalPlayerHandle,
   importLive,
@@ -162,6 +163,7 @@ import { openV356SupplyChainPanel } from './v356-build-supply-chain';
 import { openV357UpstreamTestsPanel } from './v357-upstream-tests';
 import { openV358AssetsTestsPanel } from './v358-assets-tests';
 import { openV362FixturesPanel } from './v362-upstream-fixtures';
+import { openV363FixturesPanel } from './v363-upstream-fixtures';
 import { openV361UpgradePanel } from './v361-upstream-upgrade';
 import { openV360AssertionsPanel } from './v360-upstream-assertions';
 import { openV359LiteralsPanel } from './v359-upstream-literals';
@@ -1385,7 +1387,21 @@ function renderBackupImportDialog() {
         applyBtn.hidden = true;
         showToast('备份校验未通过，未导入');
       } else {
-        preview.innerHTML = `<strong>校验通过，确认后将按下列方式恢复：</strong>${result.previewLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}`;
+        // 对齐上游 `applyBackupImportDecision`：把四类决策预演到当前本地快照，只展示脱敏结果。
+        let decisionLines: string[] = [];
+        try {
+          const localText = await exportBackup();
+          const decision = await backupImportPreview(text, false, localText);
+          decisionLines = decision.previewLines || [];
+          if (decision.appliedLocal) {
+            const counts = Object.entries(decision.appliedLocal)
+              .filter(([, v]) => Array.isArray(v))
+              .map(([k, v]) => `${k}: ${(v as unknown[]).length}`);
+            if (counts.length) decisionLines = [...decisionLines, `本地预演 → ${counts.join('，')}`];
+          }
+        } catch { /* 决策预览不可用时仍保留基础校验预览 */ }
+        preview.innerHTML = `<strong>校验通过，确认后将按下列方式恢复：</strong>${result.previewLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}`
+          + (decisionLines.length ? `<div class="restore-preview__decision">${decisionLines.map((l) => `<div>${escapeHtml(l)}</div>`).join('')}</div>` : '');
         validatedText = text;
         applyBtn.hidden = false;
       }
@@ -4574,6 +4590,9 @@ function openFeatureFromSettings(feature: string) {
       return;
     case 'v362-upstream-fixtures':
       openV362FixturesPanel();
+      break;
+    case 'v363-upstream-fixtures':
+      openV363FixturesPanel();
       break;
     case 'v361-upstream-upgrade':
       openV361UpgradePanel();

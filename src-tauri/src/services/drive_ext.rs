@@ -11,26 +11,56 @@
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+/// 对齐 Dart `Uri.tryParse(server)?.origin`：scheme/host 归一化并省略默认端口。
 fn http_origin(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("http://"))?;
-    let scheme = if trimmed.starts_with("https://") { "https" } else { "http" };
+    let lower = trimmed.to_ascii_lowercase();
+    let (scheme, rest) = if lower.starts_with("https://") {
+        ("https", &trimmed[8..])
+    } else if lower.starts_with("http://") {
+        ("http", &trimmed[7..])
+    } else {
+        return None;
+    };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let host = authority.split(':').next().unwrap_or("");
-    if host.is_empty() {
+    let ipv6 = authority.starts_with('[');
+    let (host_raw, port_raw) = if ipv6 {
+        let inner = &authority[1..];
+        let end = inner.find(']')?;
+        let host = &inner[..end];
+        let tail = &inner[end + 1..];
+        let port: Option<&str> = if tail.is_empty() { None } else { Some(tail.strip_prefix(':')?) };
+        (host, port)
+    } else {
+        match authority.rsplit_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        }
+    };
+    if host_raw.is_empty() {
         return None;
     }
-    if let Some(port_str) = authority.split_once(':').map(|(_, p)| p) {
-        if !port_str.chars().all(|c| c.is_ascii_digit()) {
+    if let Some(p) = port_raw {
+        if !p.is_empty() && !p.chars().all(|c| c.is_ascii_digit()) {
             return None;
         }
     }
-    Some(format!("{scheme}://{authority}"))
+    let default_port = (scheme == "https" && port_raw == Some("443"))
+        || (scheme == "http" && port_raw == Some("80"));
+    let port_suffix = if default_port {
+        String::new()
+    } else {
+        port_raw.filter(|p| !p.is_empty()).map(|p| format!(":{p}")).unwrap_or_default()
+    };
+    let host_out = if ipv6 {
+        format!("[{host_raw}]")
+    } else {
+        host_raw.to_ascii_lowercase()
+    };
+    Some(format!("{scheme}://{host_out}{port_suffix}"))
 }
 
 /// 返回唯一可用于 AList 登录桥的 origin；任何非法/多 origin 都返回 None。
@@ -188,6 +218,13 @@ mod tests {
         );
         assert_eq!(alist_login_origin(r#"[{"server":"https://u:p@a.test"}]"#), None);
         assert_eq!(alist_login_origin("not json"), None);
+        // 上游 drive_ext_test.dart::alistLoginOrigin：默认端口与省略端口归一化为同一 origin
+        assert_eq!(
+            alist_login_origin(
+                r#"[{"type":"global","syncWatch":true},{"server":"https://alist.example/library"},{"server":"https://alist.example:443/series"}]"#
+            ).as_deref(),
+            Some("https://alist.example")
+        );
     }
 
     #[test]
