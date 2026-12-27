@@ -92,6 +92,10 @@ pub fn sheet(q: &Value) -> Value {
 
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("sheet") {
+        "v368Badge" => json!({ "badge": super::v368_production_algorithm_batch_ops::sleep_timer_badge(
+            q.get("state").unwrap_or(&json!({})),
+            q.get("nowMs").and_then(Value::as_i64).unwrap_or(0),
+        ) }),
         "badge" => json!({ "badge": badge(q.get("current").unwrap_or(&json!({})), q.get("nowMs").and_then(Value::as_i64).unwrap_or(0)) }),
         "activeLabel" => json!({ "label": active_label(q.get("current").unwrap_or(&json!({})), q.get("nowMs").and_then(Value::as_i64).unwrap_or(0)) }),
         "presetLabel" => json!({ "label": preset_label(q.get("minutes").and_then(Value::as_i64).unwrap_or(0)) }),

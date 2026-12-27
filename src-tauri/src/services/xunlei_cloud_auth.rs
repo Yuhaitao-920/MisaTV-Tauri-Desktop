@@ -245,6 +245,13 @@ pub fn handle(q: &Value) -> Value {
             let (ts, sign) = captcha_sign(s(q, "deviceId"), now);
             json!({ "timestamp": ts, "sign": sign })
         }
+        "v368LoginMeta" => json!(super::v368_production_algorithm_batch_ops::xunlei_login_meta(s(q, "username"))),
+        "v368ReviewUrl" => json!(super::v368_production_algorithm_batch_ops::parse_xunlei_review_url(s(q, "url"))),
+        "v368JwtSub" => json!({ "sub": super::v368_production_algorithm_batch_ops::xunlei_jwt_sub(s(q, "token")) }),
+        "v368DeviceSign" => json!({ "deviceSign": super::v368_production_algorithm_batch_ops::xunlei_device_sign(s(q, "deviceId")) }),
+        "v368LoginResponse" => json!(super::v368_production_algorithm_batch_ops::parse_xunlei_login_response(
+            q.get("json").unwrap_or(&json!({})),
+        )),
         "loginMeta" => json!(login_meta(s(q, "username"))),
         "actionOf" => json!({ "action": action_of(s(q, "method"), s(q, "url")) }),
         "loginWithPassword" => login_request("password", q),

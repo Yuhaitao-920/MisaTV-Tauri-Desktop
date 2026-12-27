@@ -285,6 +285,20 @@ pub fn handle(args: &Value) -> Value {
             Some((provider, uri)) => json!({ "provider": provider, "uri": uri }),
             None => Value::Null,
         },
+        "v368Bdstoken" => json!({ "bdstoken": super::v368_production_algorithm_batch_ops::baidu_bdstoken_from_template(
+            args.get("json").unwrap_or(&json!({})),
+        ) }),
+        "v368XunleiVisibleVideos" => json!(super::v368_production_algorithm_batch_ops::xunlei_visible_videos(
+            args.get("rows").and_then(Value::as_array).map(|a| a.as_slice()).unwrap_or_default(),
+        )),
+        "v368CompareDriveNames" => json!({ "order": match super::v368_production_algorithm_batch_ops::compare_drive_names(
+            args.get("a").and_then(Value::as_str).unwrap_or(""),
+            args.get("b").and_then(Value::as_str).unwrap_or(""),
+        ) {
+            std::cmp::Ordering::Less => -1,
+            std::cmp::Ordering::Equal => 0,
+            std::cmp::Ordering::Greater => 1,
+        } }),
         "providers" => json!({ "providers": drive_share_push_providers(&tokens) }),
         "providersOfClasses" => json!({ "providers": super::v367_production_algorithm_ops::drive_providers_of_classes(
             &args.get("classNames").and_then(Value::as_array)

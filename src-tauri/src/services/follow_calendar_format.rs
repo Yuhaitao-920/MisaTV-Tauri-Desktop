@@ -67,6 +67,13 @@ pub fn handle(q: &Value) -> Value {
     let epoch_ms = q.get("epochMs").and_then(Value::as_i64).unwrap_or(0);
     let offset = q.get("utcOffsetMinutes").and_then(Value::as_i64).unwrap_or(0);
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "v368WeekRange" => json!({ "text": super::v368_production_algorithm_batch_ops::format_follow_week_range(
+            &q.get("start").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect::<Vec<i64>>()).unwrap_or_default(),
+            &q.get("end").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_i64).collect::<Vec<i64>>()).unwrap_or_default(),
+        ) }),
+        "v368Duration" => json!({ "text": super::v368_production_algorithm_batch_ops::format_follow_duration(
+            q.get("ms").and_then(Value::as_i64).unwrap_or(0),
+        ) }),
         "formatMonthDay" => json!({ "text": format_follow_month_day(epoch_ms, offset) }),
         "formatWeekday" => json!({ "text": format_follow_weekday(epoch_ms, offset) }),
         "scheduleBucket" => json!({
