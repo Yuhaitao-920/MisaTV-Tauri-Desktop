@@ -9,6 +9,12 @@ use serde_json::{json, Value};
 use super::jar_payload::class_count_of_jar;
 
 /// 上游 `isSpiderJarBytes`：ZIP 内是否含蜘蛛运行时条目。
+/// 上游 `JarSpiderService.jarHasDex` 1:1 委托：只检查根目录 `classesNN.dex`。
+pub fn jar_has_dex(names: &[String]) -> bool {
+    let vals: Vec<Value> = names.iter().map(|n| json!(n)).collect();
+    super::v371_upstream_sync_ops::dispatch_jar_has_dex(&vals)
+}
+
 pub fn is_spider_jar_bytes(bytes: &[u8]) -> bool {
     if class_count_of_jar(bytes) <= 0 {
         return false;

@@ -182,6 +182,19 @@ pub enum RelayOriginVerdict {
     CrossSiteMedia,
 }
 
+/// 上游 `RelayAccessPolicy._isLocalProxyFile / isLocalProxyMp4 / isLocalProxyMkv` 1:1 委托。
+pub fn is_local_proxy_file(url: &str, extension: &str) -> bool {
+    super::v371_upstream_sync_ops::is_local_proxy_file(url, extension)
+}
+
+pub fn is_local_proxy_mp4(url: &str) -> bool {
+    is_local_proxy_file(url, ".mp4")
+}
+
+pub fn is_local_proxy_mkv(url: &str) -> bool {
+    is_local_proxy_file(url, ".mkv")
+}
+
 pub fn is_media_path(path: &str) -> bool {
     let p = path.split('?').next().unwrap_or(path);
     super::upstream_contract_keys::RELAY_CORS_MEDIA_PATHS.contains(&p) || p.starts_with("/bt/")

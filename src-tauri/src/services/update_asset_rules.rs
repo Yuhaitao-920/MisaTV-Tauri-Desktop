@@ -8,6 +8,11 @@ use serde_json::{json, Value};
 
 /// 对齐 `lib/services/update/update_service.dart::UpdateService.normalizeVersion`：
 /// 去掉 `v` 前缀与 `+构建号`，保留预发布后缀。
+/// 上游 `UpdateService._pickMacAsset.compatible` 1:1 委托。
+pub fn mac_asset_compatible(name: &str, intel: bool) -> bool {
+    super::v371_upstream_sync_ops::mac_asset_compatible(name, intel)
+}
+
 pub fn normalize_version(raw: &str) -> String {
     let mut text = raw.trim().to_string();
     if text.to_ascii_lowercase().starts_with('v') {

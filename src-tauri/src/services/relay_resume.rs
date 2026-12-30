@@ -61,6 +61,31 @@ pub fn parse_content_range(raw: &str) -> Option<ContentRange> {
     })
 }
 
+/// 上游 `LocalRelay._wrongProxyRange` 1:1 委托。
+pub fn wrong_proxy_range(
+    status: u16,
+    content_range: &str,
+    content_length: i64,
+    requested: Option<&str>,
+) -> bool {
+    super::v371_upstream_sync_ops::wrong_proxy_range(status as i64, content_range, content_length, requested)
+}
+
+/// 上游 `LocalRelay._videoRange` 1:1 委托。
+pub fn video_range(range_hdr: Option<&str>, total: Option<i64>) -> Option<String> {
+    super::v371_upstream_sync_ops::video_range(range_hdr, total)
+}
+
+/// 上游 `LocalRelay._canResumeMedia` 1:1 委托。
+pub fn can_resume_media(content_length: i64, encoding: &str, content_type: &str, proxy_video: bool) -> bool {
+    super::v371_upstream_sync_ops::can_resume_media(content_length, encoding, content_type, proxy_video)
+}
+
+/// 上游 `LocalRelay._rangeForLog` 1:1 委托（不记录地址、凭据与任意头内容）。
+pub fn range_for_log(value: Option<&str>) -> String {
+    super::v371_upstream_sync_ops::range_for_log(value)
+}
+
 pub fn cacheable_content_type(ct: &str) -> bool {
     let lower = ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     if lower.is_empty() { return true; }

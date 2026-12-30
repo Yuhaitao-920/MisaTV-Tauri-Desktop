@@ -27,6 +27,11 @@ pub struct MpvExtStatus {
     pub root: String,
 }
 
+/// 上游 `needsMpvRelay` 1:1 委托：自建片单与本地 JVM/中继取流须保活。
+pub fn needs_mpv_relay(url: &str, playlist: bool, relay_port: u16) -> bool {
+    super::v371_upstream_sync_ops::needs_mpv_relay(url, playlist, relay_port)
+}
+
 pub fn root_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()

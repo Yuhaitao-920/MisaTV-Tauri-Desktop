@@ -106,6 +106,11 @@ pub fn revoke_feedback(q: &Value) -> Value {
     })
 }
 
+/// 上游 `AppState._requiresRating` 1:1 委托。
+pub fn requires_rating(member: &Value, device: &Value) -> bool {
+    super::v371_upstream_sync_ops::family_requires_rating(member, device)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("panel") {
         "grantFeedback" => grant_feedback(q),
