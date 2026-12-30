@@ -166,6 +166,7 @@ import { openV362FixturesPanel } from './v362-upstream-fixtures';
 import { openV363FixturesPanel } from './v363-upstream-fixtures';
 import { openV368ProdPanel } from './v368-production-algorithms';
 import { openV371ProdPanel } from './v371-upstream-sync';
+import { openV373ProdPanel } from './v373-private-algorithms';
 import { openV372ProdPanel } from './v372-upstream-sync';
 import { openV370ProdPanel } from './v370-upstream-final';
 import { openV369ProdPanel } from './v369-production-algorithms';
@@ -4608,6 +4609,9 @@ function openFeatureFromSettings(feature: string) {
       break;
     case 'v371-upstream-sync':
       openV371ProdPanel();
+      break;
+    case 'v373-private-algorithms':
+      openV373ProdPanel();
       break;
     case 'v372-upstream-sync':
       openV372ProdPanel();

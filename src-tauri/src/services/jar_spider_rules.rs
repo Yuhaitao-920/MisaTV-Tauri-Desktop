@@ -182,9 +182,27 @@ pub fn jar_refresh_decision(cached: bool, etag: Option<&str>, old_digest: &str, 
     }
 }
 
+/// 上游 `JarSpider._jarSpecs / _spiderUtf8Environment / _rememberPayload / _dropStaleIndexEntries` 1:1 委托。
+pub fn jar_specs(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::jar_specs_delegate(q)
+}
+pub fn spider_utf8_environment(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::spider_utf8_environment_delegate(q)
+}
+pub fn remember_payload(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::remember_payload_delegate(q)
+}
+pub fn drop_stale_index_entries(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::drop_stale_index_entries_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let text = q.get("text").and_then(Value::as_str).unwrap_or("");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "jarSpecs" => jar_specs(q),
+        "spiderUtf8Environment" => spider_utf8_environment(q),
+        "rememberPayload" => remember_payload(q),
+        "dropStaleIndexEntries" => drop_stale_index_entries(q),
         "isSpiderJarBytes" => {
             let bytes: Vec<u8> = q.get("bytes").and_then(Value::as_array).unwrap_or(&vec![])
                 .iter().filter_map(|v| v.as_u64().map(|x| x as u8)).collect();

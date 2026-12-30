@@ -120,12 +120,47 @@ pub fn family_vod_allowed(q: &Value) -> bool {
     super::v372_upstream_remaining_ops::family_vod_allowed_delegate(q)
 }
 
+/// 上游 `_handleNavHover / _buildCandidate / _removeSitesByTombstone / _parseOutro /
+/// _resolveWheel / _biliSearchResults / _collectVideos / _adoptForeignPayload` 1:1 委托。
+pub fn handle_nav_hover(q: &Value) -> String {
+    super::v373_private_algorithm_ops::handle_nav_hover_delegate(q)
+}
+pub fn build_candidate_counts(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::build_candidate_counts_delegate(q)
+}
+pub fn remove_sites_by_tombstone_plan(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::remove_sites_by_tombstone_plan_delegate(q)
+}
+pub fn parse_outro(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::parse_outro_delegate(q)
+}
+pub fn resolve_wheel_pick(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::resolve_wheel_pick_delegate(q)
+}
+pub fn bili_search_results(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::bili_search_results_delegate(q)
+}
+pub fn collect_videos_filter(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::collect_videos_filter_delegate(q)
+}
+pub fn adopt_foreign_payload_decision(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::adopt_foreign_payload_decision_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("panel") {
         "grantFeedback" => grant_feedback(q),
         "revokeFeedback" => revoke_feedback(q),
         "homeApplyItems" => home_apply_items(q),
         "familyVodAllowed" => json!({ "allowed": family_vod_allowed(q) }),
+        "handleNavHover" => json!({ "decision": handle_nav_hover(q) }),
+        "buildCandidateCounts" => build_candidate_counts(q),
+        "removeSitesByTombstonePlan" => remove_sites_by_tombstone_plan(q),
+        "parseOutro" => parse_outro(q),
+        "resolveWheelPick" => resolve_wheel_pick(q),
+        "biliSearchResults" => bili_search_results(q),
+        "collectVideosFilter" => collect_videos_filter(q),
+        "adoptForeignPayloadDecision" => adopt_foreign_payload_decision(q),
         _ => panel(q),
     }
 }

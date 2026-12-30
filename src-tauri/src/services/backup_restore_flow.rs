@@ -99,9 +99,28 @@ fn decision_json(decision: &super::backup_import_policy::BackupImportDecision) -
     })
 }
 
+/// 上游 `MemberBackupService._mergeFavorites / _mergeEpisodeStates / _mergeBookmarks` 与
+/// `HistoryProgressApplier._mergeEpisodeWatchStates` 1:1 委托。
+pub fn merge_favorites(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::merge_favorites_delegate(q)
+}
+pub fn merge_episode_states(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::merge_episode_states_delegate(q)
+}
+pub fn merge_bookmarks(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::merge_bookmarks_delegate(q)
+}
+pub fn merge_episode_watch_states(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::merge_episode_watch_states_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let raw_text = q.get("rawText").and_then(Value::as_str).unwrap_or("");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "mergeFavorites" => merge_favorites(q),
+        "mergeEpisodeStates" => merge_episode_states(q),
+        "mergeBookmarks" => merge_bookmarks(q),
+        "mergeEpisodeWatchStates" => merge_episode_watch_states(q),
         "preview" => preview(raw_text),
         "confirm" => confirm(raw_text, q.get("confirmed").and_then(Value::as_bool).unwrap_or(false)),
         _ => json!({ "error": "unknown backup_restore_flow action" }),

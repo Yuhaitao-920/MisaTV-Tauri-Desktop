@@ -48,6 +48,7 @@ import { openV362FixturesPanel, v362FixturesSummary } from '../v362-upstream-fix
 import { openV363FixturesPanel, v363FixturesSummary } from '../v363-upstream-fixtures';
 import { openV368ProdPanel, v368ProdSummary } from '../v368-production-algorithms';
 import { openV371ProdPanel, v371ProdSummary } from '../v371-upstream-sync';
+import { openV373ProdPanel, v373ProdSummary } from '../v373-private-algorithms';
 import { openV372ProdPanel, v372ProdSummary } from '../v372-upstream-sync';
 import { openV370ProdPanel, v370ProdSummary } from '../v370-upstream-final';
 import { openV369ProdPanel, v369ProdSummary } from '../v369-production-algorithms';
@@ -283,6 +284,7 @@ export function renderFeatures(handlers: FeatureHandlers = {}): string {
           <div class="feat-row"><span class="setting-item__label">上游确定性夹具断言核对（v3.62）<small>${v362FixturesSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v362-upstream-fixtures">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游确定性夹具断言核对（v3.63）<small>${v363FixturesSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v363-upstream-fixtures">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游 9 个新提交全量落地核对（v3.71）<small>${v371ProdSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v371-upstream-sync">进入 ›</button></div>
+          <div class="feat-row"><span class="setting-item__label">上游私有确定性算法与新提交测试契约核对（v3.73）<small>${v373ProdSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v373-private-algorithms">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游余量确定性算法落地核对（v3.72）<small>${v372ProdSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v372-upstream-sync">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游生产算法最终收口 15 项 1:1 落地核对（v3.70）<small>${v370ProdSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v370-upstream-final">进入 ›</button></div>
           <div class="feat-row"><span class="setting-item__label">上游生产算法第三批 14 项 1:1 落地核对（v3.69）<small>${v369ProdSummary()}</small></span><button class="btn-ghost feat-row__action" data-feature="v369-production-algorithms">进入 ›</button></div>
@@ -1240,6 +1242,7 @@ export function bindFeatures(root: HTMLElement, handlers: FeatureHandlers = {}) 
           else if (feat === 'v362-upstream-fixtures') openV362FixturesPanel();
           else if (feat === 'v363-upstream-fixtures') openV363FixturesPanel();
           else if (feat === 'v371-upstream-sync') openV371ProdPanel();
+          else if (feat === 'v373-private-algorithms') openV373ProdPanel();
           else if (feat === 'v372-upstream-sync') openV372ProdPanel();
           else if (feat === 'v370-upstream-final') openV370ProdPanel();
           else if (feat === 'v369-production-algorithms') openV369ProdPanel();
@@ -1336,6 +1339,7 @@ export function openFeatureDialog(feature: string, handlers: FeatureHandlers = {
       else if (feature === 'v362-upstream-fixtures') openV362FixturesPanel();
       else if (feature === 'v363-upstream-fixtures') openV363FixturesPanel();
       else if (feature === 'v371-upstream-sync') openV371ProdPanel();
+      else if (feature === 'v373-private-algorithms') openV373ProdPanel();
       else if (feature === 'v372-upstream-sync') openV372ProdPanel();
       else if (feature === 'v370-upstream-final') openV370ProdPanel();
       else if (feature === 'v369-production-algorithms') openV369ProdPanel();

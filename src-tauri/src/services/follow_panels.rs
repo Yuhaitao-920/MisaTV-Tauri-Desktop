@@ -173,8 +173,23 @@ pub fn delete_group_panel(group_name: &str) -> Value {
     })
 }
 
+/// 上游 `AppState._followWorkForDetail`、`FollowCenterPage._fallbackCatalog`、
+/// `FollowCenter._selectAllVisible` 1:1 委托。
+pub fn follow_work_for_detail(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::follow_work_for_detail_delegate(q)
+}
+pub fn fallback_catalog(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::fallback_catalog_delegate(q)
+}
+pub fn select_all_visible(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::select_all_visible_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("move") {
+        "followWorkForDetail" => follow_work_for_detail(q),
+        "fallbackCatalog" => fallback_catalog(q),
+        "selectAllVisible" => select_all_visible(q),
         "episodeRow" => episode_row(q.get("episode").unwrap_or(&json!({})), q),
         "prefs" => prefs_panel(q),
         "validateGroupName" => {

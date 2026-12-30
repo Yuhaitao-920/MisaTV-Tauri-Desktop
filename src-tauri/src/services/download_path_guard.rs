@@ -90,6 +90,11 @@ fn block(reason: &str, message: &str, path: &str) -> Value {
 }
 
 /// 对齐 `evaluateDeleteDecision`：输入 record / managedRoots / snapshot / inUsePaths / sharedPaths。
+/// 上游 `VideoDownloadManager._sharedRecordReason` 1:1 委托。
+pub fn shared_record_reason(args: &Value) -> String {
+    super::v373_private_algorithm_ops::shared_record_reason_delegate(args)
+}
+
 pub fn evaluate_delete_decision(args: &Value) -> Value {
     let record = args.get("record").cloned().unwrap_or(json!({}));
     let roots: Vec<String> = args
@@ -300,6 +305,7 @@ pub fn evaluate_orphan_delete_decision(args: &Value) -> Value {
 pub fn handle(args: &Value) -> Value {
     match args.get("action").and_then(Value::as_str).unwrap_or("decide") {
         "normalize" => json!({ "path": normalize_download_path(args.get("path").and_then(Value::as_str).unwrap_or("")) }),
+        "sharedRecordReason" => json!({ "reason": shared_record_reason(args) }),
         "inside" => json!({
             "inside": is_path_inside_root(
                 args.get("root").and_then(Value::as_str).unwrap_or(""),

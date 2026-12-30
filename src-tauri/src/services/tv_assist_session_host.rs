@@ -163,6 +163,11 @@ impl TvAssistSessionHost {
     }
 }
 
+/// 上游 `TvAssistSessionHost._showOperationReceipt` 1:1 委托。
+pub fn show_operation_receipt(q: &Value) -> String {
+    super::v373_private_algorithm_ops::show_operation_receipt_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let mut host = TvAssistSessionHost::new();
@@ -176,6 +181,7 @@ pub fn handle(q: &Value) -> Value {
         host.profile_id_at_start = s(&Value::Object(init.clone()), "profileIdAtStart").to_string();
     }
     match action {
+        "showOperationReceipt" => json!({ "toast": show_operation_receipt(q) }),
         "openPanel" => host.open_panel(q),
         "closePanel" => host.close_panel(),
         "cancelPairing" => host.cancel_pairing(),

@@ -300,11 +300,29 @@ pub fn percent_encode_component(s: &str) -> String {
     out
 }
 
+/// 上游 `LocalRelay._headersFromQuery / _rewriteMpd / _noteSeekProbe` 与下载缓存可见性 1:1 委托。
+pub fn headers_from_query(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::headers_from_query_delegate(q)
+}
+pub fn rewrite_mpd(q: &Value) -> String {
+    super::v373_private_algorithm_ops::rewrite_mpd_delegate(q)
+}
+pub fn note_seek_probe(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::note_seek_probe_delegate(q)
+}
+pub fn visible_cache_entries(q: &Value) -> Value {
+    super::v373_private_algorithm_ops::visible_cache_entries_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let mut st = RelayExtState::new(i(q, "port").max(0) as u16);
     let now = i(q, "nowMs");
     match action {
+        "headersFromQuery" => headers_from_query(q),
+        "rewriteMpd" => json!({ "text": rewrite_mpd(q) }),
+        "noteSeekProbe" => note_seek_probe(q),
+        "visibleCacheEntries" => visible_cache_entries(q),
         "clampRange" => json!({ "range": clamp_range(q.get("range").and_then(Value::as_str), q.get("totalLength").and_then(Value::as_i64)) }),
         "isRelayUrl" => json!({ "relay": st.is_relay_url(s(q, "url")) }),
         "markDead" => { st.mark_dead(s(q, "url"), now); json!({ "dead": true }) }

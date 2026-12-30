@@ -45,6 +45,7 @@ import { v362FixturesSummary } from '../v362-upstream-fixtures';
 import { v363FixturesSummary } from '../v363-upstream-fixtures';
 import { v368ProdSummary } from '../v368-production-algorithms';
 import { v371ProdSummary } from '../v371-upstream-sync';
+import { v373ProdSummary } from '../v373-private-algorithms';
 import { v372ProdSummary } from '../v372-upstream-sync';
 import { v370ProdSummary } from '../v370-upstream-final';
 import { v369ProdSummary } from '../v369-production-algorithms';
@@ -70,7 +71,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.72';
+export const APP_VERSION = 'v3.73';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -621,6 +622,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         ${actionRow('v362-upstream-fixtures', '上游确定性夹具断言核对（v3.62）', v362FixturesSummary())}
         ${actionRow('v363-upstream-fixtures', '上游确定性夹具断言核对（v3.63）', v363FixturesSummary())}
         ${actionRow('v371-upstream-sync', '上游 9 个新提交全量落地核对（v3.71）', v371ProdSummary())}
+        ${actionRow('v373-private-algorithms', '上游私有确定性算法与新提交测试契约核对（v3.73）', v373ProdSummary())}
         ${actionRow('v372-upstream-sync', '上游余量确定性算法落地核对（v3.72）', v372ProdSummary())}
         ${actionRow('v370-upstream-final', '上游生产算法最终收口 15 项 1:1 落地核对（v3.70）', v370ProdSummary())}
         ${actionRow('v369-production-algorithms', '上游生产算法第三批 14 项 1:1 落地核对（v3.69）', v369ProdSummary())}
