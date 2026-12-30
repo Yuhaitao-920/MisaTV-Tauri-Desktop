@@ -142,11 +142,17 @@ pub fn should_use_external(q: &Value) -> bool {
         && normalize_default_player(setting) != BUILTIN
 }
 
+/// 上游 `DefaultExternalPlayer.open` MPV 失败回退文案 1:1 委托。
+pub fn fallback_message(q: &Value) -> Value {
+    super::v372_upstream_remaining_ops::default_player_fallback_message_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
         "normalize" => json!(normalize_default_player(q.get("setting").and_then(Value::as_str).unwrap_or(""))),
         "shouldUseExternal" => json!({ "useExternal": should_use_external(q) }),
         "decide" => decide(q),
+        "fallbackMessage" => fallback_message(q),
         _ => json!({ "error": "unknown default_external_player action" }),
     }
 }

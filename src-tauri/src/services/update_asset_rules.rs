@@ -13,6 +13,15 @@ pub fn mac_asset_compatible(name: &str, intel: bool) -> bool {
     super::v371_upstream_sync_ops::mac_asset_compatible(name, intel)
 }
 
+/// 上游 `UpdateService._pickMacAsset / _pickWindowsAsset` 1:1 委托。
+pub fn pick_mac_asset(q: &Value) -> Option<Value> {
+    super::v372_upstream_remaining_ops::pick_mac_asset_delegate(q)
+}
+
+pub fn pick_windows_asset(q: &Value) -> Option<Value> {
+    super::v372_upstream_remaining_ops::pick_windows_asset_delegate(q)
+}
+
 pub fn normalize_version(raw: &str) -> String {
     let mut text = raw.trim().to_string();
     if text.to_ascii_lowercase().starts_with('v') {
@@ -149,6 +158,8 @@ pub fn handle(q: &Value) -> Value {
                 q.get("arm32").and_then(Value::as_bool).unwrap_or(false));
             json!({ "name": picked })
         }
+        "pickMacAsset" => json!({ "asset": pick_mac_asset(q) }),
+        "pickWindowsAsset" => json!({ "asset": pick_windows_asset(q) }),
         "parseReleaseMeta" => parse_release_meta(q.get("release").unwrap_or(q)),
         "pickStableRelease" => {
             let list = q.get("releases").and_then(Value::as_array).cloned().unwrap_or_default();

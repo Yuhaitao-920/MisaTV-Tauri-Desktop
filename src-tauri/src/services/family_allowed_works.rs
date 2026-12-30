@@ -111,10 +111,21 @@ pub fn requires_rating(member: &Value, device: &Value) -> bool {
     super::v371_upstream_sync_ops::family_requires_rating(member, device)
 }
 
+/// 上游 `HomePage._applyItems` 与 `AppState.familyAllowsVod` 1:1 委托。
+pub fn home_apply_items(q: &Value) -> Value {
+    super::v372_upstream_remaining_ops::home_apply_items_delegate(q)
+}
+
+pub fn family_vod_allowed(q: &Value) -> bool {
+    super::v372_upstream_remaining_ops::family_vod_allowed_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("panel") {
         "grantFeedback" => grant_feedback(q),
         "revokeFeedback" => revoke_feedback(q),
+        "homeApplyItems" => home_apply_items(q),
+        "familyVodAllowed" => json!({ "allowed": family_vod_allowed(q) }),
         _ => panel(q),
     }
 }

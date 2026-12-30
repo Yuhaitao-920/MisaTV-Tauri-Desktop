@@ -32,6 +32,15 @@ pub fn needs_mpv_relay(url: &str, playlist: bool, relay_port: u16) -> bool {
     super::v371_upstream_sync_ops::needs_mpv_relay(url, playlist, relay_port)
 }
 
+/// 上游 `MpvExtension.open` 启动失败文案与 `ProcessJob.adopt` 判定 1:1 委托。
+pub fn startup_message(startup: &str) -> Option<String> {
+    super::v372_upstream_remaining_ops::mpv_startup_message_delegate(startup)
+}
+
+pub fn process_job_adopt(is_windows: bool, pid: i64, is_runtime: bool, needs_relay: bool) -> bool {
+    super::v372_upstream_remaining_ops::process_job_adopt_delegate(is_windows, pid, is_runtime, needs_relay)
+}
+
 pub fn root_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
         .path()

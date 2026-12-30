@@ -6,6 +6,7 @@
 //! 否则整段请求判失败，绝不把错误页或不匹配数据拼给播放器。
 
 use regex::Regex;
+use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ByteRange {
@@ -84,6 +85,27 @@ pub fn can_resume_media(content_length: i64, encoding: &str, content_type: &str,
 /// 上游 `LocalRelay._rangeForLog` 1:1 委托（不记录地址、凭据与任意头内容）。
 pub fn range_for_log(value: Option<&str>) -> String {
     super::v371_upstream_sync_ops::range_for_log(value)
+}
+
+/// 上游 `LocalRelay` 分段请求、头改写、短片校验与回退重试 1:1 委托。
+pub fn relay_segmented_video(q: &Value) -> Value {
+    super::v372_upstream_remaining_ops::relay_segmented_video_delegate(q)
+}
+
+pub fn relay_proxy_video_headers(q: &Value) -> Value {
+    super::v372_upstream_remaining_ops::relay_proxy_video_headers_delegate(q)
+}
+
+pub fn relay_cache_decision(q: &Value) -> bool {
+    super::v372_upstream_remaining_ops::relay_cache_decision_delegate(q)
+}
+
+pub fn relay_validate_mkv_piece(q: &Value) -> bool {
+    super::v372_upstream_remaining_ops::relay_validate_mkv_piece_delegate(q)
+}
+
+pub fn relay_retry_reason(q: &Value) -> Option<String> {
+    super::v372_upstream_remaining_ops::relay_retry_reason_delegate(q)
 }
 
 pub fn cacheable_content_type(ct: &str) -> bool {
