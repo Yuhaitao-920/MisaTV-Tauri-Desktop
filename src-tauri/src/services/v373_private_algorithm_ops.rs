@@ -1,7 +1,7 @@
 //! v3.73 上游私有确定性算法 1:1 落地 + 9 个新提交测试契约全量目录。
 //! 首次把上游 lib/**.dart 中被旧审计显式排除的 `_` 前缀私有函数纳入分母：
 //! 1593 个非平凡私有函数、100 个名称缺口，其中 30 个纯确定性缺口逐条核对，
-//! 一次落地 26 项 1:1 算法 / 132 条确定性断言，并同步纳入 0c69b91d..17c20b07
+//! 一次落地 27 项 1:1 算法 / 137 条确定性断言，并同步纳入 0c69b91d..17c20b07
 //! 九个新提交触及的 9 个 test 文件（101 用例 / 485 条 expect）契约目录。
 //! 上游 677/677 在线断言与 v3.67 - v3.72 生产算法断言持续在线 0 偏差。
 
@@ -13,8 +13,8 @@ pub const UPSTREAM_HEAD: &str = "17c20b07c0c2";
 pub const PRIVATE_NONTRIVIAL: usize = 1593;
 pub const PRIVATE_NAME_MISS: usize = 100;
 pub const PRIVATE_PURE_MISS: usize = 30;
-pub const V373_ALGORITHM_COUNT: usize = 26;
-pub const V373_ASSERTION_COUNT: usize = 132;
+pub const V373_ALGORITHM_COUNT: usize = 27;
+pub const V373_ASSERTION_COUNT: usize = 137;
 pub const V373_TEST_FILES: usize = 9;
 pub const V373_TEST_CASES: usize = 101;
 pub const V373_TEST_EXPECTS: usize = 485;
@@ -154,6 +154,11 @@ pub const UPSTREAM_V373_PROD_ASSERTIONS:
     ("services/jar_spider/jar_spider.dart", 3549, "_adoptForeignPayload", "privateAdoptForeignPayloadDecision", "{\"sourceExists\":true,\"destPath\":\"C:/cache/a.jar\",\"destExists\":true,\"destLength\":99,\"sourceLength\":100}", "{\"dest\":\"C:/cache/a.jar\",\"copyDest\":true,\"copyShim\":false}"),
     ("services/jar_spider/jar_spider.dart", 3549, "_adoptForeignPayload", "privateAdoptForeignPayloadDecision", "{\"sourceExists\":true,\"destPath\":\"C:/cache/a.jar\",\"shimExists\":true,\"shimDestExists\":false,\"shimSourceLength\":20}", "{\"dest\":\"C:/cache/a.jar\",\"copyDest\":true,\"copyShim\":true}"),
     ("services/jar_spider/jar_spider.dart", 3549, "_adoptForeignPayload", "privateAdoptForeignPayloadDecision", "{\"sourceExists\":true,\"destPath\":\"C:/cache/a.jar\",\"destExists\":true,\"destLength\":100,\"sourceLength\":100,\"shimExists\":true,\"shimDestExists\":true,\"shimDestLength\":20,\"shimSourceLength\":20}", "{\"dest\":\"C:/cache/a.jar\",\"copyDest\":false,\"copyShim\":false}"),
+    ("services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":null,\"targetCanAccept\":true,\"cuesCount\":3}", "{\"ok\":false,\"reason\":\"invalidParams\",\"message\":\"字幕内容为空或格式不受支持\"}"),
+    ("services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"1\\n00:00:00,000 --> 00:00:01,000\\nA\"},\"targetCanAccept\":false,\"cuesCount\":1}", "{\"ok\":false,\"reason\":\"targetUnavailable\",\"message\":\"当前没有可接收字幕的视频\"}"),
+    ("services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"pendingContextId\":\"ctx1\",\"targetContextId\":\"ctx2\",\"cuesCount\":1}", "{\"ok\":false,\"reason\":\"targetUnavailable\",\"message\":\"播放已切换，字幕未应用\"}"),
+    ("services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"cuesCount\":0}", "{\"ok\":false,\"reason\":\"invalidParams\",\"message\":\"字幕解析为空，未应用\"}"),
+    ("services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"pendingContextId\":\"ctx1\",\"targetContextId\":\"ctx1\",\"cuesCount\":2}", "{\"ok\":true,\"reason\":\"applied\",\"message\":\"\"}"),
 ];
 
 // (testFile, lines, cases, expects, groupsJson)
@@ -995,6 +1000,25 @@ fn adopt_foreign_payload_decision(q: &Value) -> Value {
     json!({ "dest": s(q, "destPath"), "copyDest": copy_dest, "copyShim": copy_shim })
 }
 
+// ---------------------------------------------------------------- 27. _applySubtitle
+fn apply_subtitle_decision(q: &Value) -> Value {
+    let cand = obj(q, "candidate");
+    if !cand.is_object() || s(cand, "name").trim().is_empty() || s(cand, "content").trim().is_empty() {
+        return json!({ "ok": false, "reason": "invalidParams", "message": "字幕内容为空或格式不受支持" });
+    }
+    if !b(q, "targetCanAccept") {
+        return json!({ "ok": false, "reason": "targetUnavailable", "message": "当前没有可接收字幕的视频" });
+    }
+    let pending = s(q, "pendingContextId");
+    if !pending.is_empty() && s(q, "targetContextId") != pending {
+        return json!({ "ok": false, "reason": "targetUnavailable", "message": "播放已切换，字幕未应用" });
+    }
+    if i(q, "cuesCount") <= 0 {
+        return json!({ "ok": false, "reason": "invalidParams", "message": "字幕解析为空，未应用" });
+    }
+    json!({ "ok": true, "reason": "applied", "message": "" })
+}
+
 // ---------------------------------------------------------------- 真实消费点委托桥接
 pub fn shared_record_reason_delegate(q: &Value) -> String { as_str_val(&shared_record_reason(q)) }
 pub fn jar_specs_delegate(q: &Value) -> Value { jar_specs(q) }
@@ -1022,6 +1046,7 @@ pub fn fallback_catalog_delegate(q: &Value) -> Value { fallback_catalog(q) }
 pub fn bili_search_results_delegate(q: &Value) -> Value { bili_search_results(q) }
 pub fn collect_videos_filter_delegate(q: &Value) -> Value { collect_videos_filter(q) }
 pub fn adopt_foreign_payload_decision_delegate(q: &Value) -> Value { adopt_foreign_payload_decision(q) }
+pub fn apply_subtitle_decision_delegate(q: &Value) -> Value { apply_subtitle_decision(q) }
 
 fn dispatch_v373(machine: &str, q: &Value) -> Option<String> {
     let v = match machine {
@@ -1051,6 +1076,7 @@ fn dispatch_v373(machine: &str, q: &Value) -> Option<String> {
         "privateBiliSearchResultCodes" => bili_search_results(q),
         "privateCollectVideosFilter" => collect_videos_filter(q),
         "privateAdoptForeignPayloadDecision" => adopt_foreign_payload_decision(q),
+        "privateApplySubtitleDecision" => apply_subtitle_decision(q),
         _ => return None,
     };
     Some(v.to_string())

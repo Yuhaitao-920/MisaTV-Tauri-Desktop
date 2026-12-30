@@ -1,4 +1,4 @@
-/** v3.73 上游私有确定性算法 26 项 1:1 落地 + 九个新提交测试契约核对面板。 */
+/** v3.73 上游私有确定性算法 27 项 1:1 落地 + 九个新提交测试契约核对面板。 */
 import { V373PrivateAlgorithmOpsHandle } from './api';
 
 export const UPSTREAM_V373_HEAD = "17c20b07c0c2";
@@ -80,6 +80,11 @@ export const UPSTREAM_V373_PROD_ASSERTIONS_TS: [string, number, string, string, 
   ["services/tv_assist_host/tv_assist_session_host.dart", 1111, "_showOperationReceipt", "privateShowOperationReceipt", "{\"receipt\":{\"ok\":true,\"message\":\"\"},\"fallback\":\"默认成功\"}", "\"默认成功\""],
   ["services/tv_assist_host/tv_assist_session_host.dart", 1111, "_showOperationReceipt", "privateShowOperationReceipt", "{\"receipt\":{\"ok\":false,\"message\":\"无设备\"},\"fallback\":\"默认成功\"}", "\"无设备\""],
   ["services/tv_assist_host/tv_assist_session_host.dart", 1111, "_showOperationReceipt", "privateShowOperationReceipt", "{\"receipt\":{\"ok\":false,\"message\":\"\"},\"fallback\":\"默认成功\"}", "\"电视已拒绝该操作\""],
+  ["services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":null,\"targetCanAccept\":true,\"cuesCount\":3}", "{\"ok\":false,\"reason\":\"invalidParams\",\"message\":\"字幕内容为空或格式不受支持\"}"],
+  ["services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"1\\n00:00:00,000 --> 00:00:01,000\\nA\"},\"targetCanAccept\":false,\"cuesCount\":1}", "{\"ok\":false,\"reason\":\"targetUnavailable\",\"message\":\"当前没有可接收字幕的视频\"}"],
+  ["services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"pendingContextId\":\"ctx1\",\"targetContextId\":\"ctx2\",\"cuesCount\":1}", "{\"ok\":false,\"reason\":\"targetUnavailable\",\"message\":\"播放已切换，字幕未应用\"}"],
+  ["services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"cuesCount\":0}", "{\"ok\":false,\"reason\":\"invalidParams\",\"message\":\"字幕解析为空，未应用\"}"],
+  ["services/tv_assist_host/tv_assist_session_host.dart", 1225, "_applySubtitle", "privateApplySubtitleDecision", "{\"candidate\":{\"name\":\"a.srt\",\"content\":\"A\"},\"targetCanAccept\":true,\"pendingContextId\":\"ctx1\",\"targetContextId\":\"ctx1\",\"cuesCount\":2}", "{\"ok\":true,\"reason\":\"applied\",\"message\":\"\"}"],
   ["services/viewer/history_progress_applier.dart", 573, "_mergeEpisodeWatchStates", "privateMergeEpisodeWatchStates", "{\"current\":null,\"incoming\":{}}", "null"],
   ["services/viewer/history_progress_applier.dart", 573, "_mergeEpisodeWatchStates", "privateMergeEpisodeWatchStates", "{\"current\":{\"entries\":{\"e1\":{\"status\":\"watched\",\"updatedAtMs\":100}}},\"incoming\":{\"entries\":{\"e1\":{\"status\":\"unwatched\",\"updatedAtMs\":200,\"manualUnwatchedAtMs\":200}}}}", "{\"version\":2,\"entries\":{\"e1\":{\"status\":\"unwatched\",\"updatedAtMs\":200,\"manualUnwatchedAtMs\":200}}}"],
   ["services/viewer/history_progress_applier.dart", 573, "_mergeEpisodeWatchStates", "privateMergeEpisodeWatchStates", "{\"current\":{\"entries\":{\"e1\":{\"status\":\"unwatched\",\"updatedAtMs\":100,\"manualUnwatchedAtMs\":150}}},\"incoming\":{\"entries\":{\"e1\":{\"status\":\"watched\",\"updatedAtMs\":120}}}}", "{\"version\":2,\"entries\":{\"e1\":{\"status\":\"unwatched\",\"updatedAtMs\":100,\"manualUnwatchedAtMs\":150}}}"],
@@ -173,7 +178,7 @@ export function openV373ProdPanel(): void {
   const root = mount('v373-prod-panel');
   let q = '';
   let tab: 'algo' | 'tests' = 'algo';
-  let auditText = '点击「在线逐条 verify」执行 132 条私有算法断言与 9 个新提交测试契约核对';
+  let auditText = '点击「在线逐条 verify」执行 137 条私有算法断言与 9 个新提交测试契约核对';
   const size = 20;
   let page = 1;
 
@@ -226,7 +231,7 @@ export function openV373ProdPanel(): void {
         const failures = Array.isArray(a.failures) ? a.failures.length : 0;
         const tc = a.testContract as Record<string, unknown> | undefined;
         auditText = failures === 0 && tc?.ok
-          ? `132 / 132 私有算法断言 0 偏差 · 9 文件 / 101 用例 / 485 expect 契约一致 · 677 / 677 在线断言保持 0 偏差`
+          ? `137 / 137 私有算法断言 0 偏差 · 9 文件 / 101 用例 / 485 expect 契约一致 · 677 / 677 在线断言保持 0 偏差`
           : `发现 ${failures} 条偏差 · ${JSON.stringify({ failures: a.failures, testContract: tc }).slice(0, 240)}`;
         render();
       }).catch(e => { auditText = `后端核对失败: ${String(e)}`; render(); });

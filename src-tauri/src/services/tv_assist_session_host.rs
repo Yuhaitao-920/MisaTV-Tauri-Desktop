@@ -182,6 +182,7 @@ pub fn handle(q: &Value) -> Value {
     }
     match action {
         "showOperationReceipt" => json!({ "toast": show_operation_receipt(q) }),
+        "applySubtitleDecision" => super::v373_private_algorithm_ops::apply_subtitle_decision_delegate(q),
         "openPanel" => host.open_panel(q),
         "closePanel" => host.close_panel(),
         "cancelPairing" => host.cancel_pairing(),
