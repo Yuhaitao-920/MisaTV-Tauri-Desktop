@@ -277,6 +277,12 @@ pub async fn probe_live_stream(
     let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
     let ua = if ua.trim().is_empty() { default_ua } else { ua.trim() };
     let mut current = parsed;
+    // 实测记录（2026-12-31 v3.78）：migu GSLB 为三级链
+    // live.php -> 302 gslbmgsplive:80（签名）-> 302 hlsztemgsplive:8080 -> 200。
+    // 好节点是 hlsztemgsplive:8080；gslbmgsplive:80 偶发不调度（主/子清单 661）。
+    // 因此预检通过时必须带回 reqwest 自动跟随重定向后的最终落点（resp.url()），
+    // 起播一律用「预检实际验证过」的地址，而不是解析停在的中间节点。
+    let mut verified_final = String::new();
     // 最多下钻 3 层清单（主清单 → 多码率子清单 → 媒体清单）。
     for depth in 0..3 {
         let mut req = client.get(current.clone()).header("User-Agent", ua);
@@ -295,6 +301,9 @@ pub async fn probe_live_stream(
         };
         let status = resp.status().as_u16();
         let final_url = resp.url().clone();
+        if (200..300).contains(&status) {
+            verified_final = final_url.to_string();
+        }
         if !(200..300).contains(&status) {
             let stage = if depth == 0 { "master" } else { "playlist" };
             log::warn!("[Live] 预检拒绝 stage={stage} status={status} url={final_url}");
@@ -305,14 +314,14 @@ pub async fn probe_live_stream(
             Err(_) => return ok("transport", 0),
         };
         if !body.trim_start().starts_with("#EXTM3U") {
-            return ok("media", status);
+            return serde_json::json!({"ok": true, "stage": "media", "status": status, "message": "", "final_url": verified_final});
         }
         let child = body.lines()
             .map(str::trim)
             .find(|l| !l.is_empty() && !l.starts_with('#'))
             .and_then(|uri| final_url.join(uri).ok());
         let Some(next) = child else {
-            return ok("media", status);
+            return serde_json::json!({"ok": true, "stage": "media", "status": status, "message": "", "final_url": verified_final});
         };
         // 最后一层是媒体清单：只探测首片前 1KB，确认分片未被防盗链拒绝。
         if depth == 2 || !next.path().to_ascii_lowercase().ends_with(".m3u8") {
@@ -329,17 +338,17 @@ pub async fn probe_live_stream(
                 Ok(r) => {
                     let s = r.status().as_u16();
                     if s >= 400 {
-                        log::warn!("[Live] 预检首片拒绝 status={s} url={next}");
+                        log::warn!("[Live] 预检首片拒绝 status={s} url={}", r.url());
                         return bad("segment", s, &format!("首片被拒绝（HTTP {s}）"));
                     }
-                    return ok("media", s);
+                    return serde_json::json!({"ok": true, "stage": "media", "status": s, "message": "", "final_url": r.url().to_string()});
                 }
                 Err(_) => return ok("transport", 0),
             }
         }
         current = next;
     }
-    ok("media", 200)
+    serde_json::json!({"ok": true, "stage": "media", "status": 200, "message": "", "final_url": verified_final})
 }
 
 /// 直播起播准备（后端一体化）：解析最终地址 → 预检 → 被拒则重新解析换节点重试。
@@ -377,14 +386,29 @@ pub async fn live_prepare_url(
         last_probe = probe_live_stream(&final_url, ua, referer, origin).await;
         let probe_ok = last_probe.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(true);
         if probe_ok {
+            // v3.78：预检通过时优先返回预检实际验证过的最终落点（reqwest 跟随
+            // 重定向后的 resp.url()）。migu GSLB 三级链下解析可能停在中间节点
+            // gslbmgsplive:80，而验证实际落在健康节点 hlsztemgsplive:8080，
+            // 起播必须用后者，避免「预检通过但播放 661」的节点漂移。
+            let probe_final = last_probe.get("final_url")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let play_url = probe_final.unwrap_or_else(|| final_url.clone());
+            if play_url != final_url {
+                log::info!(
+                    "[Live] 预检落点 {play_url} 与解析终点 {} 不同，采用预检落点起播",
+                    host_of(&final_url)
+                );
+            }
             log::info!(
                 "[Live] 预检通过 attempt={attempt} node={} stage={}",
-                host_of(&final_url),
+                host_of(&play_url),
                 last_probe.get("stage").and_then(serde_json::Value::as_str).unwrap_or("")
             );
             return serde_json::json!({
                 "ok": true,
-                "url": final_url,
+                "url": play_url,
                 "probe": last_probe,
                 "attempts": attempt,
             });

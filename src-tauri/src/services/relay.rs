@@ -215,6 +215,43 @@ pub fn start(data_dir: std::path::PathBuf) {
             let origin_status = status;
             if status >= 400 {
                 log::warn!("[relay] 上游拒绝 status={status} target={target}");
+                // v3.78 直播清单自愈：migu 等 GSLB 源偶发把解析终点停在坏节点
+                // （gslbmgsplive:80 不调度，主/子清单 661；健康落点是重新解析后
+                // 的 hlsztemgsplive:8080）。带 live 入口参数的清单请求被拒时，
+                // 重新走入口解析拿健康落点，以 302 把播放器无感重定向到新的
+                // 中继地址；lv 计数防循环（最多 2 次），拿不到新地址时透传错误。
+                let lv = params.get("lv").and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+                let live_entry = params.get("live").cloned().unwrap_or_default();
+                let target_is_playlist = target.split('?').next().unwrap_or("")
+                    .to_ascii_lowercase().ends_with(".m3u8");
+                if target_is_playlist && !live_entry.is_empty() && lv < 2 {
+                    let ua_s = ua.clone().unwrap_or_default();
+                    let referer_s = referer.clone().unwrap_or_default();
+                    let origin_s = params.get("origin").cloned().unwrap_or_default();
+                    let fresh = block_on_async(super::live::resolve_live_url(
+                        &live_entry, &ua_s, &referer_s, &origin_s,
+                    ));
+                    if !fresh.is_empty() && fresh != target {
+                        let location = live_selfheal_location(
+                            &fresh, &ua_s, &referer_s, &origin_s, &live_entry, lv + 1,
+                        );
+                        log::info!(
+                            "[relay] 直播清单自愈 status={status} 重新解析 {} -> {}",
+                            host_str(&target), host_str(&fresh)
+                        );
+                        if let Ok(h) = Header::from_bytes(&b"Location"[..], location.as_bytes()) {
+                            let out = Response::from_string("live re-resolved")
+                                .with_status_code(StatusCode(302))
+                                .with_header(h);
+                            let _ = request.respond(out);
+                            continue;
+                        }
+                    } else {
+                        log::info!(
+                            "[relay] 直播清单自愈未获得新地址（fresh 重复或为空），透传 status={status}"
+                        );
+                    }
+                }
             }
             let hdr = |key: reqwest::header::HeaderName| -> Option<String> {
                 response.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string)
@@ -494,6 +531,57 @@ fn proxy_url(
         if let Some(v) = params.get(key) { q.append_pair(key, v); }
     }
     if ng { q.append_pair("ng", "1"); }
+    // v3.78 直播自愈参数透传：子清单/密钥改写继续携带 live 入口与 lv 计数，
+    // 嵌套清单被源站拒绝时同样能触发重新解析换节点。
+    if let Some(live) = params.get("live") {
+        q.append_pair("live", live);
+        let lv = params.get("lv").cloned().unwrap_or_else(|| "0".to_string());
+        q.append_pair("lv", &lv);
+    }
+    if let Some(v) = params.get("origin") { q.append_pair("origin", v); }
+    q.append_pair("tk", super::relay_access::access_token());
+    format!("http://127.0.0.1:9978/?{}", q.finish())
+}
+
+/// 在中继同步线程上执行异步函数：主线程不在 tokio runtime 内，
+/// 退化为一次性 current_thread runtime（reqwest 需要 IO 驱动）。
+fn block_on_async<F: std::future::Future>(fut: F) -> F::Output {
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        tokio::task::block_in_place(|| handle.block_on(fut))
+    } else {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("relay selfheal runtime")
+            .block_on(fut)
+    }
+}
+
+fn host_str(url: &str) -> String {
+    reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_string()))
+        .unwrap_or_default()
+}
+
+/// v3.78 直播清单自愈的 302 目标：把重新解析得到的健康落点重新包成中继地址，
+/// 保留 ua/referer/origin 鉴权头并携带 live 入口与递增的 lv 防循环计数。
+fn live_selfheal_location(
+    fresh: &str,
+    ua: &str,
+    referer: &str,
+    origin: &str,
+    live: &str,
+    lv: u32,
+) -> String {
+    let mut q = url::form_urlencoded::Serializer::new(String::new());
+    q.append_pair("url", fresh);
+    q.append_pair("m3u8", "1");
+    if !ua.trim().is_empty() { q.append_pair("ua", ua.trim()); }
+    if !referer.trim().is_empty() { q.append_pair("referer", referer.trim()); }
+    if !origin.trim().is_empty() { q.append_pair("origin", origin.trim()); }
+    q.append_pair("live", live);
+    q.append_pair("lv", &lv.to_string());
     q.append_pair("tk", super::relay_access::access_token());
     format!("http://127.0.0.1:9978/?{}", q.finish())
 }
@@ -538,6 +626,41 @@ fn dav_basic_auth(data_dir: &std::path::Path, dav_id: &str) -> Option<String> {
         "Basic {}",
         base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
     ))
+}
+
+#[cfg(test)]
+mod tests_relay_selfheal {
+    use super::*;
+
+    #[test]
+    fn live_selfheal_location_carries_auth_and_counter() {
+        let loc = live_selfheal_location(
+            "http://hlsztemgsplive.miguvideo.com:8080/wd_r2/cctv/cctv1hd/1200/index.m3u8?msisdn=a",
+            "AptvPlayer-UA", "http://miguvideo.com/", "", "http://101.35.240.114:88/live.php?id=CCTV1", 1,
+        );
+        assert!(loc.starts_with("http://127.0.0.1:9978/?"));
+        assert!(loc.contains("url=http%3A%2F%2Fhlsztemgsplive.miguvideo.com%3A8080%2Fwd_r2%2Fcctv%2Fcctv1hd%2F1200%2Findex.m3u8"));
+        assert!(loc.contains("m3u8=1"));
+        assert!(loc.contains("ua=AptvPlayer-UA"));
+        assert!(loc.contains("referer=http%3A%2F%2Fmiguvideo.com%2F"));
+        assert!(loc.contains("live=http%3A%2F%2F101.35.240.114%3A88%2Flive.php%3Fid%3DCCTV1"));
+        assert!(loc.contains("lv=1"));
+        assert!(loc.contains("tk="));
+    }
+
+    #[test]
+    fn live_selfheal_location_empty_origin_omitted() {
+        let loc = live_selfheal_location("http://a/x.m3u8", "", "", "", "http://e/live.php", 2);
+        assert!(!loc.contains("origin="));
+        assert!(!loc.contains("ua="));
+        assert!(loc.contains("lv=2"));
+    }
+
+    #[test]
+    fn host_str_parses_host_only() {
+        assert_eq!(host_str("http://gslbmgsplive.miguvideo.com/x.m3u8?msisdn=1"), "gslbmgsplive.miguvideo.com");
+        assert_eq!(host_str("not a url"), "");
+    }
 }
 
 #[cfg(test)]

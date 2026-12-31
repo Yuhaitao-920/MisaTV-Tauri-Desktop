@@ -6516,7 +6516,7 @@ let relayToken = '';
  *  本机中继用 reqwest 带频道 UA / Referer 取清单并递归改写分片，且容忍证书问题；
  *  直连时 mpv 的 curl 可能报 HTTP 660（SSL 证书）或防盗链失败，界面只剩
  *  「使用系统播放器打开」——直播必须留在应用内，所以这里统一走内置中继。 */
-function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' | 'hls' | 'dash'): string {
+function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' | 'hls' | 'dash', liveEntry?: string): string {
   try {
     const u = new URL(raw);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return raw;
@@ -6536,6 +6536,9 @@ function liveRelayUrl(raw: string, ua: string, referer: string, kind?: 'video' |
     } else if (referer.trim()) {
       q.set('referer', referer.trim());
     }
+    // v3.78 直播清单自愈：携带聚合入口地址，中继在清单被源站拒绝（如 migu GSLB
+    // 坏节点 661）时重新解析换节点并以 302 无感重定向播放器到健康落点。
+    if (liveEntry?.trim()) q.set('live', liveEntry.trim());
     if (relayToken) q.set('tk', relayToken);
     return `http://127.0.0.1:9978/?${q.toString()}`;
   } catch {
@@ -6609,7 +6612,7 @@ async function enterLivePlayer(
           probe = null;
         }
       }
-      const relayed = liveRelayUrl(raw, lineUa, lineRef);
+      const relayed = liveRelayUrl(raw, lineUa, lineRef, undefined, line.url);
       if (relayed !== raw) {
         console.info('[Live] 内置中继播放 m3u8', { original: raw.slice(0, 120), relay: relayed.slice(0, 120) });
       }
