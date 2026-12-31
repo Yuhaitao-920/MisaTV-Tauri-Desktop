@@ -6580,32 +6580,58 @@ async function enterLivePlayer(
     // 直播 m3u8 经本机中继：mpv 直连容易被证书/防盗链挡住（日志 HTTP 660），
     // 中继用请求头取清单并改写分片，保证直播始终在应用内播放器里播放。
     const prepareCandidate = async (line: LiveLine, lineUa: string) => {
-      let raw = line.url;
       const lineRef = line.referer ?? referer;
       const lineOrig = line.origin ?? origin;
-      try {
-        const resolved = await resolveLiveUrl(line.url, lineUa, lineRef, lineOrig);
-        if (resolved) raw = resolved;
-      } catch (e) {
-        console.warn('[Live] 解析最终地址失败，回退原地址', e);
+      // 预检必须打源站地址（带与中继相同的请求头），不能打 127.0.0.1 中继地址。
+      type Probe = { ok: boolean; stage: string; status: number; message: string };
+      let raw = line.url;
+      let probe: Probe | null = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (attempt === 0) {
+          try {
+            const resolved = await resolveLiveUrl(line.url, lineUa, lineRef, lineOrig);
+            if (resolved) raw = resolved;
+          } catch (e) {
+            console.warn('[Live] 解析最终地址失败，回退原地址', e);
+          }
+        } else {
+          // 重新解析：live.php 等入口会重新负载均衡，可能分到不同节点。
+          let next = '';
+          try {
+            const resolved = await resolveLiveUrl(line.url, lineUa, lineRef, lineOrig);
+            if (resolved) next = resolved;
+          } catch { /* 保留当前地址重试 */ }
+          if (next && next !== raw) {
+            console.info('[Live] 预检被拒，重新解析换节点', { from: raw.slice(0, 90), to: next.slice(0, 90) });
+            raw = next;
+          } else {
+            // 节点未变化时短暂等待后重试同一地址（部分拒绝为短时抖动）。
+            await new Promise((r) => setTimeout(r, 300));
+          }
+        }
+        try {
+          probe = await probeLiveStream(raw, lineUa, lineRef, lineOrig);
+        } catch {
+          probe = null;
+        }
+        if (!probe || probe.ok || probe.status < 400) {
+          const relayed = liveRelayUrl(raw, lineUa, lineRef);
+          if (relayed !== raw) {
+            console.info('[Live] 内置中继播放 m3u8', { original: raw.slice(0, 120), relay: relayed.slice(0, 120) });
+          }
+          return { playUrl: relayed, probe };
+        }
+        console.warn('[Live] 源站预检拒绝，重新解析换节点重试', { attempt: attempt + 1, stage: probe.stage, status: probe.status });
       }
       const relayed = liveRelayUrl(raw, lineUa, lineRef);
-      if (relayed !== raw) {
-        console.info('[Live] 内置中继播放 m3u8', { original: raw.slice(0, 120), relay: relayed.slice(0, 120) });
-      }
-      // 预检必须打源站地址（带与中继相同的请求头），不能打 127.0.0.1 中继地址。
-      let probe: { ok: boolean; stage: string; status: number; message: string } | null = null;
-      try {
-        probe = await probeLiveStream(raw, lineUa, lineRef, lineOrig);
-      } catch {
-        probe = null;
-      }
       return { playUrl: relayed, probe };
     };
 
     // 起播前秒级预检主清单 / 子清单 / 首片：migu 等源主清单 200 但子清单 661，
-    // mpv 只会静默失败直到 20s 超时。命中源站拒绝即自动换下一条线路；
-    // 全部被拒时立即给出 HTTP 状态，不再黑屏等待或误判为「播放器卡死」。
+    // mpv 只会静默失败直到 20s 超时。migu 为 GSLB 轮询：同一签名部分节点（如
+    // gslbmgsplive:80）拒绝 661，重新解析 live.php 会分到可用节点（如
+    // hlsztemgsplive:8080）。因此预检被拒时先重新解析换节点重试（最多 4 次），
+    // 再轮换线路；全部被拒时立即给出 HTTP 状态，不再黑屏等待或误判为「播放器卡死」。
     const order = Array.from({ length: lineList.length }, (_, k) => (lineIndex + k) % lineList.length);
     let chosen = lineIndex;
     let playUrl = '';
