@@ -216,6 +216,7 @@ pub fn run() {
             commands::live_export,
             commands::resolve_live_url,
             commands::probe_live_stream,
+            commands::live_prepare_url,
             commands::netdisk_qr,
             commands::netdisk_web_login_config,
             commands::netdisk_web_login_open,

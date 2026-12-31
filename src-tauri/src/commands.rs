@@ -2410,6 +2410,25 @@ pub async fn probe_live_stream(
     .await
 }
 
+/// 直播起播准备一体化：解析最终地址 + 预检 + 被拒重新解析换节点重试（后端带日志）。
+#[tauri::command]
+pub async fn live_prepare_url(
+    url: String,
+    ua: Option<String>,
+    referer: Option<String>,
+    origin: Option<String>,
+    attempts: Option<usize>,
+) -> serde_json::Value {
+    services::live::live_prepare_url(
+        &url,
+        ua.as_deref().unwrap_or(""),
+        referer.as_deref().unwrap_or(""),
+        origin.as_deref().unwrap_or(""),
+        attempts.unwrap_or(4),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn sync_create(
     state: State<'_, services::sync::SyncState>,

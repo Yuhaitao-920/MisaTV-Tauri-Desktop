@@ -342,6 +342,68 @@ pub async fn probe_live_stream(
     ok("media", 200)
 }
 
+/// 直播起播准备（后端一体化）：解析最终地址 → 预检 → 被拒则重新解析换节点重试。
+///
+/// 背景：migu 等 GSLB 轮询源对同一签名在部分节点返回 661，重新请求入口
+/// （live.php）会负载均衡到可用节点。此前该循环在前端 TS 侧执行，probe 的
+/// invoke 若静默失败会直接放行坏节点；现整体下沉后端，每一步都有日志，
+/// 前端一次调用即可拿到「已验证可播」的源站地址或明确失败状态。
+pub async fn live_prepare_url(
+    url: &str,
+    ua: &str,
+    referer: &str,
+    origin: &str,
+    attempts: usize,
+) -> serde_json::Value {
+    let attempts = attempts.clamp(1, 6);
+    let host_of = |u: &str| {
+        reqwest::Url::parse(u)
+            .ok()
+            .map(|p| p.host_str().map(|h| h.to_string()).unwrap_or_default())
+            .unwrap_or_default()
+    };
+    let mut last_probe = serde_json::json!({"ok": true, "stage": "", "status": 0, "message": ""});
+    let mut final_url = url.to_string();
+    for attempt in 1..=attempts {
+        let resolved = resolve_live_url(url, ua, referer, origin).await;
+        if attempt > 1 {
+            log::info!(
+                "[Live] 预检被拒重试 {attempt}/{attempts} 换节点 {} -> {}",
+                host_of(&final_url),
+                host_of(&resolved)
+            );
+        }
+        final_url = resolved;
+        last_probe = probe_live_stream(&final_url, ua, referer, origin).await;
+        let probe_ok = last_probe.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(true);
+        if probe_ok {
+            log::info!(
+                "[Live] 预检通过 attempt={attempt} node={} stage={}",
+                host_of(&final_url),
+                last_probe.get("stage").and_then(serde_json::Value::as_str).unwrap_or("")
+            );
+            return serde_json::json!({
+                "ok": true,
+                "url": final_url,
+                "probe": last_probe,
+                "attempts": attempt,
+            });
+        }
+        let stage = last_probe.get("stage").and_then(serde_json::Value::as_str).unwrap_or("");
+        let status = last_probe.get("status").and_then(serde_json::Value::as_u64).unwrap_or(0);
+        log::warn!(
+            "[Live] 预检拒绝 attempt={attempt}/{attempts} node={} stage={stage} status={status}",
+            host_of(&final_url)
+        );
+    }
+    serde_json::json!({
+        "ok": false,
+        "url": final_url,
+        "probe": last_probe,
+        "attempts": attempts,
+    })
+}
+
 #[cfg(test)]
 mod tests_live_ua {
     use super::*;

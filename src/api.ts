@@ -1145,6 +1145,17 @@ export async function probeLiveStream(
   return invoke('probe_live_stream', { url, ua, referer, origin });
 }
 
+/** 直播起播准备一体化：解析最终地址 + 预检 + 被拒重新解析换节点重试（后端带日志）。 */
+export async function livePrepareUrl(
+  url: string,
+  ua = '',
+  referer = '',
+  origin = '',
+  attempts = 4,
+): Promise<{ ok: boolean; url: string; probe: { ok: boolean; stage: string; status: number; message: string }; attempts: number }> {
+  return invoke('live_prepare_url', { url, ua, referer, origin, attempts });
+}
+
 export async function toggleFavorite(vod: Vod): Promise<boolean> {
   return invoke<boolean>('toggle_favorite', { vod });
 }
