@@ -6576,27 +6576,27 @@ async function enterLivePlayer(
     // 直播 m3u8 经本机中继：mpv 直连容易被证书/防盗链挡住（日志 HTTP 660），
     // 中继用请求头取清单并改写分片，保证直播始终在应用内播放器里播放。
     const prepareCandidate = async (line: LiveLine, lineUa: string) => {
-      let final = line.url;
+      let raw = line.url;
       const lineRef = line.referer ?? referer;
       const lineOrig = line.origin ?? origin;
       try {
         const resolved = await resolveLiveUrl(line.url, lineUa, lineRef, lineOrig);
-        if (resolved) final = resolved;
+        if (resolved) raw = resolved;
       } catch (e) {
         console.warn('[Live] 解析最终地址失败，回退原地址', e);
       }
-      const relayed = liveRelayUrl(final, lineUa, lineRef);
-      if (relayed !== final) {
-        console.info('[Live] 内置中继播放 m3u8', { original: final.slice(0, 120), relay: relayed.slice(0, 120) });
-        final = relayed;
+      const relayed = liveRelayUrl(raw, lineUa, lineRef);
+      if (relayed !== raw) {
+        console.info('[Live] 内置中继播放 m3u8', { original: raw.slice(0, 120), relay: relayed.slice(0, 120) });
       }
+      // 预检必须打源站地址（带与中继相同的请求头），不能打 127.0.0.1 中继地址。
       let probe: { ok: boolean; stage: string; status: number; message: string } | null = null;
       try {
-        probe = await probeLiveStream(final, lineUa, lineRef, lineOrig);
+        probe = await probeLiveStream(raw, lineUa, lineRef, lineOrig);
       } catch {
         probe = null;
       }
-      return { playUrl: final, probe };
+      return { playUrl: relayed, probe };
     };
 
     // 起播前秒级预检主清单 / 子清单 / 首片：migu 等源主清单 200 但子清单 661，

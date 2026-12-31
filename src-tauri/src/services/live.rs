@@ -247,10 +247,18 @@ pub async fn probe_live_stream(
     let bad = |stage: &str, status: u16, message: &str| {
         serde_json::json!({"ok": false, "stage": stage, "status": status, "message": message})
     };
-    let parsed = match reqwest::Url::parse(url) {
+    let mut parsed = match reqwest::Url::parse(url) {
         Ok(u) => u,
         Err(_) => return ok("direct", 200),
     };
+    // 容错：若误传本机中继地址，取出 url 参数还原源站地址再预检。
+    if matches!(parsed.path(), "/" | "/play") {
+        if let Some((_, inner)) = parsed.query_pairs().find(|(k, _)| k == "url") {
+            if let Ok(u) = reqwest::Url::parse(&inner) {
+                parsed = u;
+            }
+        }
+    }
     if parsed.scheme() != "http" && parsed.scheme() != "https" {
         return ok("direct", 200);
     }
