@@ -29,10 +29,12 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-/// 只接受带 query 的 `/play` 地址；返回稳定观察键（query 本身）。
+/// 只接受带 query 的中继入口（`/play` 或 `/`，桌面中继用 `/?url=…`）；返回稳定观察键（query 本身）。
 pub fn start(relay_url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(relay_url).ok()?;
-    if parsed.path() != "/play" || !parsed.query().map(|q| !q.is_empty()).unwrap_or(false) {
+    if !matches!(parsed.path(), "/play" | "/")
+        || !parsed.query().map(|q| !q.is_empty()).unwrap_or(false)
+    {
         return None;
     }
     let query = parsed.query().unwrap_or("").to_string();
@@ -55,7 +57,7 @@ pub fn on_request(request_url: &str) -> Vec<String> {
         Ok(u) => u,
         Err(_) => return Vec::new(),
     };
-    if parsed.path() != "/play" {
+    if !matches!(parsed.path(), "/play" | "/") {
         return Vec::new();
     }
     let query = parsed.query().unwrap_or("");

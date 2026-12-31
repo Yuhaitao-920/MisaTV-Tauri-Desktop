@@ -2393,6 +2393,23 @@ pub async fn resolve_live_url(
     .await
 }
 
+/// 直播起播前快速预检（主清单 / 子清单 / 首片），提前识别 661 等源站拒绝并自动换线路。
+#[tauri::command]
+pub async fn probe_live_stream(
+    url: String,
+    ua: Option<String>,
+    referer: Option<String>,
+    origin: Option<String>,
+) -> serde_json::Value {
+    services::live::probe_live_stream(
+        &url,
+        ua.as_deref().unwrap_or(""),
+        referer.as_deref().unwrap_or(""),
+        origin.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
 #[tauri::command]
 pub fn sync_create(
     state: State<'_, services::sync::SyncState>,
@@ -7406,6 +7423,13 @@ pub fn v366_full_assertions_ops_handle(input_json: String) -> Result<serde_json:
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v366_full_assertions_ops input: {e}"))?;
     Ok(services::v366_full_assertions_ops::handle(&q))
+}
+
+#[tauri::command]
+pub fn v374_upstream_range_sync_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v374_upstream_range_sync_ops input: {e}"))?;
+    Ok(services::v374_upstream_range_sync_ops::handle(&q))
 }
 
 #[tauri::command]

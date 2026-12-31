@@ -151,12 +151,29 @@ pub fn external_seek_args(player_id: &str, seconds: i64) -> Vec<String> {
     }
 }
 
+/// 上游 `externalMediaUrl / externalPlaylistRemoteSigned / externalPlayerKind` 1:1 委托。
+pub fn external_media_url_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("externalMediaUrl", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn remote_signed_playlist(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("externalPlaylistRemoteSigned", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn player_kind_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("externalPlayerKind", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("");
     let env = q.get("env").cloned().unwrap_or(json!({}));
     let custom = q.get("custom").and_then(Value::as_array).cloned().unwrap_or_default();
     let exists = |p: &str| external_player_exists(p);
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "externalMediaUrlV374" => external_media_url_v374(q),
+        "remoteSignedPlaylist" => remote_signed_playlist(q),
+        "playerKindV374" => player_kind_v374(q),
         "kind" => json!({ "kind": external_player_kind(s("path")) }),
         "displayName" => json!({ "name": external_player_display_name(s("path")) }),
         "exists" => json!({ "exists": external_player_exists(s("path")) }),

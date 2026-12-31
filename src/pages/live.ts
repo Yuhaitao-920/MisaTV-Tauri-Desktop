@@ -61,11 +61,11 @@ function tileHtml(
   const lineCount = all.filter((x) => x.name === c.name).length;
   return `
     <div class="live-tile" data-live-url="${escapeHtml(c.url)}" data-title="${escapeHtml(c.name)}" data-source-name="${escapeHtml(sourceName)}">
-      <button class="live-tile__main" data-live-play>
+      <button class="live-tile__main" data-live-play title="${escapeHtml(c.name)}">
         <span class="live-tile__logo">${escapeHtml(first)}</span>
         <span class="live-tile__body">
-          <span class="live-tile__name">${escapeHtml(c.name)}</span>
-          <span class="live-tile__sub">${lineCount} 条线路${c.catchupType || c.catchupSource ? ' · 可回看' : ''}</span>
+          <span class="live-tile__name" title="${escapeHtml(c.name)}">${escapeHtml(c.name)}</span>
+          <span class="live-tile__sub" title="${lineCount} 条线路${c.catchupType || c.catchupSource ? ' · 可回看' : ''}">${lineCount} 条线路${c.catchupType || c.catchupSource ? ' · 可回看' : ''}</span>
         </span>
         <span class="live-tile__play">${icons.play}</span>
       </button>
@@ -232,7 +232,7 @@ function applyLiveChannelGrid(body: HTMLElement): void {
     const width = wrap.clientWidth || 960;
     try {
       const r = await V361UpstreamAssertionUpgradeOpsHandle({
-        op: 'gridGeometry', gridWidth: width, maxCrossAxisExtent: 170, crossAxisSpacing: 8,
+        op: 'gridGeometry', gridWidth: width, maxCrossAxisExtent: 256, crossAxisSpacing: 10,
       });
       const cols = Number(r.columns ?? 2);
       body.querySelectorAll<HTMLElement>('.live-grid').forEach((g) => {

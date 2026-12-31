@@ -307,9 +307,19 @@ pub fn first_followed_by(value: Option<&Value>) -> String {
     }
 }
 
+/// 上游 `Aria2Sidecar._findSystemAria2` 与 `RangeConcurrency` 自适应状态机 1:1 委托。
+pub fn system_aria2(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::find_system_aria2_delegate(q)
+}
+pub fn range_concurrency_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::range_concurrency_session_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = q.get("action").and_then(Value::as_str).unwrap_or("");
     match action {
+        "findSystemAria2" => system_aria2(q),
+        "rangeConcurrencySession" => range_concurrency_v374(q),
         "firstFollowedBy" => json!({ "gid": first_followed_by(q.get("followedBy")) }),
         "available" => json!({ "available": locate_exe(q.get("dataDir").and_then(Value::as_str).unwrap_or("")) }),
         _ => json!({ "error": "unknown aria2_sidecar action" }),

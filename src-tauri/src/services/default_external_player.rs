@@ -147,8 +147,23 @@ pub fn fallback_message(q: &Value) -> Value {
     super::v372_upstream_remaining_ops::default_player_fallback_message_delegate(q)
 }
 
+/// 上游 `restoreHistoryPlaybackHeaders`、`useExternalPlaylist`、启动目标选择 1:1 委托。
+pub fn restore_history_headers(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::restore_history_headers_delegate(q)
+}
+pub fn external_playlist_decision(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::external_playlist_decision_delegate(q)
+}
+pub fn external_destination(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("defaultExternalDestination", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "restoreHistoryPlaybackHeaders" => restore_history_headers(q),
+        "useExternalPlaylistV374" => external_playlist_decision(q),
+        "defaultExternalDestination" => external_destination(q),
         "normalize" => json!(normalize_default_player(q.get("setting").and_then(Value::as_str).unwrap_or(""))),
         "shouldUseExternal" => json!({ "useExternal": should_use_external(q) }),
         "decide" => decide(q),

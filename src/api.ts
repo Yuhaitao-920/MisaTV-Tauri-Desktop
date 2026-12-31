@@ -1135,6 +1135,16 @@ export async function resolveLiveUrl(
   return invoke<string>('resolve_live_url', { url, ua, referer, origin });
 }
 
+/** 直播起播前预检主清单 / 子清单 / 首片，返回源站 HTTP 状态与失败层级。 */
+export async function probeLiveStream(
+  url: string,
+  ua = '',
+  referer = '',
+  origin = '',
+): Promise<{ ok: boolean; stage: string; status: number; message: string }> {
+  return invoke('probe_live_stream', { url, ua, referer, origin });
+}
+
 export async function toggleFavorite(vod: Vod): Promise<boolean> {
   return invoke<boolean>('toggle_favorite', { vod });
 }
@@ -4757,6 +4767,10 @@ export async function V365UpstreamAssertionOpsHandle(args: Record<string, unknow
 
 export async function V366FullAssertionsOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v366_full_assertions_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
+export async function V374UpstreamRangeSyncOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v374_upstream_range_sync_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
 export async function V373PrivateAlgorithmOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {

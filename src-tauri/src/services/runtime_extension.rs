@@ -87,6 +87,23 @@ pub fn ensure_prompt_result(
     }
 }
 
+/// 上游 `RuntimePromptResultMessage.messageFor`、`JvmRuntime.supportsJavaVersion`、
+/// `extractStandalonePython` 与 `SourceBean.unsupportedReason` 1:1 委托。
+pub fn prompt_message_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("runtimePromptMessage", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn java_version_supported(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::supports_java_version_delegate(q)
+}
+pub fn standalone_python_plan(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::standalone_python_delegate(q)
+}
+pub fn source_unsupported_reason(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("sourceUnsupportedReason", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let kind = q
         .get("kind")
@@ -94,6 +111,10 @@ pub fn handle(q: &Value) -> Value {
         .and_then(RuntimeExtension::from_str);
     let platform = q.get("platform").and_then(Value::as_str).unwrap_or("windows");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "promptMessageV374" => prompt_message_v374(q),
+        "javaVersionSupported" => java_version_supported(q),
+        "standalonePythonPlan" => standalone_python_plan(q),
+        "sourceUnsupportedReason" => source_unsupported_reason(q),
         "title" => json!({ "title": kind.map(RuntimeExtension::title).unwrap_or("") }),
         "supported" => json!({ "value": kind.map(|k| k.supported(platform)).unwrap_or(false) }),
         "messageFor" => {

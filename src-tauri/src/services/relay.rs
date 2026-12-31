@@ -213,6 +213,9 @@ pub fn start(data_dir: std::path::PathBuf) {
 
             let mut status = response.status().as_u16();
             let origin_status = status;
+            if status >= 400 {
+                log::warn!("[relay] 上游拒绝 status={status} target={target}");
+            }
             let hdr = |key: reqwest::header::HeaderName| -> Option<String> {
                 response.headers().get(key).and_then(|v| v.to_str().ok()).map(str::to_string)
             };

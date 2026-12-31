@@ -383,6 +383,7 @@ pub mod v363_pure_assertions_final_ops;
 pub mod v364_stateful_replay_ops;
 pub mod v365_upstream_assertion_ops;
 pub mod v366_full_assertions_ops;
+pub mod v374_upstream_range_sync_ops;
 pub mod v373_private_algorithm_ops;
 pub mod v372_upstream_remaining_ops;
 pub mod v371_upstream_sync_ops;

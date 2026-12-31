@@ -107,9 +107,19 @@ pub fn action_row_state(prefs: &Value, id: &str, available: bool, bar: &[String]
     json!({ "id": id, "group": group, "visible": visible, "shown": shown, "hint": hint, "pinned": pinned.contains(&id.to_string()) })
 }
 
+/// 上游 `_PlayerPageState._onPointerMove` 与 mdkDash 诊断判定 1:1 委托。
+pub fn chrome_pointer_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::chrome_pointer_decision_delegate(q)
+}
+pub fn mdk_dash_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::mdk_dash_decision_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     match action {
+        "chromePointerDecision" => chrome_pointer_v374(q),
+        "mdkDashDecision" => mdk_dash_v374(q),
         "setVisible" => set_visible(q.get("prefs").unwrap_or(&Value::Null), s(q, "id"), q.get("visible").and_then(Value::as_bool).unwrap_or(false)),
         "load" => load(q.get("prefs").unwrap_or(q)),
         "effectiveOrder" => json!({ "order": effective_order(&str_array(q.get("order"))) }),

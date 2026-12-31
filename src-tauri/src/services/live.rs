@@ -228,6 +228,112 @@ pub fn parse_subscription(text: &str) -> Vec<LiveChannel> {
     channels
 }
 
+/// 直播起播前快速预检：主清单 → 子清单 → 首片，任一层被源站拒绝立即返回明确 HTTP 状态。
+///
+/// 背景：部分聚合源（如 migu）主清单返回 200，但子清单 `01.m3u8` 直接返回 661。
+/// mpv 只能报 `HTTP error 661` 并在日志里静默失败，前端 till 20s 超时才提示，
+/// 用户既看不到原因也不会自动换线路。预检用与中继相同的 UA/Referer/Origin
+/// 在 4 秒内定位失败层，让 `enterLivePlayer` 立刻自动尝试下一条线路。
+/// 只做只读 GET，不改任何播放状态；非 HLS 直接放行，不增加开销。
+pub async fn probe_live_stream(
+    url: &str,
+    ua: &str,
+    referer: &str,
+    origin: &str,
+) -> serde_json::Value {
+    let ok = |stage: &str, status: u16| {
+        serde_json::json!({"ok": true, "stage": stage, "status": status, "message": ""})
+    };
+    let bad = |stage: &str, status: u16, message: &str| {
+        serde_json::json!({"ok": false, "stage": stage, "status": status, "message": message})
+    };
+    let parsed = match reqwest::Url::parse(url) {
+        Ok(u) => u,
+        Err(_) => return ok("direct", 200),
+    };
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return ok("direct", 200);
+    }
+    let path = parsed.path().to_ascii_lowercase();
+    if !path.ends_with(".m3u8") {
+        return ok("direct", 200);
+    }
+    let client = match crate::services::proxy::client_builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::limited(3))
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return ok("transport", 0),
+    };
+    let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
+    let ua = if ua.trim().is_empty() { default_ua } else { ua.trim() };
+    let mut current = parsed;
+    // 最多下钻 3 层清单（主清单 → 多码率子清单 → 媒体清单）。
+    for depth in 0..3 {
+        let mut req = client.get(current.clone()).header("User-Agent", ua);
+        if !referer.trim().is_empty() {
+            req = req.header("Referer", referer.trim());
+        }
+        if !origin.trim().is_empty() {
+            req = req.header("Origin", origin.trim());
+        }
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                log::warn!("[Live] 预检请求失败 stage={depth} url={}: {e}", current);
+                return ok("transport", 0);
+            }
+        };
+        let status = resp.status().as_u16();
+        let final_url = resp.url().clone();
+        if !(200..300).contains(&status) {
+            let stage = if depth == 0 { "master" } else { "playlist" };
+            log::warn!("[Live] 预检拒绝 stage={stage} status={status} url={final_url}");
+            return bad(stage, status, &format!("源站拒绝（HTTP {status}）"));
+        }
+        let body = match resp.text().await {
+            Ok(t) => t,
+            Err(_) => return ok("transport", 0),
+        };
+        if !body.trim_start().starts_with("#EXTM3U") {
+            return ok("media", status);
+        }
+        let child = body.lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with('#'))
+            .and_then(|uri| final_url.join(uri).ok());
+        let Some(next) = child else {
+            return ok("media", status);
+        };
+        // 最后一层是媒体清单：只探测首片前 1KB，确认分片未被防盗链拒绝。
+        if depth == 2 || !next.path().to_ascii_lowercase().ends_with(".m3u8") {
+            let mut seg_req = client.get(next.clone())
+                .header("User-Agent", ua)
+                .header("Range", "bytes=0-1023");
+            if !referer.trim().is_empty() {
+                seg_req = seg_req.header("Referer", referer.trim());
+            }
+            if !origin.trim().is_empty() {
+                seg_req = seg_req.header("Origin", origin.trim());
+            }
+            match seg_req.send().await {
+                Ok(r) => {
+                    let s = r.status().as_u16();
+                    if s >= 400 {
+                        log::warn!("[Live] 预检首片拒绝 status={s} url={next}");
+                        return bad("segment", s, &format!("首片被拒绝（HTTP {s}）"));
+                    }
+                    return ok("media", s);
+                }
+                Err(_) => return ok("transport", 0),
+            }
+        }
+        current = next;
+    }
+    ok("media", 200)
+}
+
 #[cfg(test)]
 mod tests_live_ua {
     use super::*;

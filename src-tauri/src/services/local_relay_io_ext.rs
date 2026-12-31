@@ -314,11 +314,39 @@ pub fn visible_cache_entries(q: &Value) -> Value {
     super::v373_private_algorithm_ops::visible_cache_entries_delegate(q)
 }
 
+/// 上游 `LocalRelay.externalPlaybackUrl / _videoRange / _canResumeMedia`、
+/// `_HttpRangeBuffer.tryServe`、`RelayAccessPolicy.isBiliMp4`、`PlayMediaObservation` 1:1 委托。
+pub fn external_playback_url_v374(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::external_playback_url_delegate(q)
+}
+pub fn bili_video_range(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::video_range_delegate(q)
+}
+pub fn bili_can_resume(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::can_resume_delegate(q)
+}
+pub fn bili_mp4_detected(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::is_bili_mp4_delegate(q)
+}
+pub fn range_serve(v: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::dispatch_v374("rangeServePlan", v)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn play_media_observation(q: &Value) -> Value {
+    super::v374_upstream_range_sync_ops::media_observation_delegate(q)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let mut st = RelayExtState::new(i(q, "port").max(0) as u16);
     let now = i(q, "nowMs");
     match action {
+        "externalPlaybackUrlV374" => external_playback_url_v374(q),
+        "biliVideoRange" => bili_video_range(q),
+        "biliCanResume" => bili_can_resume(q),
+        "biliMp4Detected" => bili_mp4_detected(q),
+        "rangeServe" => range_serve(q),
+        "playMediaObservation" => play_media_observation(q),
         "headersFromQuery" => headers_from_query(q),
         "rewriteMpd" => json!({ "text": rewrite_mpd(q) }),
         "noteSeekProbe" => note_seek_probe(q),

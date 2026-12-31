@@ -44,6 +44,7 @@ import {
   resolveParse,
   resolvePlay,
   resolveLiveUrl,
+  probeLiveStream,
   resolveLiveUa,
   saveSkipSegment,
   updateHistoryProgress,
@@ -167,6 +168,7 @@ import { openV363FixturesPanel } from './v363-upstream-fixtures';
 import { openV368ProdPanel } from './v368-production-algorithms';
 import { openV371ProdPanel } from './v371-upstream-sync';
 import { openV373ProdPanel } from './v373-private-algorithms';
+import { openV374ProdPanel } from './v374-private-algorithms';
 import { openV372ProdPanel } from './v372-upstream-sync';
 import { openV370ProdPanel } from './v370-upstream-final';
 import { openV369ProdPanel } from './v369-production-algorithms';
@@ -4613,6 +4615,9 @@ function openFeatureFromSettings(feature: string) {
     case 'v373-private-algorithms':
       openV373ProdPanel();
       break;
+    case 'v374-private-algorithms':
+      openV374ProdPanel();
+      break;
     case 'v372-upstream-sync':
       openV372ProdPanel();
       break;
@@ -6558,27 +6563,6 @@ async function enterLivePlayer(
     : policy;
   const effectiveUa = resolveLiveUa(effectivePolicy, url, ua);
   try {
-    // 跟随 302 取最终流地址（在用户本机解析，签名 IP 才有效）。
-    let playUrl = url;
-    try {
-      const resolved = await resolveLiveUrl(url, effectiveUa, referer, origin);
-      if (resolved) playUrl = resolved;
-    } catch (e) {
-      console.warn('[Live] 解析最终地址失败，回退原地址', e);
-    }
-    // 直播 m3u8 经本机中继：mpv 直连容易被证书/防盗链挡住（日志 HTTP 660），
-    // 失败后界面只剩「使用系统播放器打开」。中继用请求头取清单并改写分片，
-    // 保证直播始终在应用内播放器里播放。非 m3u8 流保持直连，不影响实时性。
-    const relayed = liveRelayUrl(playUrl, effectiveUa, referer);
-    if (relayed !== playUrl) {
-      console.info('[Live] 内置中继播放 m3u8', { original: playUrl.slice(0, 120), relay: relayed.slice(0, 120) });
-      playUrl = relayed;
-    }
-    const headers: Record<string, string> = {};
-    if (effectiveUa.trim()) headers['User-Agent'] = effectiveUa.trim();
-    if (referer.trim()) headers['Referer'] = referer.trim();
-    if (origin.trim()) headers['Origin'] = origin.trim();
-
     // 构建直播播放器上下文（对齐上游 LivePlayerPage：频道 / 源 / 线路 / 换台分组）。
     const srcName = sourceName ?? currentLiveSourceName ?? '直播';
     const all = channels?.length ? channels : (currentLive?.groups.flatMap((g) => g.channels) ?? []);
@@ -6587,6 +6571,67 @@ async function enterLivePlayer(
     const lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua: effectiveUa, referer, origin }];
     let lineIndex = lineList.findIndex((c) => c.url === url);
     if (lineIndex < 0) lineIndex = 0;
+
+    // 跟随 302 取最终流地址（在用户本机解析，签名 IP 才有效）；
+    // 直播 m3u8 经本机中继：mpv 直连容易被证书/防盗链挡住（日志 HTTP 660），
+    // 中继用请求头取清单并改写分片，保证直播始终在应用内播放器里播放。
+    const prepareCandidate = async (line: LiveLine, lineUa: string) => {
+      let final = line.url;
+      const lineRef = line.referer ?? referer;
+      const lineOrig = line.origin ?? origin;
+      try {
+        const resolved = await resolveLiveUrl(line.url, lineUa, lineRef, lineOrig);
+        if (resolved) final = resolved;
+      } catch (e) {
+        console.warn('[Live] 解析最终地址失败，回退原地址', e);
+      }
+      const relayed = liveRelayUrl(final, lineUa, lineRef);
+      if (relayed !== final) {
+        console.info('[Live] 内置中继播放 m3u8', { original: final.slice(0, 120), relay: relayed.slice(0, 120) });
+        final = relayed;
+      }
+      let probe: { ok: boolean; stage: string; status: number; message: string } | null = null;
+      try {
+        probe = await probeLiveStream(final, lineUa, lineRef, lineOrig);
+      } catch {
+        probe = null;
+      }
+      return { playUrl: final, probe };
+    };
+
+    // 起播前秒级预检主清单 / 子清单 / 首片：migu 等源主清单 200 但子清单 661，
+    // mpv 只会静默失败直到 20s 超时。命中源站拒绝即自动换下一条线路；
+    // 全部被拒时立即给出 HTTP 状态，不再黑屏等待或误判为「播放器卡死」。
+    const order = Array.from({ length: lineList.length }, (_, k) => (lineIndex + k) % lineList.length);
+    let chosen = lineIndex;
+    let playUrl = '';
+    let effectiveLineUa = effectiveUa;
+    let lastReject = '';
+    for (const idx of order) {
+      const line = lineList[idx];
+      const lineUa = idx === lineIndex ? effectiveUa : resolveLiveUa(effectivePolicy, line.url, line.ua);
+      const cand = await prepareCandidate(line, lineUa);
+      if (cand.probe && !cand.probe.ok && cand.probe.status >= 400) {
+        lastReject = `${title} 源${idx + 1} ${cand.probe.message}`;
+        console.warn('[Live] 起播预检拒绝，换线路', { line: idx + 1, stage: cand.probe.stage, status: cand.probe.status });
+        continue;
+      }
+      chosen = idx;
+      playUrl = cand.playUrl;
+      effectiveLineUa = lineUa;
+      if (idx !== lineIndex) showToast(`${lastReject}，已自动切换到源${idx + 1}`);
+      lastReject = '';
+      break;
+    }
+    if (!playUrl) {
+      showToast(`${lastReject || '该频道所有线路均不可用'}，请切换订阅源或线路`);
+      return;
+    }
+    const headers: Record<string, string> = {};
+    if (effectiveLineUa.trim()) headers['User-Agent'] = effectiveLineUa.trim();
+    if (referer.trim()) headers['Referer'] = referer.trim();
+    if (origin.trim()) headers['Origin'] = origin.trim();
+
     // 分组：按 group 归类（直播页 tile 的 group 字段）。
     const groupMap = new Map<string, LiveLine[]>();
     for (const c of all) {
@@ -6596,14 +6641,14 @@ async function enterLivePlayer(
     }
     const groups = Array.from(groupMap, ([name, chs]) => ({ name, channels: chs }));
     // 顶栏线路名：上游「源1」按线路序号命名；同名多条时显示「源N」。
-    const lineName = lineList.length > 1 ? `源${lineIndex + 1}` : (lineList[0]?.name?.startsWith('源') ? lineList[0].name : '源1');
+    const lineName = lineList.length > 1 ? `源${chosen + 1}` : (lineList[0]?.name?.startsWith('源') ? lineList[0].name : '源1');
     currentLiveSourceName = srcName;
     currentLive = {
       channelName: title,
       sourceName: srcName,
       lineName,
       lines: lineList,
-      lineIndex,
+      lineIndex: chosen,
       groups,
       onSwitchLine: (line) => {
         // 记住该频道上次选择的线路（对齐上游 live channel line memory）。
@@ -6624,7 +6669,7 @@ async function enterLivePlayer(
     void refreshLiveEpg();
 
     currentTitle = title;
-    currentPlaySourceUrl = url;
+    currentPlaySourceUrl = lineList[chosen].url;
     currentPlayUrl = playUrl;
     currentPlayHeaders = headers;
     currentVod = null;
