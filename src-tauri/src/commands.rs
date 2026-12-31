@@ -7426,6 +7426,13 @@ pub fn v366_full_assertions_ops_handle(input_json: String) -> Result<serde_json:
 }
 
 #[tauri::command]
+pub fn v375_vod_transfer_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
+    let q: serde_json::Value = serde_json::from_str(&input_json)
+        .map_err(|e| format!("invalid v375_vod_transfer_ops input: {e}"))?;
+    Ok(services::v375_vod_transfer_ops::handle(&q))
+}
+
+#[tauri::command]
 pub fn v374_upstream_range_sync_ops_handle(input_json: String) -> Result<serde_json::Value, String> {
     let q: serde_json::Value = serde_json::from_str(&input_json)
         .map_err(|e| format!("invalid v374_upstream_range_sync_ops input: {e}"))?;

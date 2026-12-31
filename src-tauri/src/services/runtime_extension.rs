@@ -104,6 +104,24 @@ pub fn source_unsupported_reason(q: &Value) -> Value {
         .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
 }
 
+/// 上游 `androidCacheBridge / _payloadBridge / desktopLoginPlatform / dartBinaryName` 1:1 委托。
+pub fn android_cache_bridge_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("androidCacheBridge", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn android_cache_classpath(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("androidCacheClasspath", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn desktop_login_platform(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("desktopLoginPlatform", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn dart_binary_name(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("dartBinaryName", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let kind = q
         .get("kind")
@@ -111,6 +129,10 @@ pub fn handle(q: &Value) -> Value {
         .and_then(RuntimeExtension::from_str);
     let platform = q.get("platform").and_then(Value::as_str).unwrap_or("windows");
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "androidCacheBridgeV375" => android_cache_bridge_v375(q),
+        "androidCacheClasspath" => android_cache_classpath(q),
+        "desktopLoginPlatform" => desktop_login_platform(q),
+        "dartBinaryName" => dart_binary_name(q),
         "promptMessageV374" => prompt_message_v374(q),
         "javaVersionSupported" => java_version_supported(q),
         "standalonePythonPlan" => standalone_python_plan(q),

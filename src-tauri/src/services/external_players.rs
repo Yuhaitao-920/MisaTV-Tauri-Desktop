@@ -165,12 +165,29 @@ pub fn player_kind_v374(q: &Value) -> Value {
         .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
 }
 
+/// 上游 `quarkDownload404 / authProviderOf / driveHintFromFlag` 1:1 委托。
+pub fn quark_download_404_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("quarkDownload404", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn auth_provider_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("authProviderOf", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn drive_hint_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("driveHintFromFlag", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let s = |k: &str| q.get(k).and_then(Value::as_str).unwrap_or("");
     let env = q.get("env").cloned().unwrap_or(json!({}));
     let custom = q.get("custom").and_then(Value::as_array).cloned().unwrap_or_default();
     let exists = |p: &str| external_player_exists(p);
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "quarkDownload404V375" => quark_download_404_v375(q),
+        "authProviderV375" => auth_provider_v375(q),
+        "driveHintV375" => drive_hint_v375(q),
         "externalMediaUrlV374" => external_media_url_v374(q),
         "remoteSignedPlaylist" => remote_signed_playlist(q),
         "playerKindV374" => player_kind_v374(q),

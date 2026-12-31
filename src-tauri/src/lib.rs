@@ -719,6 +719,7 @@ pub fn run() {
             commands::v364_stateful_replay_ops_handle,
             commands::v365_upstream_assertion_ops_handle,
             commands::v366_full_assertions_ops_handle,
+            commands::v375_vod_transfer_ops_handle,
             commands::v374_upstream_range_sync_ops_handle,
             commands::v373_private_algorithm_ops_handle,
             commands::v372_upstream_remaining_ops_handle,

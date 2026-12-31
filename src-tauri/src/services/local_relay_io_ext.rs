@@ -336,11 +336,38 @@ pub fn play_media_observation(q: &Value) -> Value {
     super::v374_upstream_range_sync_ops::media_observation_delegate(q)
 }
 
+/// 上游 `_rememberPlayHeaders / _headersFromQuery / clearPlaySession / vodTransfer` 1:1 委托。
+pub fn remember_play_headers_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("rememberPlayHeaders", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn play_header_decision_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("playHeaderDecision", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn play_account_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("playAccount", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn vod_transfer_snapshot(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("vodTransferSnapshot", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn vod_transfer_mode_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("vodTransferMode", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     let mut st = RelayExtState::new(i(q, "port").max(0) as u16);
     let now = i(q, "nowMs");
     match action {
+        "rememberPlayHeadersV375" => remember_play_headers_v375(q),
+        "playHeaderDecisionV375" => play_header_decision_v375(q),
+        "playAccountV375" => play_account_v375(q),
+        "vodTransferSnapshot" => vod_transfer_snapshot(q),
+        "vodTransferModeV375" => vod_transfer_mode_v375(q),
         "externalPlaybackUrlV374" => external_playback_url_v374(q),
         "biliVideoRange" => bili_video_range(q),
         "biliCanResume" => bili_can_resume(q),

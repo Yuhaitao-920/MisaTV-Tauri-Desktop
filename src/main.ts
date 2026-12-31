@@ -169,6 +169,7 @@ import { openV368ProdPanel } from './v368-production-algorithms';
 import { openV371ProdPanel } from './v371-upstream-sync';
 import { openV373ProdPanel } from './v373-private-algorithms';
 import { openV374ProdPanel } from './v374-private-algorithms';
+import { openV375ProdPanel } from './v375-private-algorithms';
 import { openV372ProdPanel } from './v372-upstream-sync';
 import { openV370ProdPanel } from './v370-upstream-final';
 import { openV369ProdPanel } from './v369-production-algorithms';
@@ -4617,6 +4618,9 @@ function openFeatureFromSettings(feature: string) {
       break;
     case 'v374-private-algorithms':
       openV374ProdPanel();
+      break;
+    case 'v375-private-algorithms':
+      openV375ProdPanel();
       break;
     case 'v372-upstream-sync':
       openV372ProdPanel();

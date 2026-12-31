@@ -159,8 +159,20 @@ pub fn external_destination(q: &Value) -> Value {
         .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
 }
 
+/// 上游 `boundQuarkUrl / supportsPlaybackScanLine` 1:1 委托。
+pub fn bound_quark_url_decision(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("boundQuarkUrlDecision", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn playback_scan_line(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("supportsPlaybackScanLine", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     match q.get("action").and_then(Value::as_str).unwrap_or("") {
+        "boundQuarkUrlDecision" => bound_quark_url_decision(q),
+        "playbackScanLine" => playback_scan_line(q),
         "restoreHistoryPlaybackHeaders" => restore_history_headers(q),
         "useExternalPlaylistV374" => external_playlist_decision(q),
         "defaultExternalDestination" => external_destination(q),

@@ -315,9 +315,31 @@ pub fn range_concurrency_v374(q: &Value) -> Value {
     super::v374_upstream_range_sync_ops::range_concurrency_session_delegate(q)
 }
 
+/// 上游 `RangeConcurrency._set`、`VodTransfer.received/hitRate` 1:1 委托。
+pub fn range_adjustment_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("rangeConcurrencyAdjustment", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn range_remembered_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("rangeConcurrencyRemembered", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn transfer_received(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("vodTransferReceived", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn transfer_hit_rate(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("vodTransferHitRate", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = q.get("action").and_then(Value::as_str).unwrap_or("");
     match action {
+        "rangeAdjustmentV375" => range_adjustment_v375(q),
+        "rangeRememberedV375" => range_remembered_v375(q),
+        "transferReceived" => transfer_received(q),
+        "transferHitRate" => transfer_hit_rate(q),
         "findSystemAria2" => system_aria2(q),
         "rangeConcurrencySession" => range_concurrency_v374(q),
         "firstFollowedBy" => json!({ "gid": first_followed_by(q.get("followedBy")) }),

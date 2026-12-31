@@ -115,9 +115,26 @@ pub fn mdk_dash_v374(q: &Value) -> Value {
     super::v374_upstream_range_sync_ops::mdk_dash_decision_delegate(q)
 }
 
+/// 上游 `_TransferSectionState.build`、`_PlayerPageState` 采样闭包与 `_unevenCadence` 1:1 委托。
+pub fn transfer_section_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("transferSectionText", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn transfer_sample_valid(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("transferSampleValid", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+pub fn uneven_cadence_v375(q: &Value) -> Value {
+    super::v375_vod_transfer_ops::dispatch_v375("unevenCadence", q)
+        .and_then(|x| serde_json::from_str(&x).ok()).unwrap_or(Value::Null)
+}
+
 pub fn handle(q: &Value) -> Value {
     let action = s(q, "action");
     match action {
+        "transferSectionV375" => transfer_section_v375(q),
+        "transferSampleValid" => transfer_sample_valid(q),
+        "unevenCadenceV375" => uneven_cadence_v375(q),
         "chromePointerDecision" => chrome_pointer_v374(q),
         "mdkDashDecision" => mdk_dash_v374(q),
         "setVisible" => set_visible(q.get("prefs").unwrap_or(&Value::Null), s(q, "id"), q.get("visible").and_then(Value::as_bool).unwrap_or(false)),

@@ -4769,6 +4769,10 @@ export async function V366FullAssertionsOpsHandle(args: Record<string, unknown>)
   return invoke('v366_full_assertions_ops_handle', { inputJson: JSON.stringify(args) });
 }
 
+export async function V375VodTransferOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  return invoke('v375_vod_transfer_ops_handle', { inputJson: JSON.stringify(args) });
+}
+
 export async function V374UpstreamRangeSyncOpsHandle(args: Record<string, unknown>): Promise<Record<string, unknown>> {
   return invoke('v374_upstream_range_sync_ops_handle', { inputJson: JSON.stringify(args) });
 }
