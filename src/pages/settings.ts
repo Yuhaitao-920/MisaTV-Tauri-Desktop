@@ -73,7 +73,7 @@ export function textureLimitLabelOf(raw?: string | null): string {
 }
 
 /** 桌面端版本号：与最新 Release tag 保持一致（CI 不注入版本，界面需显式给出）。 */
-export const APP_VERSION = 'v3.78';
+export const APP_VERSION = 'v3.79';
 
 export type SettingsPageKey = 'content' | 'play' | 'drive' | 'safety';
 
@@ -668,6 +668,7 @@ export function renderSettings(settings?: AppSettings, theme = 'light', viewMode
         <div class="set-actions">
           <button class="btn-tonal" data-action="version-notes">${icons.info} 本版更新</button>
           <button class="btn-tonal" data-action="official-site">${icons.link} 官方网站</button>
+          <button class="btn-tonal" data-action="open-repo">${icons.code} 开源仓库</button>
           <button class="btn-tonal" data-action="official-group">${icons.group} 官方群组</button>
           <button class="btn-tonal" data-action="special-thanks">${icons.heart} 特别鸣谢</button>
           <button class="btn-tonal" data-action="ai-credits">${icons.info} 鸣谢 AI</button>
@@ -721,7 +722,9 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   action('circuit-reset', handlers.onCircuitReset);
   // 对齐上游 30c3b0c2「本版更新」：指向当前安装版本的 Release 说明。
   action('version-notes', () => void openExternal(`https://github.com/Yuhaitao-920/MisaTV-Tauri-Desktop/releases/tag/${handlers.appVersion ?? APP_VERSION}`).catch(() => {}));
-  action('official-site', () => void openExternal('https://www.misatv.app').catch(() => {}));
+  // 对齐上游 9c9a9d11：官网与开源仓库链接分离（kOfficialWebsiteUrl / kGithubRepoUrl）。
+  action('official-site', () => void openExternal('https://yagami-hue.github.io/MisaTV/').catch(() => {}));
+  action('open-repo', () => void openExternal('https://github.com/yagami-hue/MisaTV').catch(() => {}));
   action('official-group', () => void openExternal('https://t.me/misatv').catch(() => {}));
   action('special-thanks', handlers.onSpecialThanks);
 
@@ -729,7 +732,7 @@ export function bindSettings(root: HTMLElement, handlers: SettingsHandlers = {})
   root.querySelectorAll<HTMLElement>('[data-action]').forEach((el) => {
     const a = el.dataset.action ?? '';
     if (['import', 'import-live', 'site-check', 'tombstone', 'theme', 'view-mode', 'backup-export',
-      'backup-import', 'log-view', 'log-export', 'log-dir', 'about', 'circuit-reset', 'version-notes', 'official-site', 'official-group', 'special-thanks'].includes(a)) return;
+      'backup-import', 'log-view', 'log-export', 'log-dir', 'about', 'circuit-reset', 'version-notes', 'official-site', 'open-repo', 'official-group', 'special-thanks'].includes(a)) return;
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       if (a.startsWith('feature:')) { handlers.onFeature?.(a.slice('feature:'.length)); return; }
