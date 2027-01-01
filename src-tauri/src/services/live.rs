@@ -272,7 +272,7 @@ pub async fn probe_live_stream(
         .build()
     {
         Ok(c) => c,
-        Err(_) => return ok("transport", 0),
+        Err(_) => return bad("transport", 0, "无法构建直播预检客户端"),
     };
     let default_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36";
     let ua = if ua.trim().is_empty() { default_ua } else { ua.trim() };
@@ -295,8 +295,11 @@ pub async fn probe_live_stream(
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
-                log::warn!("[Live] 预检请求失败 stage={depth} url={}: {e}", current);
-                return ok("transport", 0);
+                // v3.83：连接失败/超时必须判为失败并提示换线。此前误返回 ok，
+                // 导致死线路被当作「预检通过」直接交给 mpv，黑屏到 20 秒超时且
+                // 不会自动切下一条线路（如 173.208.212.130:8181 连接被拒）。
+                log::warn!("[Live] 预检连接失败 stage={depth} url={}: {e}", current);
+                return bad("transport", 0, "源站无法连接（连接超时或拒绝）");
             }
         };
         let status = resp.status().as_u16();
@@ -311,7 +314,7 @@ pub async fn probe_live_stream(
         }
         let body = match resp.text().await {
             Ok(t) => t,
-            Err(_) => return ok("transport", 0),
+            Err(_) => return bad("transport", 0, "读取直播清单失败（连接中断）"),
         };
         if !body.trim_start().starts_with("#EXTM3U") {
             return serde_json::json!({"ok": true, "stage": "media", "status": status, "message": "", "final_url": verified_final});
@@ -343,7 +346,10 @@ pub async fn probe_live_stream(
                     }
                     return serde_json::json!({"ok": true, "stage": "media", "status": s, "message": "", "final_url": r.url().to_string()});
                 }
-                Err(_) => return ok("transport", 0),
+                Err(e) => {
+                    log::warn!("[Live] 预检首片连接失败 url={}: {e}", next);
+                    return bad("segment", 0, "首片无法连接（连接超时或拒绝）");
+                }
             }
         }
         current = next;
@@ -371,9 +377,13 @@ pub async fn live_prepare_url(
             .map(|p| p.host_str().map(|h| h.to_string()).unwrap_or_default())
             .unwrap_or_default()
     };
-    let mut last_probe = serde_json::json!({"ok": true, "stage": "", "status": 0, "message": ""});
+    let mut last_probe = serde_json::json!({"ok": false, "stage": "", "status": 0, "message": ""});
     let mut final_url = url.to_string();
+    let mut prev_failed_url = String::new();
+    let mut same_url_fails = 0u32;
+    let mut tried_attempts = 0usize;
     for attempt in 1..=attempts {
+        tried_attempts = attempt;
         let resolved = resolve_live_url(url, ua, referer, origin).await;
         if attempt > 1 {
             log::info!(
@@ -384,7 +394,7 @@ pub async fn live_prepare_url(
         }
         final_url = resolved;
         last_probe = probe_live_stream(&final_url, ua, referer, origin).await;
-        let probe_ok = last_probe.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(true);
+        let probe_ok = last_probe.get("ok").and_then(serde_json::Value::as_bool).unwrap_or(false);
         if probe_ok {
             // v3.78：预检通过时优先返回预检实际验证过的最终落点（reqwest 跟随
             // 重定向后的 resp.url()）。migu GSLB 三级链下解析可能停在中间节点
@@ -419,12 +429,24 @@ pub async fn live_prepare_url(
             "[Live] 预检拒绝 attempt={attempt}/{attempts} node={} stage={stage} status={status}",
             host_of(&final_url)
         );
+        // v3.83：重解析拿到的地址与上次完全相同（订阅源缓存了同一签名/同一节点，
+        // 如 Kimentanm live.php 固定返回过期签名 -> migu 660），继续重试只是重复
+        // 撞同一面墙（超时源还会白等 4 秒×N），连续两次同一地址被拒即提前结束。
+        same_url_fails = if final_url == prev_failed_url { same_url_fails + 1 } else { 1 };
+        prev_failed_url = final_url.clone();
+        if same_url_fails >= 2 {
+            log::warn!(
+                "[Live] 同一地址连续 {same_url_fails} 次预检失败，停止重试 node={}",
+                host_of(&final_url)
+            );
+            break;
+        }
     }
     serde_json::json!({
         "ok": false,
         "url": final_url,
         "probe": last_probe,
-        "attempts": attempts,
+        "attempts": tried_attempts,
     })
 }
 

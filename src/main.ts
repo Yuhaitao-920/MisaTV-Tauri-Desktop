@@ -121,6 +121,7 @@ import {
   mpvExtensionInstall,
   mpvExtensionStatus,
   seekProbeStatus,
+  type LiveChannel,
   type LiveUaPolicy,
   type LiveUaRule,
   type SourceHealth,
@@ -358,6 +359,17 @@ let pendingQualities: EpisodeQualities | null = null;
 const liveChannelIndex = new Map<string, { ua?: string; referer?: string; origin?: string }>();
 function rememberLiveChannels(channels: Array<{ url: string; ua?: string; referer?: string; origin?: string }>): void {
   for (const c of channels) if (c?.url) liveChannelIndex.set(c.url, c);
+}
+/** 直播订阅展开缓存（按订阅入口 URL）：直播页展开与起播失败跨订阅兜底共用，
+ *  刷新直播页时清空重新拉取。 */
+const liveSubscriptionCache = new Map<string, LiveChannel[]>();
+async function fetchLiveSubscriptionCached(url: string): Promise<LiveChannel[]> {
+  const hit = liveSubscriptionCache.get(url);
+  if (hit) return hit;
+  const list = await fetchLiveSubscription(url);
+  liveSubscriptionCache.set(url, list);
+  rememberLiveChannels(list);
+  return list;
 }
 /** 进入播放器前的原始选集地址：看门狗换源重取时必须用它重新 resolve_play，
  *  currentPlayUrl 是已解析出的 /chunk 代理地址，不能当成源地址再解析。 */
@@ -5497,12 +5509,8 @@ async function renderTab() {
           const ch = liveChannelIndex.get(url) ?? list.find((c) => c.url === url);
           void enterLivePlayer(title, url, ch?.ua, ch?.referer, ch?.origin, sourceName, list);
         },
-        onFetch: async (url) => {
-          const list = await fetchLiveSubscription(url);
-          rememberLiveChannels(list);
-          return list;
-        },
-        onRefresh: () => void renderTab(),
+        onFetch: async (url) => fetchLiveSubscriptionCached(url),
+        onRefresh: () => { liveSubscriptionCache.clear(); void renderTab(); },
         onExport: () => renderLiveExportDialog(),
         isFavorite: (key) => (store.state?.liveFavorites ?? []).includes(key),
         onToggleFavorite: async (key) => {
@@ -6592,10 +6600,11 @@ async function enterLivePlayer(
   try {
     // 构建直播播放器上下文（对齐上游 LivePlayerPage：频道 / 源 / 线路 / 换台分组）。
     const srcName = sourceName ?? currentLiveSourceName ?? '直播';
-    const all = channels?.length ? channels : (currentLive?.groups.flatMap((g) => g.channels) ?? []);
+    // let：跨订阅兜底时会把其它订阅里同名频道的线路并入，供换线路/换台复用。
+    let all: LiveLine[] = channels?.length ? channels : (currentLive?.groups.flatMap((g) => g.channels) ?? []);
     // 同一频道名的多条线路；当前线路按下标定位。
     const lines = all.filter((c) => c.name === title);
-    const lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua: effectiveUa, referer, origin }];
+    let lineList: LiveLine[] = lines.length ? lines : [{ name: '源1', url, ua: effectiveUa, referer, origin }];
     let lineIndex = lineList.findIndex((c) => c.url === url);
     if (lineIndex < 0) lineIndex = 0;
 
@@ -6616,7 +6625,7 @@ async function enterLivePlayer(
         if (prepared.url) raw = prepared.url;
         probe = prepared.probe ?? null;
         if (!prepared.ok && probe) {
-          showToast(`直播预检失败：${probe.message || `HTTP ${probe.status}`}（已重试 ${prepared.attempts} 次换节点）`);
+          console.warn('[Live] 线路准备失败', { stage: probe.stage, status: probe.status, message: probe.message, attempts: prepared.attempts });
         }
       } catch (e) {
         // 后端准备失败（理论上不应发生）：回退为仅解析 + 预检一次。
@@ -6648,26 +6657,65 @@ async function enterLivePlayer(
     let playUrl = '';
     let effectiveLineUa = effectiveUa;
     let lastReject = '';
-    for (const idx of order) {
-      const line = lineList[idx];
+    const triedUrls = new Set<string>();
+    const tryCandidate = async (idx: number, line: LiveLine): Promise<boolean> => {
+      triedUrls.add(line.url);
       const lineUa = idx === lineIndex ? effectiveUa : resolveLiveUa(effectivePolicy, line.url, line.ua);
       const cand = await prepareCandidate(line, lineUa);
-      if (cand.probe && !cand.probe.ok && cand.probe.status >= 400) {
-        lastReject = `${title} 源${idx + 1} ${cand.probe.message}`;
+      // 任何 !ok（含 status=0 的连接失败/超时）都必须换线路，不能放给 mpv 黑屏。
+      if (cand.probe && !cand.probe.ok) {
+        lastReject = `${title} 源${idx + 1} ${cand.probe.message || `HTTP ${cand.probe.status}`}`;
         console.warn('[Live] 起播预检拒绝，换线路', { line: idx + 1, stage: cand.probe.stage, status: cand.probe.status });
-        continue;
+        return false;
       }
       chosen = idx;
       playUrl = cand.playUrl;
       effectiveLineUa = lineUa;
-      if (idx !== lineIndex) showToast(`${lastReject}，已自动切换到源${idx + 1}`);
-      lastReject = '';
-      break;
+      return true;
+    };
+    for (const idx of order) {
+      if (await tryCandidate(idx, lineList[idx])) break;
+    }
+    // 跨订阅同名频道兜底（v3.83）：当前订阅本频道全部线路被拒 / 不可达时，
+    // 从其它已配置直播订阅里找同名频道（如 Kimentanm 与「综合直播」都有 CCTV1），
+    // 自动作为候选线路重试，命中后并入 lineList 供播放器里手动换线路。
+    let fallbackSource = '';
+    let switchNotice = '';
+    if (playUrl && chosen !== lineIndex) switchNotice = `${lastReject}，已自动切换到源${chosen + 1}`;
+    if (playUrl) lastReject = '';
+    if (!playUrl) {
+      const otherSubs = (store.state?.liveChannels ?? []).filter((s) => s.name !== srcName);
+      for (const sb of otherSubs) {
+        let list: LiveChannel[] = [];
+        try {
+          list = await fetchLiveSubscriptionCached(sb.url);
+        } catch {
+          continue;
+        }
+        const same = list.filter((c) => c.name === title && !!c.url && !triedUrls.has(c.url));
+        if (!same.length) continue;
+        console.info('[Live] 当前订阅线路均失败，尝试其它订阅同名频道', { subscription: sb.name, count: same.length });
+        const base = lineList.length;
+        lineList = [...lineList, ...same];
+        all = [...all, ...same];
+        for (let k = 0; k < same.length; k++) {
+          if (await tryCandidate(base + k, same[k])) {
+            fallbackSource = sb.name;
+            break;
+          }
+        }
+        if (playUrl) break;
+      }
+      if (playUrl) {
+        switchNotice = `当前订阅线路不可用，已自动改用「${fallbackSource}」的线路`;
+        lastReject = '';
+      }
     }
     if (!playUrl) {
       showToast(`${lastReject || '该频道所有线路均不可用'}，请切换订阅源或线路`);
       return;
     }
+    if (switchNotice) showToast(switchNotice);
     const headers: Record<string, string> = {};
     if (effectiveLineUa.trim()) headers['User-Agent'] = effectiveLineUa.trim();
     if (referer.trim()) headers['Referer'] = referer.trim();
@@ -6750,7 +6798,7 @@ async function playLiveChannel(title: string, url: string) {
     return;
   }
   try {
-    const channels = await fetchLiveSubscription(url);
+    const channels = await fetchLiveSubscriptionCached(url);
     if (channels.length) {
       showLiveChannelPicker(title, channels);
       return;
