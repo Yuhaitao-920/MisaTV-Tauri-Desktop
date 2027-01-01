@@ -154,6 +154,18 @@ pub fn run() {
                     if n > 0 {
                         log::info!("启动预热完成: {} 个 JAR 源", n);
                     }
+                    // 全量后台预热：首页磁盘缓存让蜘蛛实例全部冷启动，第一次
+                    // 聚合搜索会被几十个站点的逐个 init 拖到 1–3 分钟。
+                    // 这里把所有可搜索蜘蛛站点的实例在启动后建好，此后搜索零初始化。
+                    let n2 = services::spider_runtime::warmup_all(
+                        &handle,
+                        &snap.site_configs,
+                        &snap.spider_url,
+                    )
+                    .await;
+                    if n2 > 0 {
+                        log::info!("启动全量预热完成: {} 个蜘蛛实例", n2);
+                    }
                 });
             }
             Ok(())

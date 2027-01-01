@@ -1,6 +1,7 @@
 import { icons } from '../components/icons';
 import { searchVods, type Vod } from '../api';
 import { coverHtml, escapeHtml } from './home';
+import { listen } from '@tauri-apps/api/event';
 import {
   rankSearchResults, applyClarityFilter, clarityOfItem, CLARITY_LABELS,
   type ClarityFilter,
@@ -18,6 +19,28 @@ import { openSearchSitePickerDialog } from '../v336-panels';
 
 /** 全局搜索轮次：新搜索、离开搜索页都会作废旧轮次，避免旧请求回填污染与 JVM 积压。 */
 export const activeSearchRound = new SearchRound();
+
+/** 后端每完成一个站点广播一次增量结果与进度（对齐上游 search_page.dart 流式上屏）。 */
+interface SearchSitePayload {
+  keyword: string;
+  key: string;
+  name: string;
+  ok: boolean;
+  error: string;
+  done: number;
+  total: number;
+  vods: Vod[];
+}
+let searchSiteSink: ((p: SearchSitePayload) => void) | null = null;
+let searchSiteListenerBound = false;
+function ensureSearchSiteListener(): void {
+  if (searchSiteListenerBound) return;
+  searchSiteListenerBound = true;
+  void listen<SearchSitePayload>('search-site-result', (ev) => {
+    const sink = searchSiteSink;
+    if (sink) sink(ev.payload);
+  }).catch(() => { /* 预览环境无 Tauri */ });
+}
 
 export interface SearchSuggestionSource {
   title: string;
@@ -182,7 +205,7 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     const summary = hasSearchFilters(q) ? searchFilterSummary(q) : '';
     if (input) input.value = keyword;
     syncClear();
-    results.innerHTML = `<div class="empty"><span class="home-loading__spinner"></span>搜索中…${summary ? `<div class="sub-hint" style="margin-top:8px">条件：${escapeHtml(summary)}</div>` : ''}
+    results.innerHTML = `<div class="empty"><span class="home-loading__spinner"></span>搜索中…<span id="search-progress-label" style="margin-left:8px;opacity:.7"></span>${summary ? `<div class="sub-hint" style="margin-top:8px">条件：${escapeHtml(summary)}</div>` : ''}
       <div style="margin-top:12px"><button class="btn-ghost" data-stop-search title="停止搜索并保留结果">停止搜索并保留结果</button></div></div>`;
     results.querySelector('[data-stop-search]')?.addEventListener('click', () => {
       activeSearchRound.stopAndKeepResults();
@@ -193,6 +216,53 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
         results.querySelector('[data-retry-search]')?.addEventListener('click', () => void run(keyword));
       }
     });
+    // 流式上屏（对齐上游 search_page.dart）：后端每完成一个站点就广播一次，
+    // 这里先就地渲染增量结果与进度，整轮结束后再由权威去重排序结果接管。
+    ensureSearchSiteListener();
+    const received: Vod[] = [];
+    let interimShown = false;
+    let interimTimer: number | undefined;
+    const showToastStopped = () => {
+      const label = results.querySelector<HTMLElement>('#search-progress-label');
+      if (label) label.textContent = '已停止 · 已保留当前结果';
+    };
+    const paintInterim = () => {
+      if (!activeSearchRound.isCurrent(round)) return;
+      const label = results.querySelector<HTMLElement>('#search-progress-label');
+      if (!received.length) {
+        if (label) label.textContent = '';
+        return;
+      }
+      const seen = new Set<string>();
+      const dedup = received.filter((v) => {
+        const k = `${v.source ?? ''}|${v.id}`;
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      });
+      const progress = label?.textContent ?? '';
+      results.innerHTML = `<div class="section-title" style="flex-wrap:wrap;gap:10px"><span>正在搜索 · 已收到 ${dedup.length} 条（完成后自动去重排序）</span><span id="search-progress-label" style="font-weight:400;opacity:.7">${progress}</span><button class="btn-ghost" data-stop-stream title="停止搜索并保留结果">停止搜索并保留结果</button></div>
+        <div class="poster-grid" id="search-grid">${dedup.map((v) => resultCard(v, 1, 'unknown')).join('')}</div>`;
+      interimShown = true;
+      results.querySelector('[data-stop-stream]')?.addEventListener('click', () => {
+        activeSearchRound.stopAndKeepResults();
+        searchSiteSink = null;
+        showToastStopped();
+      });
+      const progressEl = results.querySelector<HTMLElement>('#search-progress-label');
+      if (progressEl) progressEl.textContent = progress;
+    };
+    searchSiteSink = (p) => {
+      if (p.keyword !== q.keyword || !activeSearchRound.isCurrent(round)) return;
+      const label = results.querySelector<HTMLElement>('#search-progress-label');
+      if (label) label.textContent = `已搜 ${p.done}/${p.total} 站`;
+      if (p.vods.length) received.push(...p.vods);
+      if (interimTimer !== undefined) return;
+      interimTimer = window.setTimeout(() => {
+        interimTimer = undefined;
+        paintInterim();
+      }, 200);
+    };
     try {
       let list = await searchVods(q.keyword);
       // 去重前原始结果，供点击卡片时摊开同名跨源候选（对齐 search_page.dart::_variantsFor）。
@@ -299,6 +369,12 @@ export function bindSearch(root: HTMLElement, handlers: SearchHandlers) {
     } catch (err) {
       if (isSearchCancelled(err) || !activeSearchRound.isCurrent(round)) return;
       results.innerHTML = `<div class="empty">搜索失败：${escapeHtml(String(err))}</div>`;
+    } finally {
+      // 只在轮次仍是当前轮时摘掉 sink；被新搜索顶掉的旧轮次不动新 sink。
+      if (activeSearchRound.isCurrent(round)) {
+        searchSiteSink = null;
+        if (interimTimer !== undefined) { clearTimeout(interimTimer); interimTimer = undefined; }
+      }
     }
   };
 

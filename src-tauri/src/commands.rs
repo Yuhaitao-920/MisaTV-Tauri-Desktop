@@ -1,7 +1,12 @@
-use std::{collections::HashMap, net::SocketAddr, time::Duration};
+use std::{
+    collections::HashMap,
+    net::SocketAddr,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use futures::stream::{self, StreamExt};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tauri_plugin_sniff::SniffExt;
 
 use crate::{
@@ -1541,6 +1546,8 @@ async fn run_search_pool<R: tauri::Runtime>(
     keyword: String,
     pool: std::sync::Arc<std::sync::Mutex<services::search_pool::SearchPoolScheduler>>,
     workers: usize,
+    finished: std::sync::Arc<AtomicUsize>,
+    total: usize,
 ) -> Vec<(String, String, Option<Result<VodList, String>>)> {
     let mut out = Vec::new();
     let mut tasks = stream::iter(0..workers.max(1))
@@ -1550,6 +1557,7 @@ async fn run_search_pool<R: tauri::Runtime>(
             let spider = spider_url.clone();
             let kw = keyword.clone();
             let pool = pool.clone();
+            let finished = finished.clone();
             async move {
                 let mut local = Vec::new();
                 loop {
@@ -1573,6 +1581,22 @@ async fn run_search_pool<R: tauri::Runtime>(
                         None => Some(Err("请求超时".to_string())),
                     };
                     pool.lock().expect("search pool lock").finish(idx);
+                    // 对齐上游 search_page.dart：结果随站点返回实时上屏，
+                    // 每完成一个站点就向前端广播增量结果与进度（done/total）。
+                    let done = finished.fetch_add(1, Ordering::Relaxed) + 1;
+                    let (ok, err_msg, vods) = match &result {
+                        Some(Ok(l)) => (true, String::new(), l.list.clone()),
+                        Some(Err(e)) => (false, e.clone(), Vec::new()),
+                        None => (false, "请求超时".to_string(), Vec::new()),
+                    };
+                    let _ = app.emit(
+                        "search-site-result",
+                        serde_json::json!({
+                            "keyword": kw, "key": key, "name": name,
+                            "ok": ok, "error": err_msg,
+                            "done": done, "total": total, "vods": vods,
+                        }),
+                    );
                     local.push((key, name, result));
                 }
                 local
@@ -1642,14 +1666,19 @@ pub async fn search_vods<R: tauri::Runtime>(
         ),
     ));
     let shared = std::sync::Arc::new(active_sites);
+    // 进度广播：两池共享同一计数器与总数，前端据此实时上屏（对齐上游流式搜索）。
+    let finished = std::sync::Arc::new(AtomicUsize::new(0));
+    let total = shared.len();
     let (cms_parts, spider_parts) = tokio::join!(
         run_search_pool(
             &app, shared.clone(), spider_url.clone(), keyword.clone(),
             cms_pool, services::search_pool::CMS_CONCURRENCY,
+            finished.clone(), total,
         ),
         run_search_pool(
             &app, shared, spider_url.clone(), keyword.clone(),
             spider_pool, services::search_pool::SPIDER_CONCURRENCY,
+            finished, total,
         ),
     );
     let mut parts = cms_parts;

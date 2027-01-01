@@ -244,6 +244,63 @@ pub async fn warmup<R: Runtime>(
     warmed
 }
 
+/// 启动后台全量预热：把所有参与搜索的蜘蛛源实例都建好。
+///
+/// 单 JVM 常驻架构下蜘蛛实例按类名缓存在 SpiderHost 里（`spiders[cacheKey]`），
+/// 但首页磁盘缓存（home_cache）让启动不再触达任何蜘蛛站点，实例全部冷到
+/// 第一次聚合搜索才逐个 init（加固壳每站点 1–5 秒，几十个站点分 3 并发要
+/// 1–3 分钟），表现为搜索一直停在「搜索中…」。这里在启动后低并发（3）后台
+/// 预热全部可搜索蜘蛛站点，此后每次搜索与详情都是零初始化直连。
+/// 对齐上游 `warmup_plan.dart` 的「启动预热、绝不静默下载运行时」原则。
+pub async fn warmup_all<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    sites: &[SiteConfig],
+    spider_url: &str,
+) -> usize {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    if spider_url.is_empty() || sites.is_empty() {
+        return 0;
+    }
+    let runtime_ready = app
+        .path()
+        .app_data_dir()
+        .map(|d| d.join("jre").join("bin").join("java.exe").exists())
+        .unwrap_or(false);
+    if !runtime_ready {
+        return 0;
+    }
+    let list: Vec<SiteConfig> = sites
+        .iter()
+        .filter(|s| s.searchable && s.enabled && is_spider_site(s))
+        .cloned()
+        .collect();
+    if list.is_empty() {
+        return 0;
+    }
+    log::info!("启动全量预热: {} 个蜘蛛站点（并发 3，后台执行）", list.len());
+    let spider = spider_url.to_string();
+    let ok_cnt = Arc::new(AtomicUsize::new(0));
+    let tasks = futures::stream::iter(list.into_iter())
+        .map(|site| {
+            let app = app.clone();
+            let spider = spider.clone();
+            let ok_cnt = ok_cnt.clone();
+            async move {
+                match load_site(&app, &site, &spider).await {
+                    Ok(_) => {
+                        ok_cnt.fetch_add(1, Ordering::Relaxed);
+                        log::info!("全量预热实例就绪: {}", site.name);
+                    }
+                    Err(e) => log::debug!("全量预热跳过 {}: {}", site.name, e),
+                }
+            }
+        })
+        .buffer_unordered(3);
+    tasks.collect::<Vec<()>>().await;
+    ok_cnt.load(Ordering::Relaxed)
+}
+
 async fn call<R: Runtime>(
     app: &impl Manager<R>,
     instance_key: &str,

@@ -6438,8 +6438,13 @@ async function doEnterPlayer(
 
   // 默认播放器选择：非内置时交给第三方 exe（对齐上游 defaultPlayer=custom/mpv + launchExternalPlayer）。
   // 未指定 exe 则回退系统默认打开；启动失败时回退内置 mpv，不让用户「点了没反应」。
+  // 蜘蛛直播站点（虎牙/斗鱼等站名含「直播」）除外：直播内容一律应用内播放，
+  // 不跳外部播放器（对齐上游 LivePlayerPage 直播只在应用内播放的口径）。
   const settings = store.state?.settings ?? ({} as AppSettings);
-  const vodExternalStart = await externalPlayerStartSeconds(settings.player, currentPlayUrl, (settings.thirdPartyPlayer ?? '').trim(), !!settings.incognito);
+  const liveSitePlay = !!(currentVod?.source ?? '').includes('直播');
+  const vodExternalStart = liveSitePlay
+    ? null
+    : await externalPlayerStartSeconds(settings.player, currentPlayUrl, (settings.thirdPartyPlayer ?? '').trim(), !!settings.incognito);
   if (vodExternalStart !== null) {
     const exe = (settings.thirdPartyPlayer ?? '').trim();
     try {
