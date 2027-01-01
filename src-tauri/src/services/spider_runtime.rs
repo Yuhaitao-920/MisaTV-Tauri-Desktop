@@ -257,6 +257,7 @@ pub async fn warmup_all<R: Runtime>(
     sites: &[SiteConfig],
     spider_url: &str,
 ) -> usize {
+    use futures::StreamExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     if spider_url.is_empty() || sites.is_empty() {

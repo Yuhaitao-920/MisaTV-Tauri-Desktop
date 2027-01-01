@@ -1592,7 +1592,7 @@ async fn run_search_pool<R: tauri::Runtime>(
                     let _ = app.emit(
                         "search-site-result",
                         serde_json::json!({
-                            "keyword": kw, "key": key, "name": name,
+                            "keyword": kw, "key": &key, "name": &name,
                             "ok": ok, "error": err_msg,
                             "done": done, "total": total, "vods": vods,
                         }),
