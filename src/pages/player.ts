@@ -151,6 +151,12 @@ export interface PlayerContext {
   resumeRatio?: number;
   /** 直播模式：对齐上游 live_player_page.dart 的专用控制栏与交互。 */
   live?: LivePlayerInfo;
+  /**
+   * 蜘蛛直播站点（虎牙/斗鱼等站名含「直播」）：没有 LivePlayerInfo，但内容是直播流。
+   * 为 true 时屏蔽播放器内一切跳外部播放器/浏览器的入口（对齐上游 LivePlayerPage
+   * 直播只在应用内播放的口径）。
+   */
+  liveSite?: boolean;
   // ==== 对齐上游 1.7.0 播放工具 ====
   /** 作品稳定 key（workKey），用于按剧记住倍速/字幕偏移/书签。 */
   workKey?: string;
@@ -1638,8 +1644,9 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
         <button class="setting-chip" data-upstream-act="refreshStream">刷新（重新取流）</button>
         <button class="setting-chip" data-upstream-act="lockGesture" id="btn-lock-gesture">锁定手势</button>
         <button class="setting-chip" data-upstream-act="incognito" id="btn-incognito">无痕播放</button>
+        ${ctx.live || ctx.liveSite ? '' : `
         <button class="setting-chip" data-upstream-act="playWithMpv">用 MPV 播放</button>
-        <button class="setting-chip" data-upstream-act="openEpisodeWeb">打开本集网页</button>
+        <button class="setting-chip" data-upstream-act="openEpisodeWeb">打开本集网页</button>`}
         <button class="setting-chip" data-v336-act="player-assistant">界面与快捷键</button>
         <button class="setting-chip" data-v336-act="subtitle-search">字幕与弹幕面板</button>
       </div>
@@ -1750,10 +1757,14 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
           void setState({ settings: { ...s, incognito: next } } as never).catch(() => {});
           toast(next ? '无痕播放：不写入观看历史与断点' : '已退出无痕播放');
         } else if (act === 'playWithMpv') {
+          // 直播（订阅直播/蜘蛛直播站）只在应用内播放，绝不交给外部播放器。
+          if (ctx.live || ctx.liveSite) { toast('直播只在应用内播放'); sheet.style.display = 'none'; return; }
           void launchExternalPlayer('', ctx.url, lastPos).then(() => toast('已用 MPV 播放'))
             .catch(() => toast('外部播放器不可用'));
           sheet.style.display = 'none';
         } else if (act === 'openEpisodeWeb') {
+          // 直播地址（中继 m3u8 / flv）不是网页，也不允许跳浏览器。
+          if (ctx.live || ctx.liveSite) { toast('直播只在应用内播放'); sheet.style.display = 'none'; return; }
           if (/^https?:/i.test(ctx.url)) void openExternal(ctx.url).catch(() => {});
           else toast('当前地址不是网页链接');
           sheet.style.display = 'none';
@@ -3131,9 +3142,11 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
   } catch (e) {
     // 展示真实错误，避免用“预览环境”掩盖原生播放器故障。
     // 直播专属：失败只允许在应用内重试 / 换线路，绝不提供「使用系统播放器打开」。
+    // 蜘蛛直播站点（ctx.liveSite）没有 LivePlayerInfo，但同样只允许应用内重试。
     const detail = e instanceof Error ? e.message : String(e);
     const placeholder = surface.querySelector<HTMLElement>('.player-surface__placeholder')!;
     const liveInfo = ctx.live;
+    const liveSiteOnly = !ctx.live && !!ctx.liveSite;
     const nextLine = liveInfo && liveInfo.lines.length > 1
       ? liveInfo.lines[(liveInfo.lineIndex + 1) % liveInfo.lines.length]
       : null;
@@ -3141,12 +3154,15 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
       ? `${liveInfo.onRefresh ? '<button class="btn-primary" id="btn-fallback-live-retry" style="pointer-events:auto">重试内置播放</button>' : ''}
          ${nextLine ? '<button class="btn-ghost" id="btn-fallback-next-line" style="pointer-events:auto">切换下一条线路</button>' : ''}
          <div style="font-size:12px;opacity:.6">直播只在应用内播放，不会打开第三方播放器</div>`
-      : (ctx.url
-        ? '<button class="btn-primary" id="btn-fallback-external" style="pointer-events:auto">使用系统播放器打开</button>'
-        : '<div style="font-size:12px;opacity:.6">暂无可用播放地址</div>');
+      : (liveSiteOnly
+        ? `<button class="btn-primary" id="btn-fallback-live-site-retry" style="pointer-events:auto">重试内置播放</button>
+           <div style="font-size:12px;opacity:.6">直播只在应用内播放，不会打开第三方播放器</div>`
+        : (ctx.url
+          ? '<button class="btn-primary" id="btn-fallback-external" style="pointer-events:auto">使用系统播放器打开</button>'
+          : '<div style="font-size:12px;opacity:.6">暂无可用播放地址</div>'));
     placeholder.innerHTML = `
       <div style="display:flex;flex-direction:column;align-items:center;gap:14px;padding:24px;max-width:420px;text-align:center">
-        <div style="font-size:15px;font-weight:700">${liveInfo ? '直播线路无法在应用内打开' : '播放器初始化失败'}</div>
+        <div style="font-size:15px;font-weight:700">${liveInfo || liveSiteOnly ? '直播线路无法在应用内打开' : '播放器初始化失败'}</div>
         <div style="font-size:12px;opacity:.72;line-height:1.6;word-break:break-all">${esc(detail || '未知错误')}</div>
         ${fallbackActions}
       </div>`;
@@ -3154,6 +3170,10 @@ export async function bindPlayer(root: HTMLElement, ctx: PlayerContext) {
     root.querySelector('#btn-fallback-live-retry')?.addEventListener('click', (ev) => {
       ev.stopPropagation();
       liveInfo?.onRefresh?.();
+    });
+    root.querySelector('#btn-fallback-live-site-retry')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      ctx.onReload?.(lastPos);
     });
     root.querySelector('#btn-fallback-next-line')?.addEventListener('click', (ev) => {
       ev.stopPropagation();

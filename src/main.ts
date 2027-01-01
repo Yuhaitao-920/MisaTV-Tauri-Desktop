@@ -382,6 +382,12 @@ let currentEpisodes: Array<{ name: string; url: string }> = [];
 let currentImmersiveFocus: { title: string; originalTitle?: string; genres?: string[]; countries?: string[] } | null = null;
 /** 当前直播播放器上下文（对齐上游 LivePlayerPage）：仅直播时非空，切回点播时清空。 */
 let currentLive: LivePlayerInfo | null = null;
+/**
+ * 蜘蛛直播站点（虎牙/斗鱼等站名含「直播」）强制应用内播放标记。
+ * 这类站点没有 LivePlayerInfo（不走直播页入口），但内容是直播流，
+ * 播放器内所有跳外部播放器/浏览器的口子都必须按直播口径屏蔽。
+ */
+let currentLiveSitePlay = false;
 /** 直播订阅源名称（顶栏副标题「线路 · 订阅源」的订阅源部分）。 */
 let currentLiveSourceName = '';
 /** EPG 当前/下一档映射（对齐上游 EpgService.loadFor：tvg-id / tvg-name / 频道名任一命中）。 */
@@ -3705,6 +3711,7 @@ function showFlowConfirm(id: string, payload: LanFlowPayload, remoteHost: string
         } }
       : null;
     currentLive = null;
+    currentLiveSitePlay = false;
     currentTitle = payload.vodName;
     currentVod = null;
     currentEpisodes = [];
@@ -5152,6 +5159,8 @@ async function renderTab() {
       resumeAt: pendingResumeAt,
       resumeRatio: pendingResumeAt > 0 ? 0 : crossSourceResumeRatio(currentTitle, currentVod?.id || currentTitle),
       live: currentLive ?? undefined,
+      // 蜘蛛直播站点（虎牙/斗鱼等）：无 LivePlayerInfo 但必须屏蔽外部播放器跳转。
+      liveSite: currentLiveSitePlay || undefined,
       workKey,
       savedRate: (store.state?.perTitleRates ?? {})[workKey],
       savedSubShift: (store.state?.subtitleShifts ?? {})[workKey],
@@ -6177,6 +6186,7 @@ async function enterLocalPlayer(
   // 避免 libmpv 把编码串当文件路径导致 `invalid or unsupported media`。
   const localPath = localMediaFilePath(path) ?? path;
   currentLive = null;
+  currentLiveSitePlay = false;
   currentTitle = title || localPath.split(/[\\/]/).pop() || '本地视频';
   currentVod = null;
   currentEpisodes = (siblings?.length ? siblings : []).map((ep) => ({
@@ -6257,6 +6267,9 @@ async function doEnterPlayer(
   extraSkip?: { intro: number; outro: number },
 ) {
   currentLive = null; // 点播入口：清掉直播上下文，避免误显示直播控制栏
+  // 蜘蛛直播站点（虎牙/斗鱼等站名含「直播」）标记：播放器内屏蔽一切外部跳转。
+  // 提前到解析链之前，磁力 externalLink 分支也要遵守这个口径。
+  currentLiveSitePlay = !!(currentVod?.source ?? '').includes('直播');
   pendingMediaServerSkip = extraSkip;
   currentSidecars = sortSidecars(extraSidecars ?? []);
   currentTitle = title;
@@ -6288,7 +6301,8 @@ async function doEnterPlayer(
 
   // 磁力/电驴：开关开启且迅雷云盘已登录时先提交云端离线下载，拿直链进内置播放器；
   // 未登录 / 关闭 / 失败一律回退系统播放器（对齐上游 torrent_play.dart）。
-  if (play.externalLink) {
+  // 蜘蛛直播站点例外：绝不跳系统播放器，磁力/电驴直接按无直链处理留在应用内。
+  if (play.externalLink && !currentLiveSitePlay) {
     const cloud = await tryMagnetCloudPlay(play.externalLink, title);
     if (cloud) {
       play = cloud;
@@ -6441,7 +6455,7 @@ async function doEnterPlayer(
   // 蜘蛛直播站点（虎牙/斗鱼等站名含「直播」）除外：直播内容一律应用内播放，
   // 不跳外部播放器（对齐上游 LivePlayerPage 直播只在应用内播放的口径）。
   const settings = store.state?.settings ?? ({} as AppSettings);
-  const liveSitePlay = !!(currentVod?.source ?? '').includes('直播');
+  const liveSitePlay = currentLiveSitePlay; // 已在 doEnterPlayer 入口按站点名判定
   const vodExternalStart = liveSitePlay
     ? null
     : await externalPlayerStartSeconds(settings.player, currentPlayUrl, (settings.thirdPartyPlayer ?? '').trim(), !!settings.incognito);
@@ -6670,6 +6684,7 @@ async function enterLivePlayer(
     // 顶栏线路名：上游「源1」按线路序号命名；同名多条时显示「源N」。
     const lineName = lineList.length > 1 ? `源${chosen + 1}` : (lineList[0]?.name?.startsWith('源') ? lineList[0].name : '源1');
     currentLiveSourceName = srcName;
+    currentLiveSitePlay = false; // 直播页入口有完整 LivePlayerInfo，走 ctx.live 口径
     currentLive = {
       channelName: title,
       sourceName: srcName,
