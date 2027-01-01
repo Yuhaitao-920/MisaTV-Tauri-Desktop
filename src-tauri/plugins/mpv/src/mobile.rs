@@ -118,4 +118,12 @@ impl<R: Runtime> Mpv<R> {
             .run_mobile_plugin("screenshot", payload)
             .map_err(Into::into)
     }
+
+    /// 视口矩形同步仅桌面端需要：桌面用 --wid 嵌入原生 mpv 子窗口后，要把
+    /// 它压到 WebView2 之下（desktop.rs sync_video_rect）。Android 原生插件
+    /// （MpvPlugin）自己管理 Surface 的层级与布局，无需同步，命令保持注册
+    /// 一致，调用时为 no-op。
+    pub fn sync_video_rect(&self) -> Result<()> {
+        Ok(())
+    }
 }
