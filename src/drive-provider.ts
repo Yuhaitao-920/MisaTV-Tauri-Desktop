@@ -17,7 +17,9 @@ export function normalizeProvider(raw: string | null | undefined): string | null
   if (!v) return null;
   if (/^baidu$|百度/i.test(v)) return 'baidu';
   if (/^quark$|夸克/i.test(v)) return 'quark';
-  if (/^uc$|优视|优汐/i.test(v)) return 'uc';
+  // 对齐上游 driveProviderOfClassName：'UC'、'UC网盘'、'UC云盘' 都归 uc（contains 兜底）；
+  // 边界限定 (^|[^a-z])uc([^a-z]|$)，避免 quark / uhd 之类误判成 UC。
+  if (/^uc$/i.test(v) || /(^|[^a-z])uc([^a-z]|$)/i.test(v) || /优视|优汐/.test(v)) return 'uc';
   if (/^aliyun$|^alipan$|阿里(云)?盘/i.test(v)) return 'aliyun';
   if (/^bili$|^bilibili$|哔哩|^b\s*站/i.test(v)) return 'bili';
   if (/^115$/.test(v)) return '115';

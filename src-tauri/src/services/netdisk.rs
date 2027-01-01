@@ -121,9 +121,9 @@ pub fn providers() -> Vec<ProviderInfo> {
             id: "uc".into(),
             name: "UC 网盘".into(),
             login_url: "https://drive.uc.cn/".into(),
-            login_kind: "both".into(),
+            login_kind: "cookie".into(),
             direct: true,
-            note: "应用内扫码登录（CAS），也可导入 Cookie；支持分享直链".into(),
+            note: "内嵌官方网页扫码登录（UC App 扫码），也可导入 Cookie；支持分享直链".into(),
         },
         ProviderInfo {
             id: "baidu".into(),
@@ -842,10 +842,14 @@ fn quark_cas_poll(state: &str) -> Result<Value, String> {
 // 对外入口
 // ---------------------------------------------------------------------------
 
-/// 创建一个扫码会话。夸克/UC 走内置 CAS，阿里云盘走内置真接口，其余走自定义接口。
+/// 创建一个扫码会话。夸克走内置 CAS，阿里云盘走内置真接口，其余走自定义接口。
+/// UC 网盘没有应用内 CAS 扫码（对齐 alist quark_uc login_flow：UC has no QR sign-in；
+/// 对齐上游 drive_web_login_dialog：UC 走内嵌 WebView 官方登录页 drive.uc.cn），
+/// 这里返回明确错误，防止误用夸克 CAS 域（uop.quark.cn / su.quark.cn）弹出夸克二维码。
 pub async fn create_session(config: &NetdiskConfig) -> Result<QrSession, String> {
     match config.provider.as_str() {
-        "quark" | "uc" => quark_cas_start(&config.provider),
+        "quark" => quark_cas_start("quark"),
+        "uc" => Err("UC 网盘请使用官方网页扫码登录（内嵌登录页）或导入 Cookie，不支持应用内 CAS 扫码".into()),
         "aliyun" | "ali" | "aliyun_drive" => aliyun_session().await,
         _ => custom_session(config).await,
     }
@@ -854,7 +858,8 @@ pub async fn create_session(config: &NetdiskConfig) -> Result<QrSession, String>
 /// 轮询扫码状态。CONFIRMED 时返回 account 字段供前端保存。
 pub async fn poll(config: &NetdiskConfig, state: &str) -> Result<Value, String> {
     match config.provider.as_str() {
-        "quark" | "uc" => quark_cas_poll(state),
+        "quark" => quark_cas_poll(state),
+        "uc" => Err("UC 网盘请使用官方网页扫码登录（内嵌登录页）或导入 Cookie，不支持应用内 CAS 扫码".into()),
         "aliyun" | "ali" | "aliyun_drive" => aliyun_poll(state).await,
         _ => custom_poll(config, state).await,
     }

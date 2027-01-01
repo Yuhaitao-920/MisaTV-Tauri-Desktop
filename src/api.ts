@@ -1618,7 +1618,7 @@ const DRIVE_LOGINS: Record<string, DriveLoginConfig> = {
     cookieScopes: ['https://pc-api.uc.cn', 'https://fast.uc.cn'], readyCookies: [],
     checkUrl: 'https://pc-api.uc.cn/1/clouddrive/member?entry=ft&fr=pc&pr=UCBrowser&fetch_subscribe=true&_ch=home',
     checkReferer: 'https://drive.uc.cn/',
-    hint: '推荐「应用内扫码」：用 UC 浏览器 App 扫码即可自动登录；也可打开网页导入 Cookie',
+    hint: '内嵌官方登录页扫码：用 UC 浏览器 App 扫码（页面顶部可切微信/UC），登录后自动保存会话；也可导入 Cookie',
     isolate: true,
     loginSelectors: ['.login-component-modal'],
     hideSelectors: ['.rights-list', '.modal-left', '.header-wrap'],
@@ -1962,8 +1962,12 @@ export async function promptDriveLogin(
       resolve(ok);
     };
 
-    // 应用内真扫码：夸克/UC（CAS）、阿里云盘、自定义接口。默认展示扫码 tab。
-    const canQr = provider === 'aliyun' || provider === 'quark' || provider === 'uc' || provider === 'custom';
+    // 应用内真扫码：夸克（CAS）、阿里云盘、自定义接口。
+    // UC 网盘没有应用内 CAS 扫码（对齐 alist quark_uc login_flow：UC has no QR sign-in；
+    // 对齐上游 drive_web_login_dialog.dart：UC 走内嵌 WebView 官方登录页 drive.uc.cn，
+    // 页面顶部可切微信/UC 扫码）。之前把 uc 也算 canQr，导致 UC 登录复用夸克 CAS 域
+    // （uop.quark.cn / su.quark.cn）弹出夸克二维码。
+    const canQr = provider === 'aliyun' || provider === 'quark' || provider === 'custom';
     // 内嵌 WebView 网页登录：打开官方登录页扫码后从 WebView2 自动读 Cookie（含 HttpOnly）。
     // 与上游 drive_web_login_dialog.dart 的 7 家对齐；应用内 CAS 已覆盖的（夸克/UC/阿里）优先走 CAS。
     const webLogin = !canQr && !!WEB_LOGIN_PROVIDERS.includes(provider);
