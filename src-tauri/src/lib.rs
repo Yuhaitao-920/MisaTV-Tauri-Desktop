@@ -8,21 +8,25 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         // 海绵源滑块验证页的 HTTPS 本地桥（https://hyms.localhost/{session,verify}），
         // 详见 services/hyms_captcha.rs；仅由验证子 WebView 使用。
         .register_uri_scheme_protocol("hyms", services::hyms_captcha::protocol_handler)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_mpv::init())
         .plugin(tauri_plugin_spider::init())
-        .plugin(tauri_plugin_sniff::init())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    services::boss_key::on_hotkey(app, event.state);
-                })
-                .build(),
-        )
+        .plugin(tauri_plugin_sniff::init());
+    // 全局快捷键（老板键）是桌面专属插件：Android 上该 crate 不导出 Builder，
+    // 注册点连同 on_hotkey 回调一起 cfg 掉。
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_global_shortcut::Builder::new()
+            .with_handler(|app, _shortcut, event| {
+                services::boss_key::on_hotkey(app, event.state);
+            })
+            .build(),
+    );
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir().expect("app data dir unavailable");
             // 旧版（Kniephos）数据目录迁移：必须在读取 state.json 之前完成，

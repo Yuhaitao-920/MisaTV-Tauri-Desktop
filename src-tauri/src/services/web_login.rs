@@ -10,7 +10,11 @@
 //! 该窗口 WebView2 里指定域名的全部 Cookie，拼成 `name=value; ...` 返回前端落盘。
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, WebviewBuilder, WebviewUrl};
+use tauri::AppHandle;
+// 多 WebView 子窗口（登录页承载）是桌面专属能力；Android 上这些入口
+// 返回明确错误 / no-op，Cookie 读取走下方 not(windows) fallback。
+#[cfg(desktop)]
+use tauri::{Manager, WebviewBuilder, WebviewUrl};
 
 /// 一家网盘的网页登录配置（对齐上游 _WebLoginConfig 的核心字段）。
 #[derive(Debug, Clone, Serialize)]
@@ -103,6 +107,7 @@ const LOGIN_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleW
 
 /// 在主窗口内的登录弹窗占位区创建/更新原生子 WebView，加载官方登录页。
 /// (x, y, width, height) 为相对主窗口内容区的逻辑像素（CSS px）。
+#[cfg(desktop)]
 pub fn open_embedded(
     app: &AppHandle,
     provider: &str,
@@ -142,7 +147,21 @@ pub fn open_embedded(
     Ok(cfg)
 }
 
+/// Android：无多 WebView 子窗口，无法内嵌官方登录页（改用手动粘贴 Cookie）。
+#[cfg(not(desktop))]
+pub fn open_embedded(
+    _app: &AppHandle,
+    provider: &str,
+    _x: f64,
+    _y: f64,
+    _width: f64,
+    _height: f64,
+) -> Result<WebLoginConfig, String> {
+    Err(format!("{provider} 的内嵌网页登录仅支持桌面端，请在网盘设置中手动粘贴 Cookie"))
+}
+
 /// 同步内嵌登录 WebView 的位置与尺寸（弹窗布局变化 / 窗口缩放时调用）。
+#[cfg(desktop)]
 pub fn sync_bounds(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
     if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
         wv.set_position(tauri::LogicalPosition::new(x.max(0.0), y.max(0.0)))
@@ -153,7 +172,14 @@ pub fn sync_bounds(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> 
     Ok(())
 }
 
+/// Android：无子 WebView，no-op。
+#[cfg(not(desktop))]
+pub fn sync_bounds(_app: &AppHandle, _x: f64, _y: f64, _width: f64, _height: f64) -> Result<(), String> {
+    Ok(())
+}
+
 /// 刷新内嵌登录页（重新导航到官方登录 URL）。
+#[cfg(desktop)]
 pub fn reload_embedded(app: &AppHandle, provider: &str) -> Result<(), String> {
     let cfg = web_login_config(provider)
         .ok_or_else(|| format!("{provider} 不支持内嵌网页登录"))?;
@@ -164,7 +190,14 @@ pub fn reload_embedded(app: &AppHandle, provider: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Android：无子 WebView，no-op。
+#[cfg(not(desktop))]
+pub fn reload_embedded(_app: &AppHandle, _provider: &str) -> Result<(), String> {
+    Ok(())
+}
+
 /// 关闭内嵌登录 WebView 与历史独立窗口（只关登录页，不影响主窗）。
+#[cfg(desktop)]
 pub fn close_login_window(app: &AppHandle) {
     if let Some(wv) = app.get_webview(LOGIN_WEBVIEW_LABEL) {
         let _ = wv.close();
@@ -173,6 +206,10 @@ pub fn close_login_window(app: &AppHandle) {
         let _ = win.close();
     }
 }
+
+/// Android：无子 WebView，no-op。
+#[cfg(not(desktop))]
+pub fn close_login_window(_app: &AppHandle) {}
 
 /// 读取登录窗口里指定域名的全部 Cookie（含 HttpOnly），拼成请求头 Cookie 串。
 #[cfg(windows)]

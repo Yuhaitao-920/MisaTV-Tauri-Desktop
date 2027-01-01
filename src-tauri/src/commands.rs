@@ -2699,18 +2699,81 @@ pub async fn media_server_timeline_fetch(
 }
 
 // ---------- 自绘标题栏窗口控制（对齐上游桌面端无边框窗口） ----------
+// Tauri 2 的 Window::minimize/unmaximize/maximize/set_fullscreen/
+// set_always_on_top/start_dragging 仅在 desktop 目标存在；Android 上窗口由
+// 系统管理，这些命令保持注册但为 no-op（前端无需按平台分支调用）。
+#[cfg(desktop)]
+fn win_minimize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    w.minimize()
+}
+#[cfg(not(desktop))]
+fn win_minimize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    let _ = w;
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn win_maximize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    w.maximize()
+}
+#[cfg(not(desktop))]
+fn win_maximize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    let _ = w;
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn win_unmaximize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    w.unmaximize()
+}
+#[cfg(not(desktop))]
+fn win_unmaximize(w: &tauri::Window) -> Result<(), tauri::Error> {
+    let _ = w;
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn win_set_fullscreen(w: &tauri::Window, on: bool) -> Result<(), tauri::Error> {
+    w.set_fullscreen(on)
+}
+#[cfg(not(desktop))]
+fn win_set_fullscreen(w: &tauri::Window, on: bool) -> Result<(), tauri::Error> {
+    let _ = (w, on);
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn win_set_always_on_top(w: &tauri::Window, on: bool) -> Result<(), tauri::Error> {
+    w.set_always_on_top(on)
+}
+#[cfg(not(desktop))]
+fn win_set_always_on_top(w: &tauri::Window, on: bool) -> Result<(), tauri::Error> {
+    let _ = (w, on);
+    Ok(())
+}
+
+#[cfg(desktop)]
+fn win_start_dragging(w: &tauri::Window) -> Result<(), tauri::Error> {
+    w.start_dragging()
+}
+#[cfg(not(desktop))]
+fn win_start_dragging(w: &tauri::Window) -> Result<(), tauri::Error> {
+    let _ = w;
+    Ok(())
+}
+
 #[tauri::command]
 pub fn window_minimize(window: tauri::Window) {
-    let _ = window.minimize();
+    let _ = win_minimize(&window);
 }
 
 #[tauri::command]
 pub fn window_toggle_maximize(window: tauri::Window) {
     let maximized = window.is_maximized().unwrap_or(false);
     let _ = if maximized {
-        window.unmaximize()
+        win_unmaximize(&window)
     } else {
-        window.maximize()
+        win_maximize(&window)
     };
 }
 
@@ -2721,7 +2784,7 @@ pub fn window_toggle_maximize(window: tauri::Window) {
 pub fn window_toggle_fullscreen(window: tauri::Window) {
     let full = window.is_fullscreen().unwrap_or(false);
     log::info!("[Window] toggle fullscreen: {} -> {}", full, !full);
-    let _ = window.set_fullscreen(!full);
+    let _ = win_set_fullscreen(&window, !full);
 }
 
 #[tauri::command]
@@ -2733,7 +2796,7 @@ pub fn window_close(window: tauri::Window) {
 #[tauri::command]
 pub fn window_set_always_on_top(window: tauri::Window, on: bool) {
     log::info!("[Window] set always_on_top: {}", on);
-    let _ = window.set_always_on_top(on);
+    let _ = win_set_always_on_top(&window, on);
 }
 
 /// 直播播放器顶栏「画中画 / 小窗」：对齐上游 _toggleMini 的桌面等效实现——
@@ -2755,17 +2818,17 @@ pub fn window_toggle_pip(window: tauri::Window) -> bool {
         Err(_) => return false,
     };
     if let Some((size, pos, was_maximized, was_always_on_top)) = guard.take() {
-        let _ = window.set_fullscreen(false);
-        let _ = window.unmaximize();
+        let _ = win_set_fullscreen(&window, false);
+        let _ = win_unmaximize(&window);
         let _ = window.set_min_size(Some(tauri::PhysicalSize::new(
             services::window_layout::MIN_WINDOW_WIDTH,
             services::window_layout::MIN_WINDOW_HEIGHT,
         )));
         let _ = window.set_size(size);
         let _ = window.set_position(pos);
-        let _ = window.set_always_on_top(was_always_on_top);
+        let _ = win_set_always_on_top(&window, was_always_on_top);
         if was_maximized {
-            let _ = window.maximize();
+            let _ = win_maximize(&window);
         }
         log::info!("[Window] exit pip: restore size/pos/maximized/on-top");
         return false;
@@ -2782,7 +2845,7 @@ pub fn window_toggle_pip(window: tauri::Window) -> bool {
             window.is_always_on_top().unwrap_or(false),
         ));
     }
-    let _ = window.set_always_on_top(true);
+    let _ = win_set_always_on_top(&window, true);
     let _ = window.set_size(tauri::PhysicalSize::new(480, 300));
     let _ = window.set_position(tauri::PhysicalPosition::new(80, 80));
     log::info!("[Window] enter pip: 480x300 always-on-top");
@@ -2820,7 +2883,7 @@ pub fn window_fit_video(
 /// 无法覆盖到页面自己的顶栏。
 #[tauri::command]
 pub fn window_start_drag(window: tauri::Window) {
-    let _ = window.start_dragging();
+    let _ = win_start_dragging(&window);
 }
 
 /// 前端关键节点日志写入运行日志（播放器诊断用）。

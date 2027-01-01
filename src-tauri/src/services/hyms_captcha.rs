@@ -10,9 +10,11 @@ use std::sync::{Mutex, OnceLock};
 
 use http::{header, Method, Response, StatusCode};
 use serde_json::Value;
+use tauri::{AppHandle, LogicalPosition, LogicalSize, UriSchemeContext, WebviewUrl};
+#[cfg(desktop)]
 use tauri::{
     webview::{PageLoadEvent, WebviewBuilder},
-    AppHandle, LogicalPosition, LogicalSize, Manager, UriSchemeContext, WebviewUrl,
+    Manager,
 };
 
 use super::hyms_native::{self, VerifySession};
@@ -160,6 +162,7 @@ pub fn dedup_cookie(raw: &str) -> String {
 }
 
 /// 在主窗口的占位矩形内创建滑块验证子 WebView。
+#[cfg(desktop)]
 pub fn open(app: &AppHandle, check_url: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
     let url = check_url.parse::<url::Url>().map_err(|e| e.to_string())?;
     if url.scheme() != "https" && url.scheme() != "http" {
@@ -197,7 +200,14 @@ pub fn open(app: &AppHandle, check_url: &str, x: f64, y: f64, width: f64, height
     Ok(())
 }
 
+/// Android：无多 WebView 子窗口，验证页承载不了滑块验证（由蜘蛛端自行回退）。
+#[cfg(not(desktop))]
+pub fn open(_app: &AppHandle, _check_url: &str, _x: f64, _y: f64, _width: f64, _height: f64) -> Result<(), String> {
+    Err("Android 不支持内嵌滑块验证页".to_string())
+}
+
 /// 同步弹窗布局变化时的子 WebView 位置。
+#[cfg(desktop)]
 pub fn sync_bounds(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
     if let Some(wv) = app.get_webview(LABEL) {
         wv.set_position(LogicalPosition::new(x.max(0.0), y.max(0.0)))
@@ -208,8 +218,15 @@ pub fn sync_bounds(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) -> 
     Ok(())
 }
 
+/// Android：无子 WebView，no-op。
+#[cfg(not(desktop))]
+pub fn sync_bounds(_app: &AppHandle, _x: f64, _y: f64, _width: f64, _height: f64) -> Result<(), String> {
+    Ok(())
+}
+
 /// 关闭验证页并取消等待。
 pub fn close(app: &AppHandle) {
+    #[cfg(desktop)]
     if let Some(wv) = app.get_webview(LABEL) {
         let _ = wv.close();
     }

@@ -5,6 +5,9 @@
 //! - 再按一次、点托盘图标或点托盘菜单恢复窗口，并只在之前确实由老板键暂停时继续播放；
 //! - 沉浸观影模式下热键仍注册，但不执行动作（与上游一致）。
 //! - 退出前释放托盘与热键，避免 Windows 通知区留下幽灵图标。
+//!
+//! 平台差异：托盘 / 全局热键 / 窗口隐藏恢复都是桌面专属能力，Android 上
+//! 整组 no-op（签名保持一致，调用方无需 cfg 分叉）。
 
 use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
@@ -12,18 +15,28 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(desktop)]
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
 };
+#[cfg(not(desktop))]
+use tauri::{AppHandle, PhysicalPosition, PhysicalSize};
+
+#[cfg(desktop)]
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+#[cfg(desktop)]
 use tauri_plugin_mpv::MpvExt;
 
+#[cfg(desktop)]
 use crate::state::StateStore;
 
+#[cfg(desktop)]
 const SHOW_ID: &str = "misatv-boss-show";
+#[cfg(desktop)]
 const QUIT_ID: &str = "misatv-boss-quit";
+#[cfg(desktop)]
 const DEBOUNCE_MS: u128 = 600;
 
 /// 老板键运行时状态。用原子量避免全局静默态的竞态。
@@ -40,6 +53,7 @@ pub struct BossKeyState {
     current: Mutex<String>,
 }
 
+#[cfg(desktop)]
 fn now_ms() -> u128 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -76,6 +90,7 @@ pub fn label(raw: &str) -> String {
 }
 
 /// 启动时创建托盘并按持久化设置注册热键。失败只写日志，不影响启动。
+#[cfg(desktop)]
 pub fn init(app: &AppHandle, value: &str) {
     if let Err(e) = init_tray(app) {
         log::warn!("[boss] 托盘初始化失败（忽略）：{e}");
@@ -85,6 +100,11 @@ pub fn init(app: &AppHandle, value: &str) {
     }
 }
 
+/// Android：无托盘 / 全局热键，启动 no-op。
+#[cfg(not(desktop))]
+pub fn init(_app: &AppHandle, _value: &str) {}
+
+#[cfg(desktop)]
 fn init_tray(app: &AppHandle) -> Result<(), String> {
     let show = MenuItem::new(app, "显示 MisaTV", true, None::<&str>).map_err(|e| e.to_string())?;
     let quit = MenuItem::new(app, "退出 MisaTV", true, None::<&str>).map_err(|e| e.to_string())?;
@@ -124,6 +144,7 @@ fn init_tray(app: &AppHandle) -> Result<(), String> {
 }
 
 /// 更换老板键：先释放旧键再注册新键；未设置时不占用任何全局组合。
+#[cfg(desktop)]
 pub fn apply(app: &AppHandle, raw: &str) -> Result<String, String> {
     let value = normalize(raw);
     let state = app.state::<BossKeyState>();
@@ -148,7 +169,16 @@ pub fn apply(app: &AppHandle, raw: &str) -> Result<String, String> {
     Ok(value)
 }
 
+/// Android：无全局热键，设置原样返回（保存偏好但不占用组合键）。
+#[cfg(not(desktop))]
+pub fn apply(_app: &AppHandle, raw: &str) -> Result<String, String> {
+    let value = normalize(raw);
+    log::info!("[boss] Android 无老板键热键，偏好已保存：{}", label(&value));
+    Ok(value)
+}
+
 /// 全局热键回调：去抖 + 沉浸模式不生效。
+#[cfg(desktop)]
 pub fn on_hotkey(app: &AppHandle, event_state: ShortcutState) {
     if event_state != ShortcutState::Pressed {
         return;
@@ -167,10 +197,12 @@ pub fn on_hotkey(app: &AppHandle, event_state: ShortcutState) {
     toggle(app);
 }
 
+#[cfg(desktop)]
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
+#[cfg(desktop)]
 pub fn toggle(app: &AppHandle) {
     let state = app.state::<BossKeyState>();
     if state.busy.swap(true, Ordering::SeqCst) {
@@ -188,6 +220,7 @@ pub fn toggle(app: &AppHandle) {
     state.busy.store(false, Ordering::SeqCst);
 }
 
+#[cfg(desktop)]
 pub fn restore(app: &AppHandle) {
     let state = app.state::<BossKeyState>();
     if !state.hidden.load(Ordering::SeqCst) {
@@ -202,6 +235,7 @@ pub fn restore(app: &AppHandle) {
     state.busy.store(false, Ordering::SeqCst);
 }
 
+#[cfg(desktop)]
 fn hide_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
     // 只有「老板键按下前确实在播放」才记录，避免误恢复用户原本暂停的片子。
     let mut pause_by_boss = false;
@@ -246,15 +280,12 @@ fn hide_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(desktop)]
 fn restore_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
     if let Some(window) = main_window(app) {
         window.show().map_err(|e| e.to_string())?;
         let _ = window.unminimize();
-        let geometry = state
-            .saved_geometry
-            .lock()
-            .ok()
-            .and_then(|mut g| g.take());
+        let geometry = state.saved_geometry.lock().ok().and_then(|mut g| g.take());
         // 先恢复普通窗口几何，再按隐藏前形态叠加最大化 / 全屏 / 置顶。
         if let Some((size, pos)) = geometry {
             let _ = window.set_size(size);
@@ -278,6 +309,7 @@ fn restore_inner(app: &AppHandle, state: &BossKeyState) -> Result<(), String> {
 }
 
 /// 退出时释放托盘与热键，避免通知区幽灵图标。
+#[cfg(desktop)]
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<BossKeyState>();
     if let Ok(current) = state.current.lock() {
@@ -289,3 +321,7 @@ pub fn shutdown(app: &AppHandle) {
         let _ = tray.set_visible(false);
     }
 }
+
+/// Android：无托盘 / 热键，退出 no-op。
+#[cfg(not(desktop))]
+pub fn shutdown(_app: &AppHandle) {}
